@@ -67,7 +67,7 @@ jobs:
       - name: Package website API files
         run: |
           cd backend
-          zip -q -r ../NOUN-Update-0.10.2-Website-API.zip INSTALL-MOBILE-0.10.2.md public_html/api/v1 public_html/api/central public_html/nu-mobile sql templates
+          zip -q -r ../NOUN-Update-0.10.2-Website-API.zip INSTALL-MOBILE-0.10.2.md public_html/api/v1 public_html/api/central public_html/nu-mobile sql templates tools
 
       - name: Upload website API package
         uses: actions/upload-artifact@v7

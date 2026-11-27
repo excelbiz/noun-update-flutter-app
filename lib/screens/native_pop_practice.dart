@@ -58,7 +58,8 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       nuMessage(context, 'Enter a course code such as MTH301.');
       return;
     }
-    setState(() => papers = _load(code, difficulty));
+    final next = _load(code, difficulty);
+    setState(() { papers = next; });
   }
 
   @override
@@ -175,7 +176,10 @@ class _PopPaperState extends State<_PopPaper> {
         return const Center(child: CircularProgressIndicator());
       }
       if (snapshot.hasError) {
-        return ListView(children: [AsyncError(snapshot.error!, () => setState(() => loading = load()))]);
+        return ListView(children: [AsyncError(snapshot.error!, () {
+          final next = load();
+          setState(() { loading = next; });
+        })]);
       }
       final item = questions[page];
       final marks = item['marks'];

@@ -47,12 +47,26 @@ content in the APK.
 
 ## Publish POP papers
 
-The app's free native POP screen reads approved written practice papers.
-It does not replace, scrape, or log in to the existing website generator.
-To reuse that generator's content automatically, the site operator must
-supply its server-side generator/data contract and decide which generated
-papers may be published to all students. For the current preview, publish a
-reviewed export of reusable questions and model answers instead.
+The free native POP screen uses approved written practice papers. It can
+reuse your existing site questions, without running the site's AI generator
+or reading students' answers and history. To prepare a draft export:
+
+1. Fill in `templates/pop-eligible-courses.csv` using your verified list of
+   eligible POP courses and their levels. The exporter does not infer a
+   course's exam format or level from its code.
+2. Run this command with the host's PHP CLI. The existing
+   `api/_bootstrap.php` provides the site's database connection.
+
+   ```sh
+   php tools/export-pop-papers.php /absolute/path/to/public_html pop-eligible-courses.csv > pop-review.json
+   ```
+
+3. The exporter reads `extracted_texts` and `ai_question_cache`, selecting
+   the site's `noun_pop_v2` cache with one compulsory and five optional
+   questions per paper. It reads no student records and makes no writes.
+   Every result starts with `published: false`. Review the questions,
+   answers, and paper title, then approve only the intended papers.
+4. To publish a reviewed export or hand-authored question sets:
 
 - Copy `templates/mobile-pop-papers.json` outside `public_html`, for example
   into `nounupdate-private/`. Set `NU_POP_PAPERS_FILE` in PHP or

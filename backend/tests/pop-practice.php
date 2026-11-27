@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../public_html/nu-mobile/core.php';
 require __DIR__.'/../public_html/nu-mobile/pop-practice/service.php';
+require __DIR__.'/../tools/export-pop-papers.php';
 
 function check_pop(bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -41,7 +42,17 @@ try {
     reject_pop(fn()=>$api->paper('level200-r1'),'POP_PAPER_NOT_FOUND');
     reject_pop(fn()=>$api->catalogue('not a code',''),'INVALID_COURSE');
     check_pop($api->paper('mth301-r1')['questions'][0]['model_answer'] === 'Test-only answer.','Published paper is not readable.');
-    echo "POP catalogue and paper checks passed.\n";
+    $cache = [];
+    for ($i=0; $i<6; $i++) {
+        $cache[]=['question_text'=>"Prompt $i",'model_answer'=>"Answer $i",
+            'marking_scheme'=>json_encode(['_format_version'=>'noun_pop_v2',
+                '_question_role'=>$i===0?'compulsory':'optional'])];
+    }
+    $draft=mobilePopExportPaper(['course_code'=>'MTH301','level'=>300],'moderate',$cache);
+    check_pop($draft!==null&&$draft['published']===false&&count($draft['questions'])===6,'Export a complete draft from approved cache format.');
+    check_pop(array_column($draft['questions'],'marks')===[25,15,15,15,15,15],'Preserve compulsory and optional mark format.');
+    check_pop(mobilePopExportPaper(['course_code'=>'MTH301','level'=>300],'moderate',array_slice($cache,1))===null,'Reject incomplete cached paper.');
+    echo "POP catalogue, paper and website cache export checks passed.\n";
 } finally {
     unlink($fileInWebRoot);
     unlink($export);
