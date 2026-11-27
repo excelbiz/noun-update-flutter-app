@@ -20,6 +20,7 @@ class _NativePdfState extends State<NativePdf>{
  PdfControllerPinch? controller;
  Object? error;
  bool saved=false,saving=false;
+ double? scrubPage;
  int page=0,count=0;
  bool get canDownload=>OfflineMaterials.idFor(widget.path)!=null;
  @override void initState(){super.initState();load();}
@@ -50,15 +51,20 @@ class _NativePdfState extends State<NativePdf>{
    child:ClipRRect(borderRadius:BorderRadius.circular(9),child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainer,
     child:PdfViewPinch(controller:controller!,onPageChanged:(value)=>setState(()=>page=value)))))),
 
-  Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-   IconButton(tooltip:'Previous page',onPressed:page>1?()=>turn(page-1):null,icon:const Icon(Icons.chevron_left)),
-   Text('${page==0?1:page} / $count',semanticsLabel:'Page ${page==0?1:page} of $count'),
-   IconButton(tooltip:'Next page',onPressed:page<count?()=>turn(page+1):null,icon:const Icon(Icons.chevron_right)),
-  ])),
+  Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DecoratedBox(
+   decoration:BoxDecoration(color:Theme.of(context).colorScheme.surfaceContainer,
+    borderRadius:BorderRadius.circular(24),border:Border.all(color:Theme.of(context).colorScheme.outlineVariant)),
+   child:Row(mainAxisSize:MainAxisSize.min,mainAxisAlignment:MainAxisAlignment.center,children:[
+    IconButton(tooltip:'Previous page',onPressed:page>1?()=>turn(page-1):null,icon:const Icon(Icons.chevron_left)),
+    Text('${scrubPage?.round()??(page==0?1:page)} / $count',
+      semanticsLabel:'Page ${scrubPage?.round()??(page==0?1:page)} of $count',style:const TextStyle(fontWeight:FontWeight.w700)),
+    IconButton(tooltip:'Next page',onPressed:page<count?()=>turn(page+1):null,icon:const Icon(Icons.chevron_right)),
+   ]))),
   if(GreenGlass.of(context)!=null&&count>1)Slider(
-    value:page.clamp(1,count).toDouble(),min:1,max:count.toDouble(),
+    value:(scrubPage??page.toDouble()).clamp(1,count).toDouble(),min:1,max:count.toDouble(),
     semanticFormatterCallback:(value)=>'Page ${value.round()}',
-    onChanged:(value)=>turn(value.round())),
+    onChanged:(value)=>setState(()=>scrubPage=value),
+    onChangeEnd:(value){setState(()=>scrubPage=null);turn(value.round());}),
  ]):error!=null?Center(child:AsyncError(error!,(){setState(()=>error=null);load();})):const Center(child:CircularProgressIndicator()));
  void turn(int target)=>controller!.jumpToPage(target);
 }
@@ -164,6 +170,22 @@ class _NativeCalendarState extends State<NativeCalendar>{
  String query='',period='All';
  @override void initState(){super.initState();reload();}
  void reload(){data=widget.api.getJson('/calendar').then(unpack);}
+ Widget _eventRow(BuildContext context,Map<String,dynamic> ev,int index,int total){
+  final label=[date(context,ev['start_at']),if(ev['end_at']!=null)date(context,ev['end_at'])].join(' – ');
+  if(GreenGlass.of(context)==null)return GlassRow(icon:Icons.event_available_outlined,title:'${ev['title']}',
+    subtitle:label,onTap:()=>detail(ev));
+  final scheme=Theme.of(context).colorScheme;
+  final upcoming=DateTime.tryParse('${ev['start_at']}')?.isAfter(DateTime.now())==true;
+  return Stack(children:[
+   Positioned(top:index==0?23:0,bottom:index+1==total?null:0,height:index+1==total?23:null,
+     left:10,width:2,child:ColoredBox(color:scheme.outlineVariant)),
+   Padding(padding:const EdgeInsets.only(left:29),child:GlassRow(icon:Icons.event_available_outlined,
+     title:'${ev['title']}',subtitle:label,compact:true,onTap:()=>detail(ev))),
+   Positioned(top:12,left:0,child:ExcludeSemantics(child:Container(width:22,height:22,
+     decoration:BoxDecoration(shape:BoxShape.circle,color:upcoming?const Color(0xffd99000):const Color(0xff08833c)),
+     child:Icon(upcoming?Icons.schedule_rounded:Icons.check_rounded,size:13,color:Colors.white)))),
+  ]);
+ }
  String session(Map<String,dynamic> event){
   final listed='${event['semester']??event['session']??''}';
   return RegExp(r'^[0-9]{4}_[12]$').hasMatch(listed)?listed:'';
@@ -191,14 +213,15 @@ class _NativeCalendarState extends State<NativeCalendar>{
    final events=all.where((ev)=>(period=='All'||session(ev)==period)&&
     '${ev['title']} ${ev['category']}'.toLowerCase().contains(query)).toList();
    return ListView(padding:const EdgeInsets.fromLTRB(15,8,15,25),children:[
-    if(periods.isNotEmpty)Wrap(spacing:6,children:[for(final p in ['All',...periods])
-      ChoiceChip(label:Text(p),showCheckmark:false,selected:p==period,onSelected:(_)=>setState(()=>period=p))]),
+    if(periods.isNotEmpty)...[
+     GlassSegments(labels:['All',...periods],selected:['All',...periods].indexOf(period),
+       onSelected:(i)=>setState(()=>period=['All',...periods][i])),
+     const SizedBox(height:8),
+    ],
     TextField(onChanged:(v)=>setState(()=>query=v.trim().toLowerCase()),
      decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search dates and events')),
     const SizedBox(height:10),
-    for(final ev in events)GlassRow(icon:Icons.event_available_outlined,title:'${ev['title']}',
-      subtitle:[date(context,ev['start_at']),if(ev['end_at']!=null)date(context,ev['end_at'])].join(' – '),
-      onTap:()=>detail(ev)),
+    for(var i=0;i<events.length;i++)_eventRow(context,events[i],i,events.length),
     if(events.isEmpty)const NuPanel(child:Text('No dates match this search.')),
    ]);
   }));

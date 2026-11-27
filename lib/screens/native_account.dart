@@ -45,14 +45,14 @@ class _NativeAuthState extends State<NativeAuth>{
   final title=switch(mode){'register'=>'Create your account','reset'=>'Reset your password','code'=>'Enter your reset code',_=>'Welcome Back'};
   final subtitle=switch(mode){'register'=>'Start organising your study resources.','reset'=>'Request a code for your account.','code'=>'Enter your code and choose a new password.',_=>'Sign in to your NOUN Update account'};
   final label=switch(mode){'register'=>'Create account','reset'=>'Send reset code','code'=>'Change password',_=>'Login'};
-  return NuPage(title:'NOUN Update',child:Stack(fit:StackFit.expand,children:[
+  return Scaffold(body:SkinBackdrop(child:SafeArea(child:Stack(fit:StackFit.expand,children:[
    const Align(alignment:Alignment.bottomCenter,child:SizedBox(width:double.infinity,height:150,child:GlassWaves())),
-   AutofillGroup(child:ListView(padding:const EdgeInsets.fromLTRB(23,22,23,44),children:[
-    const Center(child:BrandLogo(size:118)),
-    const SizedBox(height:22),
-    Text(title,style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.w800)),
+   AutofillGroup(child:ListView(padding:const EdgeInsets.fromLTRB(22,36,22,42),children:[
+    const Center(child:BrandLogo(size:126)),
+    const SizedBox(height:17),
+    Text(title,style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize:27,fontWeight:FontWeight.w800,height:1.12)),
     const SizedBox(height:5),Text(subtitle,style:TextStyle(color:nuMuted(context))),
-    const SizedBox(height:23),
+    const SizedBox(height:20),
     if(mode=='register')...[
       TextField(controller:name,autofillHints:const [AutofillHints.name],
         textInputAction:TextInputAction.next,decoration:const InputDecoration(labelText:'Full name',prefixIcon:Icon(Icons.person_outline))),
@@ -60,7 +60,7 @@ class _NativeAuthState extends State<NativeAuth>{
     ],
     TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.username],
       textInputAction:mode=='reset'?TextInputAction.done:TextInputAction.next,
-      onSubmitted:mode=='reset'?(_)=>submit():null,decoration:const InputDecoration(labelText:'Email address',prefixIcon:Icon(Icons.mail_outline))),
+      onSubmitted:mode=='reset'?(_)=>submit():null,decoration:const InputDecoration(labelText:'Email address',prefixIcon:Icon(Icons.mail_outline_rounded,size:20))),
     if(mode=='code')...[
       const SizedBox(height:10),TextField(controller:code,keyboardType:TextInputType.number,
         textInputAction:TextInputAction.next,decoration:const InputDecoration(labelText:'8-digit reset code',prefixIcon:Icon(Icons.pin_outlined))),
@@ -81,9 +81,10 @@ class _NativeAuthState extends State<NativeAuth>{
     OutlinedButton.icon(onPressed:busy?null:()=>setState((){mode=mode=='login'?'register':'login';message=null;}),
       icon:Icon(mode=='login'?Icons.person_add_alt_1_outlined:Icons.arrow_back_rounded),
       label:Text(mode=='login'?'Create New Account':'Back to sign in')),
-    TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Continue as guest')),
+    if(Navigator.canPop(context))TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Continue as guest')),
    ])),
-  ]));
+   if(Navigator.canPop(context))const Align(alignment:Alignment.topLeft,child:BackButton()),
+  ]))));
  }
  @override Widget build(BuildContext context) {
  if(GreenGlass.of(context)!=null)return glassLogin(context);

@@ -94,15 +94,15 @@ class _NativeStudyHubState extends State<NativeStudyHub> {
   }
   @override Widget build(BuildContext context){
     final completed=tasks.where((task)=>task['done']==true).length;
-    return NuPage(title:'Study Hub',child:ListView(padding:const EdgeInsets.all(18),children:[
+    return NuPage(title:'Study Hub',child:ListView(padding:const EdgeInsets.fromLTRB(13,8,13,24),children:[
       if(GreenGlass.of(context)!=null)...[
-        const GlassHero(title:'Your all-in-one Study Space',subtitle:'Learn · Practice · Revise',photoAsset:'assets/images/skins/students.webp'),
+        const GlassHero(title:'Your all-in-one Study Space',subtitle:'Learn · Practice · Revise',photoAsset:'assets/images/skins/students.webp',compact:true),
         const SizedBox(height:11),
-        GlassRow(icon:Icons.menu_book_outlined,title:'Course Materials',onTap:widget.onMaterials),
-        GlassRow(icon:Icons.edit_note_rounded,title:'My Courses & Revision Notes',onTap:widget.onCourses),
-        GlassRow(icon:Icons.bookmark_outline,title:'Saved Resources',onTap:widget.onSaved),
-        GlassRow(icon:Icons.timer_outlined,title:'Focus Timer',onTap:widget.onFocus),
-        if(widget.onPop!=null)GlassRow(icon:Icons.edit_note_rounded,title:'POP Exam Practice',subtitle:'Pen-on-Paper practice',onTap:widget.onPop),
+        GlassRow(icon:Icons.menu_book_outlined,title:'Course Materials',compact:true,onTap:widget.onMaterials),
+        GlassRow(icon:Icons.edit_note_rounded,title:'My Courses & Revision Notes',compact:true,onTap:widget.onCourses),
+        GlassRow(icon:Icons.bookmark_outline,title:'Saved Resources',compact:true,onTap:widget.onSaved),
+        GlassRow(icon:Icons.timer_outlined,title:'Focus Timer',compact:true,onTap:widget.onFocus),
+        if(widget.onPop!=null)GlassRow(icon:Icons.edit_note_rounded,title:'POP Exam Practice',subtitle:'Pen-on-Paper practice',compact:true,onTap:widget.onPop),
       ]else...[
       const ServiceHero(title:'Your all-in-one study space',subtitle:'Plan your revision and return to your courses.',icon:Icons.school_outlined),
       NuPanel(padding:0,child:Column(children:[

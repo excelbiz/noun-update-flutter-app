@@ -227,7 +227,7 @@ void main() {
     await tester.pumpWidget(app());await tester.pumpAndSettle();
     expect(find.text('Dashboard ready'),findsOneWidget);
   });
-  for(final (width,scaling) in [(390.0,1.0),(320.0,1.5)]){
+  for(final (width,scaling) in [(390.0,1.0),(320.0,1.5),(430.0,1.0)]){
     testWidgets('Green Glass inner routes fit at $width with $scaling text',(tester)async{
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});
@@ -256,6 +256,14 @@ void main() {
         if(screen is MyCoursesPage)expect(find.text('75%'),scaling==1?findsOneWidget:findsNothing);
         expect(tester.takeException(),isNull,reason:name);
         if(width==390)await capture(tester,key,'green-glass-$name-light');
+        if(screen is GlassCourseOverview) {
+          await tester.tap(find.text('Materials'));
+          await tester.pumpAndSettle();
+          expect(find.text('Open in Reader'),findsOneWidget);
+          if(width==390)await capture(tester,key,'green-glass-course-material-light');
+          await tester.tap(find.text('Overview'));
+          await tester.pumpAndSettle();
+        }
         await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,
           theme:buildGreenGlass(brightness:Brightness.dark),builder:(context,child)=>MediaQuery(
             data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(scaling)),child:child!),home:screen)));
@@ -292,6 +300,10 @@ void main() {
       }))));
     await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/noun_update_logo.png'),tester.element(find.byType(LivePortal))));
     await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-dashboard-signed-in-light');
+    await Appearance.instance.change(mode:ThemeMode.dark);await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-dashboard-signed-in-dark');
+    await Appearance.instance.change(mode:ThemeMode.light);await tester.pumpAndSettle();
     await tester.tap(find.text('Account'));await tester.pumpAndSettle();
     expect(find.text('Preview Student'),findsOneWidget);
     await capture(tester,key,'green-glass-account-light');

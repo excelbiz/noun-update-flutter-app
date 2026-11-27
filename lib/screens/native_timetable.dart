@@ -132,7 +132,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
     }catch(_){/* Corrupt cache must not prevent the live timetable. */}
     return _fetch();
   }
-  void reload()=>setState(()=>future=_fetch());
+  void reload()=>setState((){future=_fetch();});
   Future<(TimetableSnapshot,DateTime?)> _fetch()async{
     try{return (await TimetableSnapshot.fetch(widget.api,widget.courses,faculty:faculty),null);}
     catch(_){
@@ -158,7 +158,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
   }
   Color _tone(String type)=>switch(type){'POP'=>const Color(0xff2466a8),'Practical'=>const Color(0xffb77b16),_=>const Color(0xff137044)};
 
-  @override Widget build(BuildContext context)=>NuPage(title:'Personalised Timetable',child:widget.courses.isEmpty
+  @override Widget build(BuildContext context)=>NuPage(title:GreenGlass.of(context)!=null?'Exam Timetable':'Personalised Timetable',child:widget.courses.isEmpty
     ?ListView(padding:const EdgeInsets.all(20),children:[
       const ServiceHero(title:'Your exam schedule, simplified.',subtitle:'Add your registered courses and NOUN Update will match them against the currently imported timetable.',icon:Icons.calendar_month_rounded),
       const SizedBox(height:18),const NuPanel(child:Text('No registered courses are saved yet. Add My Courses first; the timetable will update automatically from the same synced course list.')),
@@ -169,14 +169,12 @@ class _NativeTimetableState extends State<NativeTimetable>{
       if(s.hasError)return Center(child:Padding(padding:const EdgeInsets.all(20),child:AsyncError('Your timetable could not be loaded. Please retry.',reload)));
       if(!s.hasData)return const Center(child:CircularProgressIndicator());
       final (t,savedAt)=s.data!;
-      return RefreshIndicator(onRefresh:()async{reload();try{await future;}catch(_){/* The builder shows the retry state. */}},child:ListView(padding:const EdgeInsets.fromLTRB(18,18,18,30),children:[
+      return RefreshIndicator(onRefresh:()async{reload();try{await future;}catch(_){/* The builder shows the retry state. */}},child:ListView(padding:GreenGlass.of(context)!=null?const EdgeInsets.fromLTRB(13,8,13,27):const EdgeInsets.fromLTRB(18,18,18,30),children:[
         if(GreenGlass.of(context)!=null)...[
-          Wrap(spacing:6,children:[
-            ChoiceChip(label:const Text('My Timetable'),selected:!pastOnly,showCheckmark:false,onSelected:(_)=>setState(()=>pastOnly=false)),
-            if(savedAt==null)ChoiceChip(label:const Text('Past exams'),selected:pastOnly,showCheckmark:false,onSelected:(_)=>setState(()=>pastOnly=true)),
-          ]),
+          GlassSegments(labels:['My Timetable',if(savedAt==null)'Past exams'],
+            selected:pastOnly&&savedAt==null?1:0,onSelected:(i)=>setState(()=>pastOnly=i==1)),
           const SizedBox(height:7),
-          GlassRow(icon:Icons.calendar_month_rounded,title:'Personalised Timetable',
+          GlassRow(icon:Icons.calendar_month_rounded,title:'Personalised Timetable',compact:true,highlight:true,
             subtitle:savedAt==null?t.currentPeriod:'Saved timetable · offline copy'),
         ]else ServiceHero(title:'${t.currentPeriod.isEmpty?'Current':t.currentPeriod} Exam Timetable',subtitle:savedAt==null?'Matched from the timetable records currently imported into NOUN Update.':'Saved timetable · offline copy',icon:Icons.event_available_rounded),
         if(t.facultyOptions.isNotEmpty&&savedAt==null)NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -191,7 +189,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
         if(t.batchUnresolved.isNotEmpty)NuPanel(child:Text(
           'A verified batch is required for ${t.batchUnresolved.join(', ')}. Select your faculty or confirm with your study centre.')),
         if(t.periodMismatch)const Padding(padding:EdgeInsets.only(top:12),child:NuPanel(child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Icon(Icons.warning_amber_rounded),SizedBox(width:10),Expanded(child:Text('The imported timetable appears to belong to a different academic period. Recheck this schedule before relying on it; NOUN Update will not relabel older records as the current semester.'))]))),
-        const SizedBox(height:18),
+        const SizedBox(height:10),
         if(savedAt!=null)NuPanel(child:Text('Saved ${MaterialLocalizations.of(context).formatMediumDate(savedAt)}. Reconnect to check for changes before relying on this timetable.'))
         else ...[
           const NuTitle('Next examination'),
@@ -213,7 +211,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
 
   Widget _examCard(TimetableEntry exam,{bool featured=false,bool showStatus=true}){
     if(GreenGlass.of(context)!=null)return GlassRow(
-      icon:Icons.event_available_outlined,title:exam.courseCode,
+      icon:Icons.calendar_month_outlined,title:exam.courseCode,compact:true,highlight:featured,
       subtitle:[if(exam.courseTitle.isNotEmpty)exam.courseTitle, '${exam.date} · ${exam.time}',
         if(showStatus&&exam.isPast)'Past date'].join('\n'),
       onTap:()=>pushNu(context,NuPage(title:exam.courseCode,child:ListView(padding:const EdgeInsets.all(16),children:[

@@ -27,19 +27,18 @@ class _GlassWelcomeGateState extends State<GlassWelcomeGate> {
     if(seen==true)return widget.home;
     return Scaffold(backgroundColor:const Color(0xff00452f),body:Stack(fit:StackFit.expand,children:[
       const DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,
-        end:Alignment.bottomCenter,colors:[Color(0xff0b8554),Color(0xff00452f),Color(0xff031a12)]))),
+        end:Alignment.bottomCenter,colors:[Color(0xff1a9b60),Color(0xff005234),Color(0xff022d1d)]))),
       const GlassWaves(gold:true),
       SafeArea(child:seen==null?const Center(child:BrandLogo(size:120)):LayoutBuilder(builder:(context,box)=>
-        SingleChildScrollView(padding:const EdgeInsets.fromLTRB(23,12,23,22),
-          child:ConstrainedBox(constraints:BoxConstraints(minHeight:(box.maxHeight-34).clamp(0,double.infinity).toDouble()),
+        SingleChildScrollView(padding:const EdgeInsets.fromLTRB(15,5,15,20),
+          child:ConstrainedBox(constraints:BoxConstraints(minHeight:(box.maxHeight-25).clamp(0,double.infinity).toDouble()),
             child:Column(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
               Align(alignment:Alignment.centerRight,child:TextButton(onPressed:finish,
                 style:TextButton.styleFrom(foregroundColor:Colors.white),child:const Text('Skip'))),
               if(step==0)...[
-                const BrandLogo(size:128),
-                const SizedBox(height:16),
+                BrandLogo(size:(box.maxWidth*.44).clamp(122,178).toDouble()),
                 ClipRRect(borderRadius:BorderRadius.circular(21),child:SizedBox(
-                  width:400,height:(box.maxHeight*.32).clamp(145.0,244.0).toDouble(),
+                  width:double.infinity,height:(box.maxHeight*.37).clamp(148.0,315.0).toDouble(),
                   child:Stack(fit:StackFit.expand,children:[
                     Image.asset('assets/images/skins/editorial-campus.webp',fit:BoxFit.cover,
                       alignment:const Alignment(0,.29),cacheWidth:680,

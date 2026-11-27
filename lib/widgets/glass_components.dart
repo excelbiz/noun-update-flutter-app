@@ -1,16 +1,17 @@
 import 'package:flutter/material.dart';
 
 class GlassHero extends StatelessWidget {
-  const GlassHero({super.key,required this.title,required this.subtitle,this.icon,this.artwork,this.photoAsset});
+  const GlassHero({super.key,required this.title,required this.subtitle,this.icon,this.artwork,this.photoAsset,this.compact=false});
   final String title,subtitle;
   final IconData? icon;
   final Widget? artwork;
   final String? photoAsset;
+  final bool compact;
 
   @override Widget build(BuildContext context)=>ClipRRect(
-    borderRadius:BorderRadius.circular(15),
+    borderRadius:BorderRadius.circular(compact?12:15),
     child:DecoratedBox(decoration:const BoxDecoration(gradient:LinearGradient(
-      begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff008746),Color(0xff00452f),Color(0xff03291e)])),
+      begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff099b42),Color(0xff006337),Color(0xff003d2a)])),
       child:Stack(children:[
         if(photoAsset!=null)Positioned.fill(child:Image.asset(photoAsset!,fit:BoxFit.cover,alignment:Alignment.centerRight,
           cacheWidth:640,errorBuilder:(_,__,___)=>const SizedBox.shrink())),
@@ -19,14 +20,14 @@ class GlassHero extends StatelessWidget {
             stops:[0,.45,.91])))),
 
         const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
-        Padding(padding:const EdgeInsets.fromLTRB(15,15,12,16),child:Row(children:[
+        Padding(padding:compact?const EdgeInsets.fromLTRB(11,9,9,10):const EdgeInsets.fromLTRB(15,15,12,16),child:Row(children:[
           Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(title,style:Theme.of(context).textTheme.titleLarge?.copyWith(color:Colors.white,fontWeight:FontWeight.w800,height:1.16)),
-            const SizedBox(height:5),Text(subtitle,style:const TextStyle(color:Color(0xffe3fbeb),fontSize:12,height:1.35)),
+            Text(title,style:Theme.of(context).textTheme.titleLarge?.copyWith(color:Colors.white,fontWeight:FontWeight.w800,height:1.10,fontSize:compact?17:null)),
+            if(subtitle.isNotEmpty)...[const SizedBox(height:4),Text(subtitle,style:TextStyle(color:const Color(0xffe3fbeb),fontSize:compact?11:12,height:1.25))],
           ])),
-          if(photoAsset!=null)const SizedBox(width:110,height:72),
+          if(photoAsset!=null)SizedBox(width:compact?98:110,height:compact?70:72),
           if(artwork!=null||icon!=null)...[const SizedBox(width:10),
-            SizedBox(width:72,height:66,child:artwork??Icon(icon,size:46,color:const Color(0xffb2fbc2)))],
+            SizedBox(width:compact?66:72,height:compact?52:66,child:artwork??Icon(icon,size:compact?35:46,color:const Color(0xffb2fbc2)))],
         ])),
       ])));
 }
@@ -54,26 +55,71 @@ class GlassLineIcon extends StatelessWidget {
 }
 
 class GlassRow extends StatelessWidget {
-  const GlassRow({super.key,required this.icon,required this.title,this.subtitle,this.onTap,this.end,this.tone});
+  const GlassRow({super.key,required this.icon,required this.title,this.subtitle,this.onTap,this.end,this.tone,this.compact=false,this.highlight=false,this.progress});
   final IconData icon;
   final String title;
   final String? subtitle;
   final VoidCallback? onTap;
   final Widget? end;
   final Color? tone;
+  final bool compact,highlight;
+  final double? progress;
   @override Widget build(BuildContext context){
     final s=Theme.of(context).colorScheme;
-    final radius=BorderRadius.circular(12);
-    return Padding(padding:const EdgeInsets.only(bottom:7),child:Material(
-      color:s.surface,shape:RoundedRectangleBorder(borderRadius:radius,side:BorderSide(color:s.outlineVariant)),
+    final radius=BorderRadius.circular(compact?10:12);
+    final fill=highlight?s.primaryContainer:Color.lerp(s.surface,s.surfaceContainer,.28)!;
+    return Padding(padding:EdgeInsets.only(bottom:compact?5:7),child:Material(
+      color:fill,shape:RoundedRectangleBorder(borderRadius:radius,side:BorderSide(color:s.outlineVariant)),
       clipBehavior:Clip.antiAlias,child:ListTile(
-        minTileHeight:54,contentPadding:const EdgeInsets.symmetric(horizontal:10,vertical:3),
-        leading:GlassLineIcon(icon,tone:tone),
-        title:Text(title,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w800)),
-        subtitle:subtitle==null?null:Text(subtitle!,style:TextStyle(fontSize:12,height:1.35,color:s.onSurfaceVariant)),
+        minTileHeight:compact?46:54, minVerticalPadding:compact?4:8,
+        horizontalTitleGap:compact?8:12,
+        contentPadding:EdgeInsets.symmetric(horizontal:compact?8:10,vertical:compact?0:3),
+        leading:GlassLineIcon(icon,tone:tone,size:compact?27:37),
+        title:Text(title,style:TextStyle(fontSize:compact?13:14,fontWeight:FontWeight.w800)),
+        subtitle:subtitle==null&&progress==null?null:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          if(subtitle!=null)Text(subtitle!,style:TextStyle(fontSize:compact?11:12,height:1.18,color:s.onSurfaceVariant)),
+          if(progress!=null)Padding(padding:const EdgeInsets.only(top:4),child:ExcludeSemantics(
+            child:LinearProgressIndicator(value:progress,minHeight:3,borderRadius:BorderRadius.circular(4),
+              backgroundColor:s.primaryContainer,color:s.primary))),
+        ]),
         trailing:end??(onTap==null?null:Icon(Icons.chevron_right_rounded,size:19,color:s.onSurfaceVariant)),
         onTap:onTap,
       )));
+  }
+}
+
+/// Rounded tabs used in the native course, exam and calendar screens.
+class GlassSegments extends StatelessWidget {
+  const GlassSegments({super.key,required this.labels,required this.selected,required this.onSelected});
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme=Theme.of(context),s=theme.colorScheme;
+    return LayoutBuilder(builder:(context,box){
+      final large=MediaQuery.textScalerOf(context).scale(12)>15;
+      Widget button(int i){
+        final active=selected==i;
+        return Semantics(selected:active,button:true,child:Material(
+          color:Colors.transparent,borderRadius:BorderRadius.circular(20),clipBehavior:Clip.antiAlias,
+          child:Ink(decoration:BoxDecoration(borderRadius:BorderRadius.circular(20),
+            gradient:active?const LinearGradient(colors:[Color(0xff088c3f),Color(0xff006a32)]):null),
+            child:InkWell(onTap:()=>onSelected(i),child:ConstrainedBox(
+              constraints:const BoxConstraints(minHeight:44),
+              child:Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:6),
+                child:Align(alignment:Alignment.center,widthFactor:1,heightFactor:1,
+                  child:Text(labels[i],textAlign:TextAlign.center,style:theme.textTheme.labelSmall?.copyWith(
+                    fontSize:11,height:1.12,fontWeight:active?FontWeight.w800:FontWeight.w600,
+                    color:active?Colors.white:s.onSurface)))))))));
+      }
+      return DecoratedBox(decoration:BoxDecoration(color:s.surfaceContainer,borderRadius:BorderRadius.circular(22),
+        border:Border.all(color:s.outlineVariant)),child:Padding(padding:const EdgeInsets.all(3),
+          child:large||box.maxWidth<labels.length*63
+            ?Wrap(runSpacing:3,spacing:3,children:[for(var i=0;i<labels.length;i++)button(i)])
+            :Row(children:[for(var i=0;i<labels.length;i++)Expanded(child:button(i))])));
+    });
   }
 }
 
@@ -100,11 +146,11 @@ class GlassAction extends StatelessWidget {
   @override Widget build(BuildContext context){
     final border=BorderRadius.circular(14);
     return DecoratedBox(decoration:BoxDecoration(borderRadius:border,gradient:onPressed==null?null:
-      const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff00863b),Color(0xff005234)])),
+      const LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Color(0xff07923d),Color(0xff006332),Color(0xff00492d)])),
       child:FilledButton(onPressed:onPressed,style:FilledButton.styleFrom(
         backgroundColor:Colors.transparent,shadowColor:Colors.transparent,foregroundColor:Colors.white,
         textStyle:Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight:FontWeight.w800),
-        minimumSize:const Size(double.infinity,48),shape:RoundedRectangleBorder(borderRadius:border)),
+        minimumSize:const Size(double.infinity,44),shape:RoundedRectangleBorder(borderRadius:border)),
         child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
           if(icon!=null)...[Icon(icon,size:18),const SizedBox(width:8)],
           Flexible(child:Text(label,textAlign:TextAlign.center)),

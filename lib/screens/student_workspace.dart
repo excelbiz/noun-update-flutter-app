@@ -208,7 +208,23 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
  String? get studentId=>widget.workspace.canSync?widget.workspace.scope:null;
  final progress=<String,double>{};
  final _checked=<String>{};
- @override void didChangeDependencies(){super.didChangeDependencies();if(glass)loadProgress();}
+ final _titles=<String,String>{};
+ final _titleRequested=<String>{};
+ Future<void> _loadTitles() async {
+  final codes=widget.workspace.courses.take(12).where(_titleRequested.add).toList();
+  for(var i=0;i<codes.length;i+=3) {
+   if(!mounted)return;
+   await Future.wait(codes.skip(i).take(3).map((c)async{
+    try{
+     final result=unpack(await widget.workspace.api.getJson('/materials?q=${Uri.encodeQueryComponent(c)}'));
+     final match=records(result['items']).where((r)=>'${r['course_code']}'.trim().toUpperCase()==c).firstOrNull;
+     final title='${match?['title']??''}'.trim();
+     if(mounted&&title.isNotEmpty)setState(()=>_titles[c]=title);
+    }catch(_){/* The registered list also works offline. */}
+   }));
+  }
+ }
+ @override void didChangeDependencies(){super.didChangeDependencies();if(glass){loadProgress();_loadTitles();}}
  Future<void> loadProgress({bool refresh=false})async{
   final courses=widget.workspace.courses.where((c)=>refresh||_checked.add(c)).toList();
   await Future.wait(courses.map((course)async{
@@ -245,16 +261,16 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
     programme:widget.workspace.details['Programme'],faculty:widget.workspace.details['Faculty'],
     openResource:widget.openResource)).then((_){if(mounted)loadProgress(refresh:true);});
  Widget glassCourses(BuildContext context){
-  final items=widget.workspace.courses.where((c)=>c.contains(query.toUpperCase())&&
+  final items=widget.workspace.courses.where((c)=>'$c ${_titles[c]??''}'.toLowerCase().contains(query.toLowerCase())&&
     (section!='Favourites'||saved.contains(bookmarkKey(c)))).toList();
   return ListView(padding:const EdgeInsets.fromLTRB(15,8,15,25),children:[
     TextField(onChanged:(v){setState(()=>query=v.trim());},onSubmitted:(_){if(section=='All Courses')searchLibrary();},
-      decoration:InputDecoration(hintText:section=='All Courses'?'Search course code or title':'Search registered course codes',prefixIcon:const Icon(Icons.search),
+      decoration:InputDecoration(hintText:'Search course code or title',prefixIcon:const Icon(Icons.search),
         suffixIcon:section=='All Courses'?IconButton(tooltip:'Search course catalogue',onPressed:searchLibrary,icon:const Icon(Icons.arrow_forward)):null)),
     const SizedBox(height:9),
-    Wrap(spacing:6,runSpacing:4,children:[for(final tab in ['Registered','All Courses','Favourites'])
-      ChoiceChip(showCheckmark:false,label:Text(tab=='Registered'?'Registered (${widget.workspace.courses.length})':tab),
-        selected:tab==section,onSelected:(_){setState(()=>section=tab);if(tab=='All Courses')searchLibrary();})]),
+    GlassSegments(labels:['Registered (${widget.workspace.courses.length})','All Courses','Favourites'],
+      selected:const ['Registered','All Courses','Favourites'].indexOf(section),
+      onSelected:(i){setState(()=>section=const ['Registered','All Courses','Favourites'][i]);if(i==1)searchLibrary();}),
     const SizedBox(height:7),
     WorkspaceConflictNotice(workspace:widget.workspace),
     if(section=='All Courses')...[
@@ -262,13 +278,13 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
       if(libraryError!=null)AsyncError(libraryError!,searchLibrary),
       if(!libraryLoading&&libraryError==null&&library.isEmpty)const NuPanel(child:Text('No courses found. Try a different search.')),
       for(final row in library)GlassRow(icon:Icons.menu_book_rounded,title:'${row['course_code']}',
-        subtitle:'${row['title']??'Course material'}',onTap:()=>glassHub('${row['course_code']}')),
+        subtitle:'${row['title']??'Course material'}',compact:true,onTap:()=>glassHub('${row['course_code']}')),
       if(library.isNotEmpty)TextButton(onPressed:()=>widget.openResource('courses','Course Materials'),child:const Text('Browse the full course library')),
     ]else...[
       if(items.isEmpty)NuPanel(child:Text(section=='Favourites'?'Use the bookmark beside a registered course to add it here.':
         query.isEmpty?'Add your registered courses to build your study list.':'No registered course matches this search.')),
       for(final c in items)GlassRow(icon:Icons.menu_book_rounded,title:c,
-        subtitle:'Course materials and study tools',
+        subtitle:_titles[c]??'Course materials and study tools',compact:true,progress:progress[c],
         onTap:()=>glassHub(c),end:Row(mainAxisSize:MainAxisSize.min,children:[
           if(progress[c]!=null&&MediaQuery.textScalerOf(context).scale(12)<=15)GlassProgress(value:progress[c]!),
           PopupMenuButton<String>(tooltip:'Options for $c',
@@ -350,24 +366,26 @@ class _GlassCourseOverviewState extends State<GlassCourseOverview>{
       final row=result.data;
       final title='${row?['title']??'Course workspace'}';
       return ListView(padding:const EdgeInsets.fromLTRB(15,8,15,26),children:[
-        GlassHero(title:widget.code,subtitle:title,icon:Icons.menu_book_rounded),
+        GlassHero(title:title,subtitle:[widget.code,if(row?['units']!=null)'${row!['units']} units'].join(' · '),
+          icon:Icons.menu_book_rounded,compact:true),
         const SizedBox(height:10),
-        Wrap(spacing:6,children:[for(final name in ['Overview','Materials','Summary','Past Qs'])
-          ChoiceChip(showCheckmark:false,label:Text(name),selected:name==tab,onSelected:(_)=>setState(()=>tab=name))]),
+        GlassSegments(labels:const ['Overview','Materials','Summary','Past Qs'],
+          selected:const ['Overview','Materials','Summary','Past Qs'].indexOf(tab),
+          onSelected:(i)=>setState(()=>tab=const ['Overview','Materials','Summary','Past Qs'][i])),
         const SizedBox(height:7),
         if(result.connectionState==ConnectionState.waiting)const LinearProgressIndicator(),
-        if(result.hasError)AsyncError('Course materials could not load.',()=>setState(()=>material=fetch())),
+        if(result.hasError)AsyncError('Course materials could not load.',()=>setState((){material=fetch();})),
         if(tab=='Overview')...[
-          GlassRow(icon:Icons.tag_rounded,title:'Course code',subtitle:widget.code),
-          if(row?['title']!=null)GlassRow(icon:Icons.menu_book_outlined,title:'Course title',subtitle:title),
-          if(row?['units']!=null)GlassRow(icon:Icons.format_list_numbered_rounded,title:'Units',subtitle:'${row!['units']}'),
-          if(widget.programme?.trim().isNotEmpty==true)GlassRow(icon:Icons.school_outlined,title:'Your programme',subtitle:widget.programme),
-          if(widget.faculty?.trim().isNotEmpty==true)GlassRow(icon:Icons.account_balance_outlined,title:'Your faculty',subtitle:widget.faculty),
+          GlassRow(icon:Icons.tag_rounded,title:'Course code',subtitle:widget.code,compact:true),
+          if(row?['title']!=null)GlassRow(icon:Icons.menu_book_outlined,title:'Course title',subtitle:title,compact:true),
+          if(row?['units']!=null)GlassRow(icon:Icons.format_list_numbered_rounded,title:'Units',subtitle:'${row!['units']}',compact:true),
+          if(widget.programme?.trim().isNotEmpty==true)GlassRow(icon:Icons.school_outlined,title:'Programme',subtitle:widget.programme,compact:true),
+          if(widget.faculty?.trim().isNotEmpty==true)GlassRow(icon:Icons.account_balance_outlined,title:'Faculty',subtitle:widget.faculty,compact:true),
           const SizedBox(height:8),GlassAction(label:'View Course Materials',icon:Icons.menu_book_outlined,onPressed:()=>setState(()=>tab='Materials')),
         ]else if(tab=='Materials')...[
           if(row!=null&&int.tryParse('${row['id']}')!=null)...[
             GlassRow(icon:Icons.picture_as_pdf_outlined,title:'Main course material',subtitle:'PDF · open in native reader',
-              tone:nuRed,onTap:()=>openPdf(row)),
+              tone:nuRed,compact:true,onTap:()=>openPdf(row)),
             GlassRow(icon:Icons.edit_note_rounded,title:'Study units and notes',onTap:()=>pushNu(context,
               NativeStudy(api:widget.api,row:row,userId:widget.userId))),
             GlassAction(label:'Open in Reader',icon:Icons.menu_book_rounded,onPressed:()=>openPdf(row)),
