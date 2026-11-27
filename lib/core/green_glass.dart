@@ -71,7 +71,7 @@ ThemeData buildGreenGlass({Brightness brightness = Brightness.light, String? fon
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
       backgroundColor: const Color(0xff00713d), foregroundColor: Colors.white,
       minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-      textStyle: const TextStyle(fontWeight: FontWeight.w700))),
+      textStyle: base.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800))),
     dialogTheme: DialogThemeData(backgroundColor: surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: surface,

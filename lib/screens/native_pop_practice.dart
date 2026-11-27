@@ -8,7 +8,7 @@ import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 
 const popTitle = 'POP Exam Practice';
-const _difficulties = {'': 'All levels', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
+const _difficulties = {'': 'Any difficulty', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
 final _paperId = RegExp(r'^[a-z0-9][a-z0-9-]{1,79}$');
 final _courseCode = RegExp(r'^[A-Z]{2,5}[0-9]{3}$');
 
@@ -201,7 +201,10 @@ class _PopPaperState extends State<_PopPaper> {
               Semantics(selected: page == i, label: 'Question ${i + 1}${attempted.contains(i) ? ', attempted' : ''}',
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(minimumSize: const Size(46, 46), padding: EdgeInsets.zero,
-                    backgroundColor: page == i ? scheme.primaryContainer : null),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    side: BorderSide(color: page == i ? scheme.primary : scheme.outlineVariant),
+                    backgroundColor: page == i ? scheme.primaryContainer : attempted.contains(i)
+                      ? Color.lerp(scheme.surface, scheme.primary, .16) : scheme.surface),
                   onPressed: () => change(() => page = i),
                   child: Text('${i + 1}'))),
           ]),
@@ -234,7 +237,7 @@ class _PopPaperState extends State<_PopPaper> {
           icon: review ? Icons.arrow_back : Icons.checklist_rounded,
           onPressed: () => change(() { review = !review; page = 0; })),
         const SizedBox(height: 7),
-        const Text('Progress is saved on this device when you reopen this paper.'),
+        const Text('Your progress is saved on this device.'),
       ]);
     }));
 }

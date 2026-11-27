@@ -188,6 +188,10 @@ void main() {
     await tester.tap(find.text('Study Hub').hitTestable().first);
     await tester.pumpAndSettle();
     expect(find.text('Revision plan'),findsOneWidget);
+    await tester.runAsync(()=>precacheImage(
+      const ResizeImage(AssetImage('assets/images/skins/students.webp'),width:640),
+      tester.element(find.text('Revision plan'))));
+    await tester.pumpAndSettle();
     await capture(tester,key,'green-glass-study-hub-light');
     await Appearance.instance.change(mode:ThemeMode.dark);
     await tester.pumpAndSettle();
