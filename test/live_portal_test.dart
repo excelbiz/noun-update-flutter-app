@@ -20,6 +20,7 @@ import 'package:noun_update_student_app/screens/live_portal.dart';
 import 'package:noun_update_student_app/screens/native_tools.dart';
 import 'package:noun_update_student_app/screens/glass_welcome.dart';
 import 'package:noun_update_student_app/screens/native_account.dart';
+import 'package:noun_update_student_app/screens/native_mock.dart';
 import 'package:noun_update_student_app/screens/native_notifications.dart';
 import 'package:noun_update_student_app/screens/native_timetable.dart';
 
@@ -177,20 +178,20 @@ void main() {
     await Appearance.instance.change(mode:ThemeMode.dark);
     await tester.pumpAndSettle();
     await capture(tester,key,'green-glass-home-dark');
-    await tester.tap(find.text('Mock e-Exam').hitTestable().first);
+    await tester.tap(find.text('Mock E-Exam').hitTestable().first);
     await tester.pumpAndSettle();
-    expect(find.byType(NativeUnavailable),findsOneWidget);
+    expect(find.byType(NativeMockSetup),findsOneWidget);
     await Appearance.instance.change(mode:ThemeMode.light);
     await tester.pumpAndSettle();
-    expect(Theme.of(tester.element(find.byType(NativeUnavailable))).brightness,Brightness.light);
+    expect(Theme.of(tester.element(find.byType(NativeMockSetup))).brightness,Brightness.light);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Study Hub').hitTestable().first);
     await tester.pumpAndSettle();
-    expect(find.text('Revision plan'),findsOneWidget);
+    expect(find.text('Daily Study Plan'),findsOneWidget);
     await tester.runAsync(()=>precacheImage(
-      const ResizeImage(AssetImage('assets/images/skins/students.webp'),width:640),
-      tester.element(find.text('Revision plan'))));
+      const ResizeImage(AssetImage('assets/images/skins/glass-student.webp'),width:640),
+      tester.element(find.text('Daily Study Plan'))));
     await tester.pumpAndSettle();
     await capture(tester,key,'green-glass-study-hub-light');
     await Appearance.instance.change(mode:ThemeMode.dark);
@@ -211,7 +212,7 @@ void main() {
     await tester.runAsync(()async{
       final context=tester.element(find.byType(GlassWelcomeGate));
       await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
-      if(context.mounted)await precacheImage(const ResizeImage(AssetImage('assets/images/skins/editorial-campus.webp'),width:680),context);
+      if(context.mounted)await precacheImage(const ResizeImage(AssetImage('assets/images/skins/glass-campus.webp'),width:880),context);
     });
     await tester.pumpAndSettle();
     expect(find.text('NOUN Update'),findsOneWidget);
@@ -227,7 +228,28 @@ void main() {
     await tester.pumpWidget(app());await tester.pumpAndSettle();
     expect(find.text('Dashboard ready'),findsOneWidget);
   });
-  for(final (width,scaling) in [(390.0,1.0),(320.0,1.5),(430.0,1.0)]){
+  for(final dark in [false,true]){
+    testWidgets('The branded production splash hands off to the next native screen, dark=$dark',(tester)async{
+      tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
+      addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+      final key=GlobalKey();
+      await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(
+        theme:buildGreenGlass(brightness:dark?Brightness.dark:Brightness.light),
+        debugShowCheckedModeBanner:false,home:const GlassWelcomeGate(autoLaunch:true,home:Text('Native home ready')))));
+      await tester.runAsync(()async{
+        final context=tester.element(find.byType(GlassWelcomeGate));
+        await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
+        await precacheImage(const ResizeImage(AssetImage('assets/images/skins/glass-campus.webp'),width:880),context);
+      });
+      await tester.pump();
+      expect(find.text('Excellence in Your Academics'),findsOneWidget);
+      await capture(tester,key,'green-glass-splash-${dark?'dark':'light'}');
+      await tester.pump(const Duration(milliseconds:1600));await tester.pumpAndSettle();
+      expect(find.text('Native home ready'),findsOneWidget);
+      expect(tester.takeException(),isNull);
+    });
+  }
+  for(final (width,scaling) in [(320.0,1.5),(360.0,1.0),(375.0,1.0),(390.0,1.0),(412.0,1.0),(430.0,1.0)]){
     testWidgets('Green Glass inner routes fit at $width with $scaling text',(tester)async{
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});
@@ -291,7 +313,7 @@ void main() {
     final key=GlobalKey();
     await tester.pumpWidget(RepaintBoundary(key:key,child:NounUpdateApp(home:LivePortal(
       apiClient:GlassVisualApi(services),serviceBundle:ServiceBundle(jsonEncode(services)),preview:true,previewData:const{
-        'profile':{'id':'12','name':'Preview Student','email':'student@example.test'},
+        'profile':{'id':'12','name':'Preview Student','email':'student@example.test','matric_number':'NOU000000000'},
         'details':{'Programme':'BSc Computer Science','Faculty':'Faculty of Computing'},
         'wallet':{'balance_kobo':250000,'transactions':[
           {'title':'Wallet funding','amount_kobo':350000,'created_at':'19 Nov 2026'},

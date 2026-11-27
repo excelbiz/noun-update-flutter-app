@@ -1,3 +1,4 @@
+import 'glass_components.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../core/skin_theme.dart';
@@ -87,13 +88,11 @@ class NuPanel extends StatelessWidget {
   if(GreenGlass.of(context)!=null){
    final scheme=theme.colorScheme;
    final strong=color==nuDeep||color==nuGreen;
-   final fill=strong?nuDeep:color==Colors.white?scheme.surface:Color.lerp(scheme.surface,color,.09)!;
-   return Container(margin:const EdgeInsets.only(bottom:10),decoration:BoxDecoration(
-    borderRadius:BorderRadius.circular(15),
-    gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,
-     colors:[fill,strong?const Color(0xff07663e):Color.lerp(fill,scheme.primaryContainer,.25)!]),
-    border:Border.all(color:strong?const Color(0xff387b59):scheme.outlineVariant)),
-    child:Material(color:Colors.transparent,child:Padding(padding:EdgeInsets.all(padding),child:child)));
+   if(strong)return Container(margin:const EdgeInsets.only(bottom:9),padding:EdgeInsets.all(padding),
+    decoration:BoxDecoration(borderRadius:BorderRadius.circular(13),border:Border.all(color:scheme.outlineVariant),
+     gradient:const LinearGradient(colors:[nuDeep,Color(0xff07663e)])),child:child);
+   return Padding(padding:const EdgeInsets.only(bottom:9),child:GlassSurface(
+    padding:EdgeInsets.all(padding),radius:13,highlight:color!=Colors.white,child:child));
   }
   final skinned=tokens!=null&&tokens.skin.isPremium;
   final glass=skinned&&tokens.skin==AppSkin.glassmorphism;

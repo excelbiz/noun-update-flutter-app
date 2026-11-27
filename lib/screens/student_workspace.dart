@@ -9,6 +9,7 @@ import '../widgets/glass_components.dart';
 import '../core/green_glass.dart';
 import '../core/study_state_store.dart';
 import 'native_tools.dart';
+import 'native_past_questions.dart';
 
 class StudentWorkspace extends ChangeNotifier {
   StudentWorkspace(this.scope,{ApiClient? api}):api=api??ApiClient();
@@ -397,7 +398,7 @@ class _GlassCourseOverviewState extends State<GlassCourseOverview>{
           GlassRow(icon:Icons.description_outlined,title:'Exam Summary',subtitle:'Open the exam revision catalogue',
             onTap:()=>widget.openResource('exam-summary','Exam Summary')),
         ]else
-          GlassRow(icon:Icons.assignment_outlined,title:'Past Questions',onTap:()=>widget.openResource('past-questions','Past Questions')),
+          GlassRow(icon:Icons.assignment_outlined,title:'Past Questions',onTap:()=>pushNu(context,NativePastQuestions(api:widget.api,course:widget.code))),
       ]);
     }));
 }

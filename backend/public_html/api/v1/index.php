@@ -25,6 +25,16 @@ try {
     if(isset($_GET['route']))$path='/'.trim((string)$_GET['route'],'/');
     if($method==='GET'&&$path==='/')nu_send(['name'=>'NOUN Update mobile API','version'=>'1.0','health_url'=>'/api/v1/health','logo_url'=>$nuConfig['site_url'].'/images/logo.webp']);
     if($method==='GET'&&$path==='/services')nu_send(['items'=>nu_services($nuConfig)]);
+    if ($method === 'GET' && ($path === '/past-questions' || $path === '/past-questions/pdf')) {
+        require_once dirname(__DIR__,2).'/nu-mobile/past-questions/service.php';
+        $code = nu_past_query($_GET['q']??'');
+        if ($path === '/past-questions') nu_send(['items'=>array_values(nu_past_search($code))]);
+        $pdf=nu_past_pdf($nuConfig['root'],$code,$_GET['document']??null);
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: inline');
+        header('Content-Length: '.filesize($pdf));
+        readfile($pdf);exit;
+    }
     if($method==='GET' && preg_match('#^/pop-practice(?:/([a-z0-9][a-z0-9-]{1,79}))?$#D',$path,$popMatch)){
         require_once dirname(__DIR__,2).'/nu-mobile/pop-practice/service.php';
         $file=$nuConfig['pop_papers_file']??getenv('NU_POP_PAPERS_FILE');
@@ -70,6 +80,7 @@ try {
     if($method==='POST'&&$path==='/auth/login'){$b=nu_body();nu_send($store->login((string)($b['email']??''),(string)($b['password']??''),$ip));}
     if($method==='POST'&&$path==='/auth/refresh'){$store->rate('refresh',$ip,60,900);$b=nu_body();nu_send($store->refresh((string)($b['refresh_token']??'')));}
     if($method==='GET'&&$path==='/exam-summaries')nu_send(nu_exam_catalogue($content,(string)($_GET['q']??''),(int)($_GET['page']??1)));
+    if($method==='GET'&&$path==='/timetable/general')nu_send(nu_general_timetable($content,is_string($_GET['q']??null)?$_GET['q']:'',(int)($_GET['page']??1)));
     if($method==='GET'&&$path==='/timetable')nu_send(nu_timetable($content,(string)($_GET['courses']??''),is_string($_GET['faculty']??null)?$_GET['faculty']:''));
     if($method==='GET'&&$path==='/download'){
         $file=$store->takeDownload((string)($_GET['ticket']??''));

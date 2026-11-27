@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/api_client.dart';
@@ -19,7 +20,11 @@ class NativePdf extends StatefulWidget {
 class _NativePdfState extends State<NativePdf>{
  PdfControllerPinch? controller;
  Object? error;
- bool saved=false,saving=false;
+ bool saved=false,saving=false,fullScreen=false;
+ int? bookmark;
+ Timer? _positionTimer;
+ SharedPreferences? _preferences;
+ String get _readerKey=>'nu-pdf-v1-${OfflineMaterials.idFor(widget.path)}';
  double? scrubPage;
  int page=0,count=0;
  bool get canDownload=>OfflineMaterials.idFor(widget.path)!=null;
@@ -27,9 +32,16 @@ class _NativePdfState extends State<NativePdf>{
  Future<void> load()async{
   try{
    final cached=canDownload?await OfflineMaterials.find(widget.path):null;
+   if(canDownload)_preferences=await SharedPreferences.getInstance();
    final doc=cached!=null?await PdfDocument.openFile(cached.path):await PdfDocument.openData(await widget.api.getPdf(widget.path));
    if(!mounted){await doc.close();return;}
-   setState((){saved=cached!=null;controller=PdfControllerPinch(document:Future.value(doc));count=doc.pagesCount;page=1;});
+   final initial=(_preferences?.getInt('$_readerKey-position')??1).clamp(1,doc.pagesCount);
+   final storedMark=_preferences?.getInt('$_readerKey-bookmark');
+   setState((){
+     saved=cached!=null;controller=PdfControllerPinch(document:Future.value(doc),initialPage:initial);
+     count=doc.pagesCount;page=initial;
+     bookmark=storedMark!=null&&storedMark<=count?storedMark:null;
+   });
   }catch(e){if(mounted)setState(()=>error=e);}
  }
  Future<void> save()async{
@@ -41,17 +53,52 @@ class _NativePdfState extends State<NativePdf>{
   }catch(e){if(mounted)nuMessage(context,e is ApiException?e.message:'Could not save this PDF. Check your connection and available storage.');}
   finally{if(mounted)setState(()=>saving=false);}
  }
- @override void dispose(){controller?.dispose();super.dispose();}
- @override Widget build(BuildContext context)=>NuPage(title:widget.title,actions:[
-  if(canDownload&&controller!=null)IconButton(tooltip:saved?'Available offline':'Save for offline reading',
-   onPressed:saving||saved?null:save,icon:Icon(saved?Icons.download_done:Icons.download_outlined)),
- ],child:controller!=null?Column(children:[
+ void _persistPosition(){
+  final prefs=_preferences;
+  if(prefs!=null&&page>0)unawaited(prefs.setInt('$_readerKey-position',page).then<void>((_){}).catchError((Object _){}));
+ }
+ void _pageChanged(int value){
+  if(!mounted||value<1||value==page)return;
+  setState(()=>page=value);
+  _positionTimer?.cancel();
+  _positionTimer=Timer(const Duration(milliseconds:450),_persistPosition);
+ }
+ Future<void> _setBookmark()async{
+  final same=bookmark==page;
+  try{
+   final prefs=_preferences;
+   if(prefs!=null){
+    final ok=same?await prefs.remove('$_readerKey-bookmark'):await prefs.setInt('$_readerKey-bookmark',page);
+    if(!ok)throw StateError('Unable to save bookmark');
+   }
+   if(mounted){
+    setState(()=>bookmark=same?null:page);
+    nuMessage(context,same?'Page bookmark removed.':prefs==null?'Page marked for this reading session.':'Bookmarked page $page.');
+   }
+  }catch(_){if(mounted)nuMessage(context,'Could not save this page bookmark.');}
+ }
+ Future<void> _jump()async{
+  String input='';
+  final chosen=await showDialog<int>(context:context,builder:(context)=>AlertDialog(
+   title:const Text('Find a page'),content:TextField(autofocus:true,keyboardType:TextInputType.number,
+     decoration:InputDecoration(labelText:'Page number (1–$count)'),onChanged:(value)=>input=value,
+     onSubmitted:(value)=>Navigator.pop(context,int.tryParse(value))),
+   actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
+     FilledButton(onPressed:()=>Navigator.pop(context,int.tryParse(input)),child:const Text('Go to page'))]));
+  if(chosen!=null&&mounted){
+   if(chosen<1||chosen>count){nuMessage(context,'Choose a page from 1 to $count.');return;}
+   turn(chosen);
+  }
+ }
+ @override void dispose(){_positionTimer?.cancel();_persistPosition();controller?.dispose();super.dispose();}
+ @override Widget build(BuildContext context){
+  final body=controller!=null?Column(children:[
   if(saving)const LinearProgressIndicator(),
   Expanded(child:Padding(padding:EdgeInsets.all(GreenGlass.of(context)==null?0:7),
    child:ClipRRect(borderRadius:BorderRadius.circular(9),child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainer,
-    child:PdfViewPinch(controller:controller!,onPageChanged:(value)=>setState(()=>page=value)))))),
+    child:PdfViewPinch(controller:controller!,onPageChanged:_pageChanged))))),
 
-  Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DecoratedBox(
+  if(!fullScreen)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DecoratedBox(
    decoration:BoxDecoration(color:Theme.of(context).colorScheme.surfaceContainer,
     borderRadius:BorderRadius.circular(24),border:Border.all(color:Theme.of(context).colorScheme.outlineVariant)),
    child:Row(mainAxisSize:MainAxisSize.min,mainAxisAlignment:MainAxisAlignment.center,children:[
@@ -60,12 +107,34 @@ class _NativePdfState extends State<NativePdf>{
       semanticsLabel:'Page ${scrubPage?.round()??(page==0?1:page)} of $count',style:const TextStyle(fontWeight:FontWeight.w700)),
     IconButton(tooltip:'Next page',onPressed:page<count?()=>turn(page+1):null,icon:const Icon(Icons.chevron_right)),
    ]))),
-  if(GreenGlass.of(context)!=null&&count>1)Slider(
+  if(!fullScreen&&GreenGlass.of(context)!=null&&count>1)Slider(
     value:(scrubPage??page.toDouble()).clamp(1,count).toDouble(),min:1,max:count.toDouble(),
     semanticFormatterCallback:(value)=>'Page ${value.round()}',
     onChanged:(value)=>setState(()=>scrubPage=value),
     onChangeEnd:(value){setState(()=>scrubPage=null);turn(value.round());}),
- ]):error!=null?Center(child:AsyncError(error!,(){setState(()=>error=null);load();})):const Center(child:CircularProgressIndicator()));
+  if(fullScreen)Align(alignment:Alignment.centerRight,child:IconButton(tooltip:'Exit full-screen reading',
+    onPressed:()=>setState(()=>fullScreen=false),icon:const Icon(Icons.fullscreen_exit))),
+ ]):error!=null?Center(child:AsyncError(error!,(){setState(()=>error=null);load();})):const Center(child:CircularProgressIndicator());
+  // Retain the same viewer element and position when showing/hiding the toolbar.
+  return Scaffold(appBar:fullScreen?null:AppBar(title:Text(widget.title,maxLines:2,overflow:TextOverflow.ellipsis),
+   actions:controller==null?null:[
+    IconButton(tooltip:'Find a page',onPressed:_jump,icon:const Icon(Icons.search,size:20)),
+    PopupMenuButton<String>(onSelected:(value){
+     switch(value){
+      case 'bookmark':unawaited(_setBookmark());
+      case 'goto':if(bookmark!=null)turn(bookmark!);
+      case 'full':setState(()=>fullScreen=true);
+      case 'offline':unawaited(save());
+     }
+    },itemBuilder:(_)=>[
+     PopupMenuItem(value:'bookmark',child:Text(bookmark==page?'Remove page bookmark':'Bookmark this page')),
+     if(bookmark!=null)PopupMenuItem(value:'goto',child:Text('Go to bookmarked page ($bookmark)')),
+     const PopupMenuItem(value:'full',child:Text('Full-screen reading')),
+     if(canDownload)PopupMenuItem(value:'offline',enabled:!saving&&!saved,
+       child:Text(saved?'Available offline':'Save for offline reading')),
+    ]),
+   ]),body:SafeArea(top:fullScreen,child:body));
+ }
  void turn(int target)=>controller!.jumpToPage(target);
 }
 
@@ -175,15 +244,22 @@ class _NativeCalendarState extends State<NativeCalendar>{
   if(GreenGlass.of(context)==null)return GlassRow(icon:Icons.event_available_outlined,title:'${ev['title']}',
     subtitle:label,onTap:()=>detail(ev));
   final scheme=Theme.of(context).colorScheme;
-  final upcoming=DateTime.tryParse('${ev['start_at']}')?.isAfter(DateTime.now())==true;
+  final now=DateTime.now();
+  final start=DateTime.tryParse('${ev['start_at']}');
+  final end=DateTime.tryParse('${ev['end_at']}')??start;
+  final endCutoff=end!=null&&end.hour==0&&end.minute==0&&end.second==0?
+    DateTime(end.year,end.month,end.day+1):end;
+  final complete=endCutoff?.isBefore(now)==true;
+  final ongoing=!complete&&start!=null&&!start.isAfter(now);
+  final status=complete?'Completed':ongoing?'Ongoing':start==null?'Date to be confirmed':'Upcoming';
   return Stack(children:[
    Positioned(top:index==0?23:0,bottom:index+1==total?null:0,height:index+1==total?23:null,
      left:10,width:2,child:ColoredBox(color:scheme.outlineVariant)),
    Padding(padding:const EdgeInsets.only(left:29),child:GlassRow(icon:Icons.event_available_outlined,
-     title:'${ev['title']}',subtitle:label,compact:true,onTap:()=>detail(ev))),
+     title:'${ev['title']}',subtitle:'$label · $status',compact:true,onTap:()=>detail(ev))),
    Positioned(top:12,left:0,child:ExcludeSemantics(child:Container(width:22,height:22,
-     decoration:BoxDecoration(shape:BoxShape.circle,color:upcoming?const Color(0xffd99000):const Color(0xff08833c)),
-     child:Icon(upcoming?Icons.schedule_rounded:Icons.check_rounded,size:13,color:Colors.white)))),
+     decoration:BoxDecoration(shape:BoxShape.circle,color:complete?const Color(0xff098039):ongoing?const Color(0xffae7204):scheme.surfaceContainerHigh),
+     child:Icon(complete?Icons.check_rounded:ongoing?Icons.circle_rounded:Icons.schedule_rounded,size:13,color:complete||ongoing?Colors.white:scheme.onSurfaceVariant)))),
   ]);
  }
  String session(Map<String,dynamic> event){

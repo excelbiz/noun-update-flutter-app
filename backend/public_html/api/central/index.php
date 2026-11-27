@@ -40,7 +40,7 @@ try {
     // Mobile endpoint accepts bearer tokens only, never ambient browser cookies.
     unset($_COOKIE[NU_AUTH_COOKIE]);
     $body = [];
-    if ($method === 'POST') {
+    if ($method === 'POST' && $route !== '/profile/photo') {
         $raw = file_get_contents('php://input', false, null, 0, 65537);
         if (strlen($raw ?: '') > 65536) failure(413, 'TOO_LARGE', 'Request is too large.');
         try { $body = json_decode($raw ?: '{}', true, 32, JSON_THROW_ON_ERROR); }
@@ -80,6 +80,69 @@ try {
         $stmt=$pdo->prepare('UPDATE nu_auth_sessions SET revoked_at=NOW() WHERE token_hash=? AND account_id=?');
         $stmt->execute([hash('sha256',$match[1]),$accountId]);
         response(['data'=>['signed_out'=>true]]);
+    }
+    if (str_starts_with($route, '/mock/')) {
+        require_once $root.'/nu-mobile/companion/analytics.php';
+        require_once $root.'/nu-mobile/mock/service.php';
+        $mockDb = NuPremiumAnalytics::mockPdoFromEnvironment();
+        if (!$mockDb) failure(503, 'MOCK_UNAVAILABLE', 'The Mock e-Exam question bank is not connected on this server.');
+        $email = $pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
+        $email->execute([$accountId]);
+        $verified = $email->fetchColumn();
+        $mock = new NuMobileMock($mockDb, $accountId, is_string($verified) ? $verified : null);
+        try {
+            if ($method==='GET' && $route==='/mock/courses') response(['data'=>['items'=>$mock->courses((string)($_GET['q']??''))]]);
+            if ($method==='GET' && $route==='/mock/active') response(['data'=>['attempt'=>$mock->active()]]);
+            if ($method==='GET' && $route==='/mock/history') response(['data'=>['items'=>$mock->history()]]);
+            if ($method==='POST' && $route==='/mock/start') {
+                if (!is_int($body['course_id']??null)||!is_string($body['mode']??null)) {
+                    failure(422,'MOCK_START','Choose a course and practice mode.');
+                }
+                response(['data'=>$mock->start($body['course_id'],$body['mode'])]);
+            }
+            if (preg_match('#^/mock/attempt/([a-f0-9]{32})(?:/(save|finish))?$#D',$route,$m)) {
+                if ($method==='GET' && !isset($m[2])) response(['data'=>$mock->get($m[1])]);
+                if ($method==='POST' && isset($m[2])) response(['data'=>$mock->change($m[1],$m[2],$body)]);
+            }
+        } catch (NuMockFailure $e) { failure($e->status,$e->reason,$e->getMessage()); }
+        failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
+    }
+    if ($route === '/profile/photo') {
+        require_once $root.'/nu-mobile/profile-photo/service.php';
+        $photos = new NuProfilePhoto($pdo);
+        try {
+            if ($method === 'GET') {
+                $photo = $photos->get($accountId);
+                if (!$photo) failure(404, 'PHOTO_NOT_SET', 'You have not added a profile photo.');
+                $etag = '"'.$photo['revision'].'"';
+                header('Cache-Control: private, no-cache');
+                header('Vary: Authorization');
+                header('ETag: '.$etag);
+                if (($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) { http_response_code(304); exit; }
+                header('Content-Type: image/jpeg');
+                header('Content-Length: '.strlen($photo['photo_jpeg']));
+                header('Content-Disposition: inline; filename="profile-'.$photo['revision'].'.jpg"');
+                echo $photo['photo_jpeg'];
+                exit;
+            }
+            if ($method === 'POST') {
+                $declared = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+                if ($declared >= NuProfilePhoto::MAX_BYTES) {
+                    failure(413, 'PHOTO_TOO_LARGE', 'Your photo must be smaller than 150 KB.');
+                }
+                $bytes = file_get_contents('php://input', false, null, 0, NuProfilePhoto::MAX_BYTES);
+                if (!is_string($bytes) || $bytes === '') failure(422, 'PHOTO_INVALID', 'Select a photo.');
+                $mime = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
+                response(['data'=>['revision'=>$photos->replace($accountId, $bytes, $mime)]]);
+            }
+            if ($method === 'DELETE') {
+                $photos->remove($accountId);
+                response(['data'=>['revision'=>null]]);
+            }
+        } catch (NuProfilePhotoError $e) {
+            failure($e->status, $e->reason, $e->getMessage());
+        }
+        failure(405, 'METHOD_NOT_ALLOWED', 'This profile photo action is not supported.');
     }
     if ($route==='/workspace') {
         require_once $root.'/nu-mobile/workspace/service.php';
@@ -165,14 +228,29 @@ try {
             $walletSnapshot=['wallet_id'=>0,'wallet'=>null];
             $walletWarning='Your wallet is temporarily unavailable. Your student account remains available.';
         }
+        $photoAvailable = false;
+        $photoRevision = null;
+        try {
+            $photoService = $root.'/nu-mobile/profile-photo/service.php';
+            if (is_file($photoService)) {
+                require_once $photoService;
+                $photoRevision = (new NuProfilePhoto($pdo))->revision($accountId);
+                $photoAvailable = function_exists('imagecreatefromstring') && function_exists('imagejpeg');
+            }
+        } catch (Throwable $e) {
+            // Keep authentication, workspace and wallet working before the optional migration.
+            error_log('[CENTRAL MOBILE PHOTO] Profile photo storage unavailable.');
+        }
         response(['data'=>[
-            'profile'=>['id'=>$accountId,'name'=>$account['display_name'] ?: 'Student','email'=>$account['email']],
+            'profile'=>['id'=>$accountId,'name'=>$account['display_name'] ?: 'Student','email'=>$account['email'],
+                'matric_number'=>$account['matric_no'] ?? null,'photo_revision'=>$photoRevision],
             'wallet'=>$walletSnapshot['wallet'],
             'wallet_warning'=>$walletWarning,
             'workspace'=>$bootstrapWorkspace,
             'settings'=>$bootstrapSettings,
             'feature_flags'=>[
                 'central_account'=>true,
+                'profile_photo'=>$photoAvailable,
                 'wallet_linked'=>$walletSnapshot['wallet_id']>0,
                 'wallet_available'=>$walletSnapshot['wallet']!==null,
                 'wallet_funding'=>false,
@@ -213,3 +291,4 @@ try {
     error_log('[CENTRAL MOBILE API] '.$e->getMessage());
     failure(503,'UNAVAILABLE','The account service is temporarily unavailable. Please try again shortly.');
 }
+

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -114,7 +115,7 @@ class ApiClient {
     try { return await _refreshing!; } finally { _refreshing = null; }
   }
 
-  bool _central(String path) => path.startsWith('/premium/') || path.startsWith('/motivation/') || path.startsWith('/auth/') || path.startsWith('/wallet') || path == '/app/bootstrap' || path == '/workspace' || path == '/saved-resources' || path.startsWith('/profile') || path.startsWith('/course-summary') || path.startsWith('/orders') || path.contains('/state') || (path.startsWith('/exam-summaries/') && !path.endsWith('/pdf'));
+  bool _central(String path) => path.startsWith('/mock/') || path.startsWith('/premium/') || path.startsWith('/motivation/') || path.startsWith('/auth/') || path.startsWith('/wallet') || path == '/app/bootstrap' || path == '/workspace' || path == '/saved-resources' || path.startsWith('/profile') || path.startsWith('/course-summary') || path.startsWith('/orders') || path.contains('/state') || (path.startsWith('/exam-summaries/') && !path.endsWith('/pdf'));
 
   Uri _uri(String path) {
     if (!_central(path)) return Uri.parse('${AppConfig.apiBaseUrl}$path');
@@ -161,6 +162,88 @@ class ApiClient {
     return _decode(response);
   }
 
+  static const maxPhotoBytes = 150000;
+  static const _photoPath = '/profile/photo';
+
+  Future<http.StreamedResponse> _photoRequest(String method, {Uint8List? photo}) async {
+    final generation = _sessionGeneration;
+    Future<http.StreamedResponse> send() async {
+      final headers = await _headers(_photoPath);
+      if (generation != _sessionGeneration || !headers.containsKey('Authorization')) {
+        throw const ApiException('Sign in again to manage your profile photo.', statusCode: 401);
+      }
+      final request = http.Request(method, _uri(_photoPath))..followRedirects = false;
+      request.headers.addAll(headers);
+      if (photo != null) {
+        request.headers['Content-Type'] = 'image/jpeg';
+        request.bodyBytes = photo;
+      }
+      request.headers['Accept'] = method == 'GET' ? 'image/jpeg, application/json' : 'application/json';
+      final response = await _client.send(request).timeout(const Duration(seconds: 25));
+      if (generation != _sessionGeneration) {
+        unawaited(response.stream.drain<void>().catchError((Object _) {}));
+        throw const ApiException('Your session changed. Sign in and try again.', statusCode: 401);
+      }
+      return response;
+    }
+
+    var response = await send();
+    if (response.statusCode == 401) {
+      final body = await _readPhotoResponse(response);
+      if (generation != _sessionGeneration || !await _refreshOnce()) {
+        _decode(body);
+        throw const ApiException('Sign in again to manage your profile photo.', statusCode: 401);
+      }
+      response = await send();
+    }
+    return response;
+  }
+
+  Future<http.Response> _readPhotoResponse(http.StreamedResponse response) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final part in response.stream.timeout(const Duration(seconds: 25))) {
+      if (bytes.length + part.length >= maxPhotoBytes) {
+        throw const ApiException('The profile photo exceeds the size limit.');
+      }
+      bytes.add(part);
+    }
+    return http.Response.bytes(bytes.takeBytes(), response.statusCode, headers: response.headers);
+  }
+
+  Future<Uint8List?> getProfilePhoto() async {
+    final generation = _sessionGeneration;
+    final result = await _readPhotoResponse(await _photoRequest('GET'));
+    if (generation != _sessionGeneration) return null;
+    if (result.statusCode == 404) return null;
+    if (result.statusCode != 200) {
+      _decode(result);
+      throw const ApiException('Unable to load your profile photo.');
+    }
+    final bytes = result.bodyBytes;
+    if (result.headers['content-type']?.split(';').first != 'image/jpeg' ||
+        bytes.length < 4 || bytes[0] != 255 || bytes[1] != 216) {
+      throw const ApiException('The profile photo could not be read.');
+    }
+    return bytes;
+  }
+
+  Future<String> uploadProfilePhoto(Uint8List bytes) async {
+    if (bytes.isEmpty || bytes.length >= maxPhotoBytes) {
+      throw const ApiException('Your photo must be smaller than 150 KB.');
+    }
+    final response = _decode(await _readPhotoResponse(await _photoRequest('POST', photo: bytes)));
+    final data = response['data'];
+    if (data is Map && data['revision'] is String && RegExp(r'^[a-f0-9]{32}$').hasMatch(data['revision'] as String)) {
+      return data['revision'] as String;
+    }
+    throw const ApiException('Could not confirm the new photo. Refresh your profile.');
+  }
+
+  Future<void> removeProfilePhoto() async {
+    final response = await _readPhotoResponse(await _photoRequest('DELETE'));
+    _decode(response);
+  }
+
   Future<Uint8List> getPdf(String path) async {
     final base=Uri.parse(AppConfig.apiBaseUrl);
     final uri=path.startsWith('https://')?Uri.parse(path):_uri(path);
@@ -183,7 +266,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.2',
+      'X-App-Version': '0.10.4',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

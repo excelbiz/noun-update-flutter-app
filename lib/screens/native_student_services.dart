@@ -54,14 +54,15 @@ class _NativeInformationState extends State<NativeInformation> {
 /// Local revision plan: scoped separately for each signed-in student and guest.
 class NativeStudyHub extends StatefulWidget {
   const NativeStudyHub({super.key, required this.scope, required this.onMaterials,
-    required this.onCourses, required this.onSaved, required this.onFocus, this.onPop});
+    required this.onCourses, required this.onSaved, required this.onFocus, this.onPop,this.onNews,this.onTips});
   final String scope;
   final VoidCallback onMaterials,onCourses,onSaved,onFocus;
-  final VoidCallback? onPop;
+  final VoidCallback? onPop,onNews,onTips;
   @override State<NativeStudyHub> createState()=>_NativeStudyHubState();
 }
 
 class _NativeStudyHubState extends State<NativeStudyHub> {
+  final _plan=GlobalKey();
   final input=TextEditingController();
   List<Map<String,dynamic>> tasks=[];
   bool loading=true,saving=false;
@@ -96,10 +97,17 @@ class _NativeStudyHubState extends State<NativeStudyHub> {
     final completed=tasks.where((task)=>task['done']==true).length;
     return NuPage(title:'Study Hub',child:ListView(padding:const EdgeInsets.fromLTRB(13,8,13,24),children:[
       if(GreenGlass.of(context)!=null)...[
-        const GlassHero(title:'Your all-in-one Study Space',subtitle:'Learn · Practice · Revise',photoAsset:'assets/images/skins/students.webp',compact:true),
+        const GlassHero(title:'Your All-in-One\nStudy Space',subtitle:'Learn · Practice · Revise',photoAsset:'assets/images/skins/glass-student.webp',compact:true),
         const SizedBox(height:11),
+        GlassRow(icon:Icons.event_note_outlined,title:'Daily Study Plan',compact:true,
+          onTap:(){final target=_plan.currentContext;if(target!=null)Scrollable.ensureVisible(target,
+            duration:const Duration(milliseconds:260));}),
+        GlassRow(icon:Icons.edit_note_rounded,title:'Revision Notes',compact:true,onTap:widget.onCourses),
+        if(widget.onTips!=null)GlassRow(icon:Icons.tips_and_updates_outlined,title:'Study Tips (E-Exam & POP)',
+          compact:true,onTap:widget.onTips),
+        if(widget.onNews!=null)GlassRow(icon:Icons.campaign_outlined,title:'NOUN News and Updates',
+          compact:true,onTap:widget.onNews),
         GlassRow(icon:Icons.menu_book_outlined,title:'Course Materials',compact:true,onTap:widget.onMaterials),
-        GlassRow(icon:Icons.edit_note_rounded,title:'My Courses & Revision Notes',compact:true,onTap:widget.onCourses),
         GlassRow(icon:Icons.bookmark_outline,title:'Saved Resources',compact:true,onTap:widget.onSaved),
         GlassRow(icon:Icons.timer_outlined,title:'Focus Timer',compact:true,onTap:widget.onFocus),
         if(widget.onPop!=null)GlassRow(icon:Icons.edit_note_rounded,title:'POP Exam Practice',subtitle:'Pen-on-Paper practice',compact:true,onTap:widget.onPop),
@@ -113,7 +121,7 @@ class _NativeStudyHubState extends State<NativeStudyHub> {
         if(widget.onPop!=null)ListTile(leading:const Icon(Icons.edit_note_rounded),title:const Text('POP Exam Practice'),onTap:widget.onPop,trailing:const Icon(Icons.chevron_right)),
       ])),
       ],
-      NuTitle('Revision plan',subtitle:'$completed of ${tasks.length} complete · saved on this device'),
+      KeyedSubtree(key:_plan,child:NuTitle('Revision plan',subtitle:'$completed of ${tasks.length} complete · saved on this device')),
       if(tasks.isNotEmpty) Padding(padding:const EdgeInsets.only(bottom:12),
         child:LinearProgressIndicator(value:completed/tasks.length,semanticsLabel:'Revision tasks completed')),
       if(loading)const LinearProgressIndicator(),

@@ -1,35 +1,96 @@
 import 'package:flutter/material.dart';
+import '../core/green_glass.dart';
+
+/// Pearl/mint surfaces with an inset glint and a forest-tinted drop shadow.
+class GlassSurface extends StatelessWidget {
+  const GlassSurface({super.key,required this.child,this.padding=EdgeInsets.zero,
+    this.radius=12,this.highlight=false,this.onTap,this.tone});
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final bool highlight;
+  final VoidCallback? onTap;
+  final Color? tone;
+
+  @override Widget build(BuildContext context) {
+    final s=Theme.of(context).colorScheme;
+    final dark=s.brightness==Brightness.dark;
+    final curve=BorderRadius.circular(radius);
+    final a=highlight?Color.lerp(s.surface,s.primaryContainer,.78)!:s.surface;
+    final b=Color.lerp(a,tone??s.surfaceContainer,highlight ? .52:.56)!;
+    final border=highlight?Color.lerp(s.outlineVariant,s.primary,.25)!:s.outlineVariant;
+    return DecoratedBox(decoration:BoxDecoration(borderRadius:curve,
+      gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[a,b]),
+      border:Border.all(color:border,width:.8),
+      boxShadow:[
+        BoxShadow(color:Color(dark?0x58001109:0x15005736),blurRadius:7,offset:const Offset(0,3)),
+        if(!dark)const BoxShadow(color:Color(0xc4ffffff),blurRadius:1,offset:Offset(0,-1)),
+      ]),
+      child:Material(type:MaterialType.transparency,borderRadius:curve,
+        child:InkWell(onTap:onTap,borderRadius:curve,child:Padding(padding:padding,child:child))));
+  }
+}
+
+class GlassFeatureIcon extends StatelessWidget {
+  const GlassFeatureIcon(this.icon,this.tone,{super.key});
+  final IconData icon;
+  final Color tone;
+  @override Widget build(BuildContext context) {
+    final dark=Theme.of(context).brightness==Brightness.dark;
+    final vivid=dark?Color.lerp(tone,Colors.white,.34)!:tone;
+    return ExcludeSemantics(child:SizedBox.square(dimension:36,child:Stack(alignment:Alignment.center,children:[
+      Container(width:32,height:30,decoration:BoxDecoration(borderRadius:BorderRadius.circular(8),
+        gradient:RadialGradient(colors:[vivid.withValues(alpha:dark ? .32:.15),vivid.withValues(alpha:0)]))),
+      Transform.translate(offset:const Offset(0,2),child:Icon(icon,size:27,color:Color.lerp(vivid,Colors.black,.41))),
+      Icon(icon,size:27,color:vivid,shadows:[Shadow(color:vivid.withValues(alpha:.24),blurRadius:7)]),
+      Positioned(top:5,right:6,child:Container(width:8,height:3,
+        decoration:BoxDecoration(color:Colors.white.withValues(alpha:dark ? .21:.35),borderRadius:BorderRadius.circular(4)))),
+    ])));
+  }
+}
 
 class GlassHero extends StatelessWidget {
-  const GlassHero({super.key,required this.title,required this.subtitle,this.icon,this.artwork,this.photoAsset,this.compact=false});
+  const GlassHero({super.key,required this.title,required this.subtitle,this.icon,this.artwork,this.photoAsset,this.compact=false,this.artOnLeft=false});
   final String title,subtitle;
   final IconData? icon;
   final Widget? artwork;
   final String? photoAsset;
-  final bool compact;
+  final bool compact,artOnLeft;
 
-  @override Widget build(BuildContext context)=>ClipRRect(
-    borderRadius:BorderRadius.circular(compact?12:15),
-    child:DecoratedBox(decoration:const BoxDecoration(gradient:LinearGradient(
-      begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff099b42),Color(0xff006337),Color(0xff003d2a)])),
+  @override Widget build(BuildContext context){
+    final radius=BorderRadius.circular(compact?12:15);
+    final dark=Theme.of(context).brightness==Brightness.dark;
+    return DecoratedBox(decoration:BoxDecoration(borderRadius:radius,boxShadow:[
+      BoxShadow(color:Color(dark?0x77000605:0x2500502c),blurRadius:10,offset:const Offset(0,4)),
+    ]),child:ClipRRect(borderRadius:radius,child:DecoratedBox(decoration:BoxDecoration(
+      gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:dark?
+        const [Color(0xff117941),Color(0xff074c2b),Color(0xff021f15)]:
+        const [Color(0xff10a343),Color(0xff087333),Color(0xff014328)])),
       child:Stack(children:[
-        if(photoAsset!=null)Positioned.fill(child:Image.asset(photoAsset!,fit:BoxFit.cover,alignment:Alignment.centerRight,
-          cacheWidth:640,errorBuilder:(_,__,___)=>const SizedBox.shrink())),
+        if(photoAsset!=null)Positioned.fill(child:Align(alignment:Alignment.centerRight,
+          child:FractionallySizedBox(widthFactor:.68,heightFactor:1,child:Image.asset(photoAsset!,
+            fit:BoxFit.fitHeight,alignment:Alignment.centerRight,
+            cacheWidth:640,errorBuilder:(_,__,___)=>const SizedBox.shrink())))),
         if(photoAsset!=null)const Positioned.fill(child:DecoratedBox(decoration:BoxDecoration(
-          gradient:LinearGradient(colors:[Color(0xff00452f),Color(0xf000452f),Color(0x2200452f)],
-            stops:[0,.45,.91])))),
-
-        const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
-        Padding(padding:compact?const EdgeInsets.fromLTRB(11,9,9,10):const EdgeInsets.fromLTRB(15,15,12,16),child:Row(children:[
-          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(title,style:Theme.of(context).textTheme.titleLarge?.copyWith(color:Colors.white,fontWeight:FontWeight.w800,height:1.10,fontSize:compact?17:null)),
-            if(subtitle.isNotEmpty)...[const SizedBox(height:4),Text(subtitle,style:TextStyle(color:const Color(0xffe3fbeb),fontSize:compact?11:12,height:1.25))],
+          gradient:LinearGradient(colors:[Color(0xff00452f),Color(0xcf00452f),Color(0x0000452f)],
+            stops:[0,.46,.81])))),
+        if(photoAsset==null)const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
+        Padding(padding:compact?const EdgeInsets.fromLTRB(12,10,8,12):const EdgeInsets.fromLTRB(15,15,12,16),
+          child:Row(children:[
+            if(artOnLeft&&artwork!=null)...[SizedBox(width:63,height:62,child:artwork),const SizedBox(width:8)],
+            Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(title,style:Theme.of(context).textTheme.titleLarge?.copyWith(color:Colors.white,
+                fontWeight:FontWeight.w800,height:1.08,fontSize:compact?19:null)),
+              if(subtitle.isNotEmpty)...[const SizedBox(height:5),Text(subtitle,
+                style:TextStyle(color:const Color(0xffe9fbef),fontWeight:FontWeight.w600,fontSize:compact?10.5:12,height:1.16))],
+            ])),
+            if(photoAsset!=null)SizedBox(width:compact?100:105,height:compact?71:76),
+            if(!artOnLeft&&(artwork!=null||icon!=null))...[const SizedBox(width:8),
+              SizedBox(width:compact?79:79,height:compact?63:69,
+                child:artwork??Icon(icon,size:compact?42:47,color:const Color(0xffb2fbc2)))],
           ])),
-          if(photoAsset!=null)SizedBox(width:compact?98:110,height:compact?70:72),
-          if(artwork!=null||icon!=null)...[const SizedBox(width:10),
-            SizedBox(width:compact?66:72,height:compact?52:66,child:artwork??Icon(icon,size:compact?35:46,color:const Color(0xffb2fbc2)))],
-        ])),
-      ])));
+      ]))));
+  }
 }
 
 class GlassLineIcon extends StatelessWidget {
@@ -66,16 +127,13 @@ class GlassRow extends StatelessWidget {
   final double? progress;
   @override Widget build(BuildContext context){
     final s=Theme.of(context).colorScheme;
-    final radius=BorderRadius.circular(compact?10:12);
-    final fill=highlight?s.primaryContainer:Color.lerp(s.surface,s.surfaceContainer,.28)!;
-    return Padding(padding:EdgeInsets.only(bottom:compact?5:7),child:Material(
-      color:fill,shape:RoundedRectangleBorder(borderRadius:radius,side:BorderSide(color:s.outlineVariant)),
-      clipBehavior:Clip.antiAlias,child:ListTile(
+    return Padding(padding:EdgeInsets.only(bottom:compact?5:7),child:GlassSurface(
+      radius:compact?10:12,highlight:highlight,child:ListTile(
         minTileHeight:compact?46:54, minVerticalPadding:compact?4:8,
         horizontalTitleGap:compact?8:12,
         contentPadding:EdgeInsets.symmetric(horizontal:compact?8:10,vertical:compact?0:3),
         leading:GlassLineIcon(icon,tone:tone,size:compact?27:37),
-        title:Text(title,style:TextStyle(fontSize:compact?13:14,fontWeight:FontWeight.w800)),
+        title:Text(title,style:TextStyle(fontSize:compact?13:14,fontWeight:FontWeight.w800,height:1.12)),
         subtitle:subtitle==null&&progress==null?null:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(subtitle!=null)Text(subtitle!,style:TextStyle(fontSize:compact?11:12,height:1.18,color:s.onSurfaceVariant)),
           if(progress!=null)Padding(padding:const EdgeInsets.only(top:4),child:ExcludeSemantics(
@@ -105,7 +163,7 @@ class GlassSegments extends StatelessWidget {
         return Semantics(selected:active,button:true,child:Material(
           color:Colors.transparent,borderRadius:BorderRadius.circular(20),clipBehavior:Clip.antiAlias,
           child:Ink(decoration:BoxDecoration(borderRadius:BorderRadius.circular(20),
-            gradient:active?const LinearGradient(colors:[Color(0xff088c3f),Color(0xff006a32)]):null),
+            gradient:active?greenGlassButtonGradient:null),
             child:InkWell(onTap:()=>onSelected(i),child:ConstrainedBox(
               constraints:const BoxConstraints(minHeight:44),
               child:Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:6),
@@ -145,8 +203,8 @@ class GlassAction extends StatelessWidget {
   final IconData? icon;
   @override Widget build(BuildContext context){
     final border=BorderRadius.circular(14);
-    return DecoratedBox(decoration:BoxDecoration(borderRadius:border,gradient:onPressed==null?null:
-      const LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Color(0xff07923d),Color(0xff006332),Color(0xff00492d)])),
+    return DecoratedBox(decoration:BoxDecoration(borderRadius:border,gradient:onPressed==null?null:greenGlassButtonGradient,
+      boxShadow:[if(onPressed!=null)const BoxShadow(color:Color(0x2900462d),blurRadius:7,offset:Offset(0,3))]),
       child:FilledButton(onPressed:onPressed,style:FilledButton.styleFrom(
         backgroundColor:Colors.transparent,shadowColor:Colors.transparent,foregroundColor:Colors.white,
         textStyle:Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight:FontWeight.w800),
@@ -168,11 +226,18 @@ class _GreenRibbons extends CustomPainter {
   final bool gold;
   @override void paint(Canvas canvas,Size size){
     final w=size.width,h=size.height;
-    final path=Path()..moveTo(0,h*.72)..quadraticBezierTo(w*.43,h*1.03,w,h*.53)..lineTo(w,h)..lineTo(0,h)..close();
-    canvas.drawPath(path,Paint()..color=const Color(0x2825d17c));
-    final edge=Path()..moveTo(w*.18,h)..quadraticBezierTo(w*.74,h*.93,w,h*.54)
-      ..lineTo(w,h*.66)..quadraticBezierTo(w*.8,h*.96,w*.45,h)..close();
-    canvas.drawPath(edge,Paint()..color=(gold?const Color(0xfff4c833):const Color(0xff22a46b)).withValues(alpha:gold ? .80 : .38));
+    final lift=gold ? .77:.48;
+    final path=Path()..moveTo(0,h*(gold ? .77:.63))
+      ..cubicTo(w*.34,h*(gold ? .98:1.01),w*.71,h*.94,w,h*(1-lift*.48))
+      ..lineTo(w,h)..lineTo(0,h)..close();
+    canvas.drawPath(path,Paint()..shader=LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:gold?
+      const [Color(0xb0159c50),Color(0xff04482d)]:const [Color(0x3921cc78),Color(0x1262e6aa)])
+      .createShader(Offset.zero&size));
+    final edge=Path()..moveTo(w*.02,h*.93)..cubicTo(w*.43,h*1.03,w*.81,h*.93,w,h*(1-lift*.57))
+      ..lineTo(w,h*(1-lift*.39))..cubicTo(w*.78,h*.97,w*.35,h*1.03,w*.05,h*.95)..close();
+    canvas.drawPath(edge,Paint()..shader=LinearGradient(colors:gold?
+      const [Color(0x11e4ba37),Color(0xffe7bd2b),Color(0xffedca42)]:
+      const [Color(0x2238c989),Color(0x449ef4b5),Color(0x6752b887)]).createShader(Offset.zero&size));
   }
   @override bool shouldRepaint(_GreenRibbons oldDelegate)=>oldDelegate.gold!=gold;
 }

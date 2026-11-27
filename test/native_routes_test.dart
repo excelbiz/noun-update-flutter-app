@@ -6,9 +6,11 @@ import 'package:noun_update_student_app/core/offline_materials.dart';
 void main() {
   test('unknown, website and remote redirect IDs are not executable routes', () {
     for (final id in ['https://nounupdate.com/mock','/mock','//nounupdate.com',
-      'https://example.test','javascript:alert(1)','mock','quizly','new-remote-tool']) {
+      'https://example.test','javascript:alert(1)','quizly','new-remote-tool']) {
       expect(serviceIdFromInternalAction(id),isNull,reason:id);
     }
+    expect(studentRoute('mock'),StudentRoute.mock);
+    expect(studentRoute('past-questions'),StudentRoute.pastQuestions);
     expect(studentRoute('course-summary'),StudentRoute.courseSummary);
     expect(studentRoute('exam-summary'),StudentRoute.examSummary);
     expect(studentRoute('personalised-timetable'),StudentRoute.timetable);

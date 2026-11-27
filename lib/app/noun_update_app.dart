@@ -75,7 +75,7 @@ class _NounUpdateAppState extends State<NounUpdateApp> with WidgetsBindingObserv
             child: child!,
           );
         },
-        home: widget.home ?? const GlassWelcomeGate(home:LivePortal()),
+        home: widget.home ?? const GlassWelcomeGate(autoLaunch:true,home:LivePortal(inviteOnOpen:true)),
       );
     },
   );

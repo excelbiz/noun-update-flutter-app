@@ -104,18 +104,18 @@ class TimetableSnapshot {
 }
 
 class NativeTimetable extends StatefulWidget {
-  const NativeTimetable({super.key,required this.api,required this.courses,required this.onManageCourses,this.scope='guest',this.faculty});
+  const NativeTimetable({super.key,required this.api,required this.courses,required this.onManageCourses,this.scope='guest',this.faculty,this.matric});
   final ApiClient api;
   final List<String> courses;
   final VoidCallback onManageCourses;
   final String scope;
-  final String? faculty;
+  final String? faculty,matric;
   @override State<NativeTimetable> createState()=>_NativeTimetableState();
 }
 
 class _NativeTimetableState extends State<NativeTimetable>{
   late Future<(TimetableSnapshot,DateTime?)> future;
-  bool saving=false,pastOnly=false;
+  bool saving=false,pastOnly=false,general=false;
   late String? faculty=widget.faculty;
   String get _cacheKey=>'nu-timetable-v1-${widget.scope}';
   String get _courseKey=>([...widget.courses]..sort()).join(',');
@@ -158,7 +158,16 @@ class _NativeTimetableState extends State<NativeTimetable>{
   }
   Color _tone(String type)=>switch(type){'POP'=>const Color(0xff2466a8),'Practical'=>const Color(0xffb77b16),_=>const Color(0xff137044)};
 
-  @override Widget build(BuildContext context)=>NuPage(title:GreenGlass.of(context)!=null?'Exam Timetable':'Personalised Timetable',child:widget.courses.isEmpty
+  @override Widget build(BuildContext context){
+    final glass=GreenGlass.of(context)!=null;
+    return NuPage(title:glass?'Exam Timetable':'Personalised Timetable',child:Column(children:[
+      if(glass)Padding(padding:const EdgeInsets.fromLTRB(13,6,13,4),child:GlassSegments(labels:const ['My Timetable','General'],
+        selected:general?1:0,onSelected:(i)=>setState(()=>general=i==1))),
+      Expanded(child:general?_GeneralTimetable(api:widget.api,onExam:_examCard):_personalised()),
+    ]));
+  }
+
+  Widget _personalised()=>widget.courses.isEmpty
     ?ListView(padding:const EdgeInsets.all(20),children:[
       const ServiceHero(title:'Your exam schedule, simplified.',subtitle:'Add your registered courses and NOUN Update will match them against the currently imported timetable.',icon:Icons.calendar_month_rounded),
       const SizedBox(height:18),const NuPanel(child:Text('No registered courses are saved yet. Add My Courses first; the timetable will update automatically from the same synced course list.')),
@@ -171,11 +180,8 @@ class _NativeTimetableState extends State<NativeTimetable>{
       final (t,savedAt)=s.data!;
       return RefreshIndicator(onRefresh:()async{reload();try{await future;}catch(_){/* The builder shows the retry state. */}},child:ListView(padding:GreenGlass.of(context)!=null?const EdgeInsets.fromLTRB(13,8,13,27):const EdgeInsets.fromLTRB(18,18,18,30),children:[
         if(GreenGlass.of(context)!=null)...[
-          GlassSegments(labels:['My Timetable',if(savedAt==null)'Past exams'],
-            selected:pastOnly&&savedAt==null?1:0,onSelected:(i)=>setState(()=>pastOnly=i==1)),
-          const SizedBox(height:7),
           GlassRow(icon:Icons.calendar_month_rounded,title:'Personalised Timetable',compact:true,highlight:true,
-            subtitle:savedAt==null?t.currentPeriod:'Saved timetable · offline copy'),
+            subtitle:savedAt!=null?'Saved timetable · offline copy':[if(widget.matric?.trim().isNotEmpty==true)widget.matric!,t.currentPeriod].where((v)=>v.isNotEmpty).join(' · ')),
         ]else ServiceHero(title:'${t.currentPeriod.isEmpty?'Current':t.currentPeriod} Exam Timetable',subtitle:savedAt==null?'Matched from the timetable records currently imported into NOUN Update.':'Saved timetable · offline copy',icon:Icons.event_available_rounded),
         if(t.facultyOptions.isNotEmpty&&savedAt==null)NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           DropdownButtonFormField<String>(key:ValueKey(t.facultyId),initialValue:t.facultyId,isExpanded:true,
@@ -192,13 +198,20 @@ class _NativeTimetableState extends State<NativeTimetable>{
         const SizedBox(height:10),
         if(savedAt!=null)NuPanel(child:Text('Saved ${MaterialLocalizations.of(context).formatMediumDate(savedAt)}. Reconnect to check for changes before relying on this timetable.'))
         else ...[
-          const NuTitle('Next examination'),
-          if(t.nextExam==null)NuPanel(child:Text(t.nextExamSummary)) else _examCard(t.nextExam!,featured:true),
+          if(GreenGlass.of(context)==null)...[
+            const NuTitle('Next examination'),
+            if(t.nextExam==null)NuPanel(child:Text(t.nextExamSummary)) else _examCard(t.nextExam!,featured:true),
+          ],
         ],
-        NuTitle(GreenGlass.of(context)==null?'Your matched schedule':pastOnly&&savedAt==null?'Past exams':'Your matched schedule'),
-        if(t.items.isEmpty)const NuPanel(child:Text('None of your registered courses has a timetable record yet. This can happen before the timetable import is complete.')),
-        for(final exam in t.items.where((row)=>!pastOnly||savedAt!=null||row.isPast))_examCard(exam,showStatus:savedAt==null),
-        if(pastOnly&&savedAt==null&&!t.items.any((row)=>row.isPast))const NuPanel(child:Text('No past exams in these records.')),
+        NuTitle(GreenGlass.of(context)==null?'Your matched schedule':pastOnly&&savedAt==null?'Past exams':
+          savedAt!=null?'Offline exam schedule':'Upcoming Exams',
+          trailing:GreenGlass.of(context)!=null&&savedAt==null&&t.items.any((row)=>row.isPast)?
+            TextButton(onPressed:()=>setState(()=>pastOnly=!pastOnly),child:Text(pastOnly?'Upcoming':'Past exams')):null),
+        if(t.items.isEmpty)const NuPanel(child:Text('None of your registered courses has a timetable record yet.')),
+        for(final exam in t.items.where((row)=>savedAt!=null||GreenGlass.of(context)==null||row.isPast==pastOnly))
+          _examCard(exam,showStatus:savedAt==null),
+        if(t.items.isNotEmpty&&savedAt==null&&!t.items.any((row)=>row.isPast==pastOnly))
+          NuPanel(child:Text(pastOnly?'No past exams in these records.':t.nextExamSummary)),
         if(t.missingCourses.isNotEmpty)...[
           const NuTitle('Courses not found'),
           NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('These saved courses are not in the currently imported timetable:'),const SizedBox(height:10),Wrap(spacing:7,runSpacing:7,children:[for(final code in t.missingCourses)Chip(label:Text(code))]),const SizedBox(height:8),const Text('Keep them in My Courses. They will appear here automatically when matching timetable records are imported.',style:TextStyle(fontSize:12))])),
@@ -207,13 +220,12 @@ class _NativeTimetableState extends State<NativeTimetable>{
           FilledButton.icon(onPressed:saving?null:()=>_save(t),icon:const Icon(Icons.download_outlined),label:const Text('Save timetable offline')),
         const SizedBox(height:12),OutlinedButton.icon(onPressed:widget.onManageCourses,icon:const Icon(Icons.school_outlined),label:const Text('Manage My Courses')),
       ]));
-    }));
+    });
 
   Widget _examCard(TimetableEntry exam,{bool featured=false,bool showStatus=true}){
     if(GreenGlass.of(context)!=null)return GlassRow(
       icon:Icons.calendar_month_outlined,title:exam.courseCode,compact:true,highlight:featured,
-      subtitle:[if(exam.courseTitle.isNotEmpty)exam.courseTitle, '${exam.date} · ${exam.time}',
-        if(showStatus&&exam.isPast)'Past date'].join('\n'),
+      subtitle:[exam.date,exam.time,if(showStatus&&exam.isPast)'Past date'].join(' · '),
       onTap:()=>pushNu(context,NuPage(title:exam.courseCode,child:ListView(padding:const EdgeInsets.all(16),children:[
         GlassHero(title:exam.courseCode,subtitle:exam.courseTitle,icon:Icons.event_note_rounded),
         const SizedBox(height:12),
@@ -232,3 +244,40 @@ class _NativeTimetableState extends State<NativeTimetable>{
   Widget _detail(IconData icon,String text)=>Row(mainAxisSize:MainAxisSize.min,children:[Icon(icon,size:15),const SizedBox(width:5),Text(text,style:const TextStyle(fontSize:11,fontWeight:FontWeight.w600))]);
 }
 
+
+class _GeneralTimetable extends StatefulWidget {
+  const _GeneralTimetable({required this.api,required this.onExam});
+  final ApiClient api;
+  final Widget Function(TimetableEntry exam) onExam;
+  @override State<_GeneralTimetable> createState()=>_GeneralTimetableState();
+}
+class _GeneralTimetableState extends State<_GeneralTimetable>{
+  final _code=TextEditingController();
+  String _query='';
+  int _page=1;
+  late Future<Map<String,dynamic>> _result=_load();
+  Future<Map<String,dynamic>> _load()=>widget.api.getJson(
+    '/timetable/general?q=${Uri.encodeQueryComponent(_query)}&page=$_page').then(unpack);
+  void _search(){FocusScope.of(context).unfocus();setState((){_query=_code.text.trim();_page=1;_result=_load();});}
+  @override void dispose(){_code.dispose();super.dispose();}
+  @override Widget build(BuildContext context)=>ListView(padding:const EdgeInsets.fromLTRB(13,5,13,18),children:[
+    TextField(controller:_code,textCapitalization:TextCapitalization.characters,onSubmitted:(_)=>_search(),
+      decoration:InputDecoration(labelText:'Find a course',prefixIcon:const Icon(Icons.search),
+        suffixIcon:IconButton(tooltip:'Search timetable',onPressed:_search,icon:const Icon(Icons.arrow_forward)))),
+    const SizedBox(height:9),
+    FutureBuilder(future:_result,builder:(context,snapshot){
+      if(snapshot.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
+      if(snapshot.hasError)return AsyncError(snapshot.error!,()=>setState(()=>_result=_load()));
+      final rows=records(snapshot.data?['items']);
+      return Column(children:[
+        if(snapshot.data?['note']!=null)NuPanel(child:Text('${snapshot.data!['note']}')),
+        if(rows.isEmpty)const NuPanel(child:Text('No imported exams match this search.')),
+        for(final row in rows)widget.onExam(TimetableEntry.fromJson(row)),
+        Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+          if(_page>1)TextButton(onPressed:()=>setState((){_page--;_result=_load();}),child:const Text('Previous')),
+          if(snapshot.data?['has_more']==true)TextButton(onPressed:()=>setState((){_page++;_result=_load();}),child:const Text('Next page')),
+        ]),
+      ]);
+    }),
+  ]);
+}

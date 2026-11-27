@@ -223,3 +223,30 @@ function nu_timetable(PDO $db,string $rawCourses,string $faculty='',?DateTimeImm
     ];
 }
 
+
+/** General register of imported dates. Unlike the personalised view, no batch is inferred. */
+function nu_general_timetable(PDO $db, string $query, int $page): array {
+    $page=max(1,min(100,$page));
+    $query=strtoupper(trim($query));
+    if($query!==''&&!preg_match('/^[A-Z0-9-]{1,25}$/D',$query))
+        throw new NuFailure(422,'INVALID_COURSE','Search by course code.');
+    $stmt=$db->prepare("SELECT day,course_code,course_title,date,time FROM personalized_timetable
+        WHERE UPPER(REPLACE(course_code,' ','')) LIKE ?
+        ORDER BY CASE WHEN day REGEXP '^Day[[:space:]]+[0-9]+$' THEN CAST(SUBSTRING_INDEX(day,' ', -1) AS UNSIGNED)
+            WHEN day REGEXP '^[0-9]+$' THEN CAST(day AS UNSIGNED) ELSE 9999 END,course_code,date,time
+        LIMIT 51 OFFSET ".(($page-1)*50));
+    $stmt->execute(['%'.$query.'%']);
+    $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
+    $now=new DateTimeImmutable('now',new DateTimeZone('Africa/Lagos'));
+    $items=[];
+    foreach(array_slice($rows,0,50) as $row){
+        $code=nu_timetable_code((string)$row['course_code']);
+        $date=nu_timetable_datetime((string)$row['date'],(string)$row['time']);
+        $items[]=['course_code'=>$code,'course_title'=>(string)$row['course_title'],
+            'day'=>(string)$row['day'],'date'=>(string)$row['date'],'time'=>(string)$row['time'],
+            'exam_type'=>nu_timetable_type($code),'exam_datetime'=>$date?$date->format(DATE_ATOM):null,
+            'is_past'=>$date!==null&&$date<$now];
+    }
+    return ['items'=>$items,'page'=>$page,'has_more'=>count($rows)>50&&$page<100,
+        'note'=>'General imported timetable. Where A and B differ, use My Timetable with your verified faculty.'];
+}

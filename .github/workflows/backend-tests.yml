@@ -24,7 +24,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo_mysql, mysqli, mbstring, curl
+          extensions: pdo_mysql, mysqli, mbstring, curl, gd, dom
       - name: Lint PHP
         run: find backend -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Test transactions, authentication and feed visibility
@@ -64,15 +64,20 @@ jobs:
       - name: Test published POP papers
         run: php backend/tests/pop-practice.php
 
+      - name: Test native mock and document catalogue
+        run: |
+          php backend/tests/native-mock.php
+          php backend/tests/past-questions.php
+
       - name: Package website API files
         run: |
           cd backend
-          zip -q -r ../NOUN-Update-0.10.2-Website-API.zip INSTALL-MOBILE-0.10.2.md public_html/api/v1 public_html/api/central public_html/nu-mobile sql templates tools
+          zip -q -r ../NOUN-Update-0.10.4-Website-API.zip INSTALL-MOBILE-0.10.4.md INSTALL-MOBILE-0.10.2.md public_html/api/v1 public_html/api/central public_html/nu-mobile sql templates tools
 
       - name: Upload website API package
         uses: actions/upload-artifact@v7
         with:
           name: noun-update-mobile-website-api
-          path: NOUN-Update-0.10.2-Website-API.zip
+          path: NOUN-Update-0.10.4-Website-API.zip
           if-no-files-found: error
           retention-days: 14

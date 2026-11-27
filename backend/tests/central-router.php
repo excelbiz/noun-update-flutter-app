@@ -6,12 +6,15 @@ declare(strict_types=1);
 $pdo = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', 'test-only-password', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->exec('CREATE DATABASE IF NOT EXISTS nu_mobile_router_test CHARACTER SET utf8mb4');
 $pdo->exec('USE nu_mobile_router_test');
+$pdo->exec("CREATE TABLE IF NOT EXISTS nu_accounts (id BIGINT UNSIGNED PRIMARY KEY, email VARCHAR(191) NOT NULL, email_verified_at TIMESTAMP NULL) ENGINE=InnoDB");
+$pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test')");
+$pdo->exec('DROP TABLE IF EXISTS nu_mobile_profile_photos');
 $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/companion.sql'));
 $root=sys_get_temp_dir().'/nu-central-router-'.bin2hex(random_bytes(8));
 mkdir($root.'/api/central',0700,true);
 mkdir($root.'/includes',0700,true);
 copy(dirname(__DIR__).'/public_html/api/central/index.php',$root.'/api/central/index.php');
-foreach(['workspace','account-settings'] as $module){
+foreach(['workspace','account-settings','profile-photo'] as $module){
     mkdir($root.'/nu-mobile/'.$module,0700,true);
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
@@ -26,7 +29,11 @@ function nu_auth_login(string $identifier,string $password,bool $remember): void
     setcookie(NU_AUTH_COOKIE,str_repeat('a',64),['httponly'=>true,'samesite'=>'Strict']);
 }
 function nu_current_account(bool $touch=true): ?array {
-    return ($_COOKIE[NU_AUTH_COOKIE]??'')===str_repeat('a',64)?['id'=>1,'email'=>'fixture@example.test','display_name'=>'Fixture Student']:null;
+    return match($_COOKIE[NU_AUTH_COOKIE]??''){
+        str_repeat('a',64)=>['id'=>1,'email'=>'fixture@example.test','display_name'=>'Fixture Student'],
+        str_repeat('b',64)=>['id'=>2,'email'=>'other@example.test','display_name'=>'Other Student'],
+        default=>null,
+    };
 }
 PHP);
 // Emulate the deployed validation failure without installing wallet tables.
@@ -44,15 +51,18 @@ if(!is_resource($process))throw new RuntimeException('HTTP test server did not s
 fclose($pipes[0]);
 $checks=0;
 function check(bool $ok,string $message): void {global $checks;if(!$ok)throw new RuntimeException($message);$checks++;echo "PASS: $message\n";}
-function request(string $route,string $method='GET',?array $body=null,bool $bearer=true,bool $cookie=false): array {
+function request(string $route,string $method='GET',array|string|null $body=null,bool $bearer=true,bool $cookie=false,string $media='application/json',string $identity='a',?string $etag=null): array {
     global $address;
-    $headers=['Content-Type: application/json','Connection: close'];
-    if($bearer)$headers[]='Authorization: Bearer '.str_repeat('a',64);
+    $headers=['Content-Type: '.$media,'Connection: close'];
+    if($etag!==null)$headers[]='If-None-Match: '.$etag;
+    if($bearer)$headers[]='Authorization: Bearer '.str_repeat($identity,64);
     if($cookie)$headers[]='Cookie: nu_fixture_session='.str_repeat('a',64);
-    $context=stream_context_create(['http'=>['method'=>$method,'header'=>implode("\r\n",$headers),'content'=>$body===null?'':json_encode($body),'ignore_errors'=>true,'timeout'=>5]]);
+    $context=stream_context_create(['http'=>['method'=>$method,'header'=>implode("\r\n",$headers),'content'=>is_array($body)?json_encode($body):($body??''),'ignore_errors'=>true,'timeout'=>5]]);
     $response=file_get_contents('http://'.$address.'/api/central/index.php?route='.rawurlencode($route),false,$context);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
-    return [(int)($match[1]??0),json_decode((string)$response,true,512,JSON_THROW_ON_ERROR),$http_response_header];
+    $status=(int)($match[1]??0);
+    $json=array_filter($http_response_header,static fn($h)=>stripos($h,'Content-Type: application/json')===0);
+    return [$status,$json&&$status!==304?json_decode((string)$response,true,512,JSON_THROW_ON_ERROR):$response,$http_response_header];
 }
 try{
     $ready=false;
@@ -80,6 +90,56 @@ try{
     check($status===503&&$response['error']['code']==='UNAVAILABLE','Wallet access fails closed when its validated database is unavailable');
     [$status,$response]=request('/unknown');
     check($status===503&&$response['error']['code']==='NOT_AVAILABLE','Unsupported routes do not enter the wallet gate');
+    [, $bootstrap]=request('/app/bootstrap');
+    check($bootstrap['data']['feature_flags']['profile_photo']===false,'Bootstrap works before the photo migration');
+    $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/profile-photo.sql'));
+    [, $bootstrap]=request('/app/bootstrap');
+    check($bootstrap['data']['feature_flags']['profile_photo']===true,'Photo migration enables uploads without altering the wallet');
+    $img=imagecreatetruecolor(400,400);
+    imagefill($img,0,0,imagecolorallocate($img,15,110,61));
+    ob_start();imagejpeg($img);$photo=ob_get_clean();
+    ob_start();imagepng($img);$png=ob_get_clean();
+    ob_start();imagewebp($img);$webp=ob_get_clean();
+    check(strlen($photo)<150000,'Valid JPEG fixture is below the upload limit');
+    [$status]=request('/profile/photo','POST',$photo,false,true,'image/jpeg');
+    check($status===401,'Ambient website cookies cannot update a mobile profile photo');
+    foreach ([150000,150001] as $limit) {
+        [$status,$data]=request('/profile/photo','POST',str_pad($photo,$limit,'x'),true,false,'image/jpeg');
+        check($status===413&&$data['error']['code']==='PHOTO_TOO_LARGE',"Valid image of $limit bytes is rejected");
+    }
+    [$status]=request('/profile/photo','POST','not an image',true,false,'image/jpeg');
+    check($status===422,'Invalid JPEG content is rejected');
+    [$status]=request('/profile/photo','POST',$photo,true,false,'image/gif');
+    check($status===415,'Unsupported content type is rejected');
+    [$status]=request('/profile/photo','POST',$png,true,false,'image/jpeg');
+    check($status===422,'Supported content with a mistaken MIME is rejected');
+    [$status,$data]=request('/profile/photo','POST',str_pad($photo,149999,'x'),true,false,'image/jpeg');
+    $rev=$data['data']['revision']??'';
+    check($status===200&&preg_match('/^[a-f0-9]{32}$/',$rev)===1,'An image below 150 KB is accepted and receives a random revision');
+    [$status,$data,$headers]=request('/profile/photo');
+    check($status===200&&strlen($data)<140000&&!str_ends_with($data,'xxxxx')
+        &&getimagesizefromstring($data)[0]===400&&getimagesizefromstring($data)[1]===400,
+        'Stored response is newly encoded 400 × 400 JPEG and the original bytes are not retained');
+    [$status]=request('/profile/photo','GET',null,true,false,'application/json','a','"'.$rev.'"');
+    check($status===304,'Read cache can be revalidated with the current opaque ETag');
+    [$status]=request('/profile/photo','GET',null,true,false,'application/json','b');
+    check($status===404,'Another authenticated account cannot see this photo');
+    request('/profile/photo','DELETE',null,true,false,'application/json','b');
+    [$status]=request('/profile/photo');
+    check($status===200,'Deleting from another account cannot remove this photo');
+    [$status,$data]=request('/profile/photo','POST',$png,true,false,'image/png');
+    $new=$data['data']['revision'];
+    check($status===200&&$new!==$rev&&(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_profile_photos')->fetchColumn()===1,
+        'PNG replacement supersedes the old photo without retaining another copy');
+    [$status,$data]=request('/profile/photo','POST',$webp,true,false,'image/webp');
+    $new=$data['data']['revision'];
+    check($status===200,'A supported WebP photo can also be replaced');
+    [, $bootstrap]=request('/app/bootstrap');
+    check($bootstrap['data']['profile']['photo_revision']===$new,'A fresh session can discover the replaced photo from central bootstrap');
+    request('/profile/photo','DELETE');
+    [$status]=request('/profile/photo');
+    check($status===404&&(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_profile_photos')->fetchColumn()===0,
+        'An account can remove its own photo');
     echo "$checks central router checks passed.\n";
 }finally{
     proc_terminate($process);proc_close($process);
@@ -87,3 +147,4 @@ try{
     foreach($files as $file){$file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());}
     rmdir($root);
 }
+
