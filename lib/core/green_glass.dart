@@ -59,9 +59,7 @@ ThemeData buildGreenGlass({Brightness brightness = Brightness.light, String? fon
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       selectedColor: const Color(0xff008442),
       backgroundColor: scheme.surfaceContainer,
-      labelStyle: WidgetStateTextStyle.resolveWith((states) =>
-        (base.textTheme.labelLarge ?? const TextStyle()).copyWith(
-          color: states.contains(WidgetState.selected) ? Colors.white : scheme.onSurface, fontSize: 12)),
+      labelStyle: base.textTheme.labelLarge?.copyWith(color: scheme.onSurface, fontSize: 12),
       secondaryLabelStyle: base.textTheme.labelLarge?.copyWith(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
     ),
     cardTheme: CardThemeData(color: surface, elevation: 0, margin: EdgeInsets.zero,

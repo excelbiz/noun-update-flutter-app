@@ -25,9 +25,33 @@ try {
     if(isset($_GET['route']))$path='/'.trim((string)$_GET['route'],'/');
     if($method==='GET'&&$path==='/')nu_send(['name'=>'NOUN Update mobile API','version'=>'1.0','health_url'=>'/api/v1/health','logo_url'=>$nuConfig['site_url'].'/images/logo.webp']);
     if($method==='GET'&&$path==='/services')nu_send(['items'=>nu_services($nuConfig)]);
+    if($method==='GET' && preg_match('#^/pop-practice(?:/([a-z0-9][a-z0-9-]{1,79}))?$#D',$path,$popMatch)){
+        require_once dirname(__DIR__,2).'/nu-mobile/pop-practice/service.php';
+        $file=$nuConfig['pop_papers_file']??getenv('NU_POP_PAPERS_FILE');
+        $pop=new NuPublishedPopPapers($nuConfig['root'],is_string($file)?$file:null);
+        nu_send(isset($popMatch[1])?$pop->paper($popMatch[1]):$pop->catalogue(
+            is_string($_GET['course']??null)?$_GET['course']:'',
+            is_string($_GET['difficulty']??null)?$_GET['difficulty']:''));
+    }
     if($method==='GET'&&preg_match('#^/information/([a-z-]+)$#D',$path,$m)){
         require_once dirname(__DIR__,2).'/nu-mobile/information.php';
         nu_send(nu_native_information($nuConfig,$m[1]));
+    }
+    // Public academic resources depend on their own source, never on wallet availability.
+    if($method==='GET'&&$path==='/calendar'){
+        $file=$nuConfig['root'].'/academic-calendar-core/calendar.php';
+        if(!is_file($file))throw new NuFailure(503,'UNAVAILABLE','The calendar is temporarily unavailable.');
+        require_once $file;nu_send(nac_public(nac_read()));
+    }
+    if($method==='GET'&&($path==='/materials'||preg_match('#^/materials/[0-9]+/pdf$#D',$path)||preg_match('#^/posts/[a-z]+(?:/[0-9]+)?$#D',$path))){
+        $content=nu_connect($nuConfig['content_db']);
+        if($method==='GET'&&$path==='/materials')nu_send(nu_materials($content,(string)($_GET['q']??''),(int)($_GET['page']??1)));
+        if($method==='GET'&&preg_match('#^/materials/([0-9]+)/pdf$#D',$path,$m)){
+            $file=nu_material_file($content,$nuConfig,(int)$m[1]);header('Content-Type: application/pdf');header('Content-Length: '.filesize($file));readfile($file);exit;
+        }
+        if($method==='GET'&&preg_match('#^/posts/([a-z]+)(?:/([0-9]+))?$#D',$path,$m)){
+            nu_send(nu_posts($content,$nuConfig,$m[1],(int)($_GET['page']??1),isset($m[2])?(int)$m[2]:null));
+        }
     }
     $db=nu_connect($nuConfig['wallet_db']);
     $content=nu_connect($nuConfig['content_db']);
@@ -40,25 +64,13 @@ try {
     if($method==='POST'&&$path==='/auth/register')nu_send(nu_register($store,nu_body(),$ip));
     if($method==='POST'&&$path==='/auth/reset-request')nu_send(nu_reset_request($store,nu_body(),$ip));
     if($method==='POST'&&$path==='/auth/reset-finish')nu_send(nu_reset_finish($store,nu_body(),$ip));
-    if($method==='GET'&&$path==='/materials')nu_send(nu_materials($content,(string)($_GET['q']??''),(int)($_GET['page']??1)));
-    if($method==='GET'&&preg_match('#^/materials/([0-9]+)/pdf$#D',$path,$m)){
-        $file=nu_material_file($content,$nuConfig,(int)$m[1]);header('Content-Type: application/pdf');header('Content-Length: '.filesize($file));readfile($file);exit;
-    }
     if($method==='GET'&&$path==='/fees/options')nu_send(nu_fee_options($content));
     if($method==='POST'&&$path==='/fees/calculate')nu_send(nu_fees($content,nu_body()));
     if($method==='GET'&&preg_match('#^/study/([A-Z]{2,5}[0-9]{3})$#D',$path,$m))nu_send(nu_study($store,$m[1]));
     if($method==='POST'&&$path==='/auth/login'){$b=nu_body();nu_send($store->login((string)($b['email']??''),(string)($b['password']??''),$ip));}
     if($method==='POST'&&$path==='/auth/refresh'){$store->rate('refresh',$ip,60,900);$b=nu_body();nu_send($store->refresh((string)($b['refresh_token']??'')));}
-    if($method==='GET'&&preg_match('#^/posts/([a-z]+)(?:/([0-9]+))?$#D',$path,$m)){
-        nu_send(nu_posts($content,$nuConfig,$m[1],(int)($_GET['page']??1),isset($m[2])?(int)$m[2]:null));
-    }
     if($method==='GET'&&$path==='/exam-summaries')nu_send(nu_exam_catalogue($content,(string)($_GET['q']??''),(int)($_GET['page']??1)));
     if($method==='GET'&&$path==='/timetable')nu_send(nu_timetable($content,(string)($_GET['courses']??''),is_string($_GET['faculty']??null)?$_GET['faculty']:''));
-    if($method==='GET'&&$path==='/calendar'){
-        $file=$nuConfig['root'].'/academic-calendar-core/calendar.php';
-        if(!is_file($file))throw new NuFailure(503,'UNAVAILABLE','The calendar is temporarily unavailable.');
-        require_once $file;nu_send(nac_public(nac_read()));
-    }
     if($method==='GET'&&$path==='/download'){
         $file=$store->takeDownload((string)($_GET['ticket']??''));
         header('Content-Type: application/octet-stream');

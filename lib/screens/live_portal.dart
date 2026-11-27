@@ -18,6 +18,7 @@ import '../core/skin_theme.dart';
 import 'native_tools.dart';
 import 'native_timetable.dart';
 import 'native_student_services.dart';
+import 'native_pop_practice.dart';
 import '../core/native_routes.dart';
 import '../core/green_glass.dart';
 import 'native_account.dart';
@@ -172,11 +173,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final page=switch(route){
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
    StudentRoute.studyHub=>NativeStudyHub(scope:workspace.scope,onMaterials:()=>_service({'id':'courses','label':'Course Materials'}),
-    onCourses:_courses,onSaved:_saved,onFocus:()=>pushNu(context,const FocusTimer())),
+    onCourses:_courses,onSaved:_saved,onFocus:()=>pushNu(context,const FocusTimer()),
+    onPop:()=>_service({'id':'pop-practice','label':popTitle})),
    StudentRoute.courseSummary=>MaterialLibrary(api:api,userId:uid,summaries:true),
    StudentRoute.examSummary=>ExamShop(api:api,signedIn:profile!=null,onWallet:(){Navigator.pop(context);_openWallet();}),
    StudentRoute.timetable=>NativeTimetable(api:api,scope:workspace.scope,faculty:workspace.details['Faculty'],courses:List<String>.from(workspace.courses),onManageCourses:(){Navigator.of(context).pop();_courses();}),
    StudentRoute.calendar=>NativeCalendar(api),StudentRoute.fees=>NativeFees(api),
+   StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api),
    StudentRoute.info=>NativeInformation(api:api,id:id,title:title),
    _=>NativeUnavailable(title),
@@ -226,7 +229,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  void _openWallet(){if(_glass){pushNu(context,NuPage(title:'My Wallet',child:_glassWallet()));}else{setState(()=>tab=_bold?5:4);}}
  String get _walletLabel=>wallet==null?'—':(_bold||_tech)?editorialMoney(wallet!['balance_kobo']):naira(wallet!['balance_kobo']);
  List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','result']:_bold?['fees','past-questions','mock','result']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
- List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','mock','study-hub','pop-practice'].contains(s['id'])).toList();
+ List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','mock','study-hub','pop-practice','exam-practice.html'].contains(s['id'])).toList();
 
  Widget _glassWallet()=>ListenableBuilder(listenable:_walletUpdates,builder:(context,_)=>ListView(
   padding:const EdgeInsets.all(18),children:[
@@ -269,6 +272,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
       if(enabled.containsKey(item.$1)||studentRoute(item.$1)!=null)
         {...?enabled[item.$1],'id':item.$1,'label':item.$2}],compact:true),
     const SizedBox(height:12),
+    GlassRow(icon:Icons.edit_note_rounded,title:popTitle,subtitle:'Pen-on-Paper · 300 level and above',
+      onTap:()=>_service({'id':'pop-practice','label':popTitle})),
     GlassRow(icon:Icons.event_outlined,title:'Next examination',subtitle:_nextExamSubtitle,
       onTap:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'})),
     GlassRow(icon:Icons.school_outlined,title:'My Courses',subtitle:'${workspace.courses.length} registered courses',onTap:_courses),

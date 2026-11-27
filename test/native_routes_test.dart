@@ -12,6 +12,8 @@ void main() {
     expect(studentRoute('course-summary'),StudentRoute.courseSummary);
     expect(studentRoute('exam-summary'),StudentRoute.examSummary);
     expect(studentRoute('personalised-timetable'),StudentRoute.timetable);
+    expect(studentRoute('exam-practice.html'),StudentRoute.popPractice);
+    expect(serviceIdFromInternalAction('pop-practice'),'pop-practice');
   });
 
   test('production student screens cannot launch fallback web pages', () {

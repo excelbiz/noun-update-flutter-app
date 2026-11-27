@@ -38,9 +38,16 @@ class _GlassWelcomeGateState extends State<GlassWelcomeGate> {
               if(step==0)...[
                 const BrandLogo(size:128),
                 const SizedBox(height:16),
-                ClipRRect(borderRadius:BorderRadius.circular(19),child:Image.asset('assets/images/skins/campus.webp',
-                  width:340,height:175,fit:BoxFit.cover,cacheWidth:720,
-                  errorBuilder:(context,error,stack)=>const SizedBox(height:140,child:Center(child:Icon(Icons.school,size:75,color:Colors.white))))),
+                ClipRRect(borderRadius:BorderRadius.circular(21),child:SizedBox(
+                  width:400,height:(box.maxHeight*.32).clamp(145.0,244.0).toDouble(),
+                  child:Stack(fit:StackFit.expand,children:[
+                    Image.asset('assets/images/skins/editorial-campus.webp',fit:BoxFit.cover,
+                      alignment:const Alignment(0,.29),cacheWidth:680,
+                      errorBuilder:(context,error,stack)=>const Center(child:Icon(Icons.school,size:75,color:Colors.white))),
+                    const DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(
+                      begin:Alignment.center,end:Alignment.bottomCenter,colors:[Colors.transparent,Color(0xc4003324)]))),
+                    const GlassWaves(gold:true),
+                  ]))),
               ]else const SizedBox(width:186,height:178,child:BookStackArt()),
               Padding(padding:const EdgeInsets.symmetric(vertical:16),child:Column(children:[
                 Text(step==0?'NOUN Update':'All your NOUN study tools',textAlign:TextAlign.center,

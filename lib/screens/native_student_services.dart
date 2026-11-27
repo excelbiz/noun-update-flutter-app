@@ -54,9 +54,10 @@ class _NativeInformationState extends State<NativeInformation> {
 /// Local revision plan: scoped separately for each signed-in student and guest.
 class NativeStudyHub extends StatefulWidget {
   const NativeStudyHub({super.key, required this.scope, required this.onMaterials,
-    required this.onCourses, required this.onSaved, required this.onFocus});
+    required this.onCourses, required this.onSaved, required this.onFocus, this.onPop});
   final String scope;
   final VoidCallback onMaterials,onCourses,onSaved,onFocus;
+  final VoidCallback? onPop;
   @override State<NativeStudyHub> createState()=>_NativeStudyHubState();
 }
 
@@ -95,12 +96,13 @@ class _NativeStudyHubState extends State<NativeStudyHub> {
     final completed=tasks.where((task)=>task['done']==true).length;
     return NuPage(title:'Study Hub',child:ListView(padding:const EdgeInsets.all(18),children:[
       if(GreenGlass.of(context)!=null)...[
-        const GlassHero(title:'Your all-in-one Study Space',subtitle:'Learn · Practice · Revise',artwork:BookStackArt()),
+        const GlassHero(title:'Your all-in-one Study Space',subtitle:'Learn · Practice · Revise',photoAsset:'assets/images/skins/students.webp'),
         const SizedBox(height:11),
         GlassRow(icon:Icons.menu_book_outlined,title:'Course Materials',onTap:widget.onMaterials),
         GlassRow(icon:Icons.edit_note_rounded,title:'My Courses & Revision Notes',onTap:widget.onCourses),
         GlassRow(icon:Icons.bookmark_outline,title:'Saved Resources',onTap:widget.onSaved),
         GlassRow(icon:Icons.timer_outlined,title:'Focus Timer',onTap:widget.onFocus),
+        if(widget.onPop!=null)GlassRow(icon:Icons.edit_note_rounded,title:'POP Exam Practice',subtitle:'Pen-on-Paper practice',onTap:widget.onPop),
       ]else...[
       const ServiceHero(title:'Your all-in-one study space',subtitle:'Plan your revision and return to your courses.',icon:Icons.school_outlined),
       NuPanel(padding:0,child:Column(children:[
@@ -108,6 +110,7 @@ class _NativeStudyHubState extends State<NativeStudyHub> {
         ListTile(leading:const Icon(Icons.school_outlined),title:const Text('My Courses & notes'),onTap:widget.onCourses,trailing:const Icon(Icons.chevron_right)),
         ListTile(leading:const Icon(Icons.bookmark_outline),title:const Text('Saved resources'),onTap:widget.onSaved,trailing:const Icon(Icons.chevron_right)),
         ListTile(leading:const Icon(Icons.timer_outlined),title:const Text('Focus timer'),onTap:widget.onFocus,trailing:const Icon(Icons.chevron_right)),
+        if(widget.onPop!=null)ListTile(leading:const Icon(Icons.edit_note_rounded),title:const Text('POP Exam Practice'),onTap:widget.onPop,trailing:const Icon(Icons.chevron_right)),
       ])),
       ],
       NuTitle('Revision plan',subtitle:'$completed of ${tasks.length} complete · saved on this device'),

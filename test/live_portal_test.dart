@@ -207,7 +207,7 @@ void main() {
     await tester.runAsync(()async{
       final context=tester.element(find.byType(GlassWelcomeGate));
       await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
-      if(context.mounted)await precacheImage(const ResizeImage(AssetImage('assets/images/skins/campus.webp'),width:720),context);
+      if(context.mounted)await precacheImage(const ResizeImage(AssetImage('assets/images/skins/editorial-campus.webp'),width:680),context);
     });
     await tester.pumpAndSettle();
     expect(find.text('NOUN Update'),findsOneWidget);

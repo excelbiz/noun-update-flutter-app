@@ -4,6 +4,8 @@
 // Never point the wallet connection at a new/empty database.
 return [
     'site_url' => 'https://nounupdate.com',
+    // Private, reviewed export of publishable Pen-on-Paper practice questions.
+    // 'pop_papers_file' => '/home/your-account/nounupdate-private/mobile-pop-papers.json',
     // Optional operator-approved JSON outside the public web root.
     // 'native_information_file' => '/home/your-account/private/mobile-information.json',
     'content_db' => [

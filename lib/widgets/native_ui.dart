@@ -29,7 +29,7 @@ IconData serviceIcon(String id)=>switch(id){
  'mock'=>Icons.desktop_windows_rounded,'result'=>Icons.bar_chart_rounded,'cgpa-calculator'=>Icons.calculate_rounded,
  'personalized-timetable'=>Icons.more_time_rounded,'marketplace'=>Icons.shopping_cart_rounded,'news'=>Icons.campaign_rounded,
  'pas-status'=>Icons.fact_check_rounded,'tma-archive'||'past-questions'=>Icons.inventory_2_rounded,
- 'study-planner'=>Icons.event_note_rounded,'exam-practice.html'||'tma-service'=>Icons.quiz_rounded,
+ 'study-planner'=>Icons.event_note_rounded,'exam-practice.html'||'pop-practice'=>Icons.edit_note_rounded,'tma-service'=>Icons.quiz_rounded,
  'ai-course-tutor'||'student-advisor'=>Icons.forum_rounded,'ai-exam-coach'=>Icons.psychology_rounded,
  'ai-result-analytics'||'ai-result-analytics-auto'||'ai-result-analytics-dashboard'||'transcript-analyzer'||'gpa-rescue'=>Icons.insights_rounded,
  'graduation'||'graduation-predictor'=>Icons.workspace_premium_rounded,
@@ -62,8 +62,8 @@ class GlossIcon extends StatelessWidget {
    else ...[Transform.translate(offset:Offset(1.7,2.7),child:Icon(icon,size:size*.58,color:Color.lerp(color,Colors.black,.50))),Transform.translate(offset:Offset(.7,1.3),child:Icon(icon,size:size*.58,color:Color(0xffd5e9df))),Icon(icon,size:size*.58,color:Colors.white)],
   ]))));
 }
-String serviceCaption(String id)=>switch(id){'fees'=>'Check school fees and breakdown','cgpa-calculator'=>'Calculate your CGPA instantly','personalized-timetable'=>'Create your study schedule','result'=>'Check your exam results','courses'=>'Access study materials','calendar'=>'View important dates and events','marketplace'=>'Buy and sell study essentials','mock'=>'Practise with past questions','news'=>'Stay informed on campus news','course-summary'=>'Understand every unit','exam-summary'=>'Focus your revision',_=>'Explore student resources'};
-String serviceLabel(String id,String fallback)=>switch(id){'courses'=>'Course Materials','news'=>'News & Updates','mock'=>'Mock e-Exam',_=>fallback};
+String serviceCaption(String id)=>switch(id){'fees'=>'Check school fees and breakdown','cgpa-calculator'=>'Calculate your CGPA instantly','personalized-timetable'=>'Create your study schedule','result'=>'Check your exam results','courses'=>'Access study materials','calendar'=>'View important dates and events','marketplace'=>'Buy and sell study essentials','mock'=>'Practise with past questions','exam-practice.html'||'pop-practice'=>'Written answers for POP courses','news'=>'Stay informed on campus news','course-summary'=>'Understand every unit','exam-summary'=>'Focus your revision',_=>'Explore student resources'};
+String serviceLabel(String id,String fallback)=>switch(id){'courses'=>'Course Materials','news'=>'News & Updates','mock'=>'Mock e-Exam','exam-practice.html'||'pop-practice'=>'POP Exam Practice',_=>fallback};
 class LearningBanner extends StatelessWidget {
  const LearningBanner({super.key});
  @override Widget build(BuildContext context)=>ServiceHero(title:'Your academic toolkit',subtitle:'Plan your semester, find resources and manage your studies.',icon:Icons.handyman_rounded);

@@ -1,22 +1,30 @@
 import 'package:flutter/material.dart';
 
 class GlassHero extends StatelessWidget {
-  const GlassHero({super.key,required this.title,required this.subtitle,this.icon,this.artwork});
+  const GlassHero({super.key,required this.title,required this.subtitle,this.icon,this.artwork,this.photoAsset});
   final String title,subtitle;
   final IconData? icon;
   final Widget? artwork;
+  final String? photoAsset;
 
   @override Widget build(BuildContext context)=>ClipRRect(
     borderRadius:BorderRadius.circular(15),
     child:DecoratedBox(decoration:const BoxDecoration(gradient:LinearGradient(
       begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff008746),Color(0xff00452f),Color(0xff03291e)])),
       child:Stack(children:[
+        if(photoAsset!=null)Positioned.fill(child:Image.asset(photoAsset!,fit:BoxFit.cover,alignment:Alignment.centerRight,
+          cacheWidth:640,errorBuilder:(_,__,___)=>const SizedBox.shrink())),
+        if(photoAsset!=null)const Positioned.fill(child:DecoratedBox(decoration:BoxDecoration(
+          gradient:LinearGradient(colors:[Color(0xff00452f),Color(0xf000452f),Color(0x2200452f)],
+            stops:[0,.45,.91])))),
+
         const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
         Padding(padding:const EdgeInsets.fromLTRB(15,15,12,16),child:Row(children:[
           Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text(title,style:Theme.of(context).textTheme.titleLarge?.copyWith(color:Colors.white,fontWeight:FontWeight.w800,height:1.16)),
             const SizedBox(height:5),Text(subtitle,style:const TextStyle(color:Color(0xffe3fbeb),fontSize:12,height:1.35)),
           ])),
+          if(photoAsset!=null)const SizedBox(width:110,height:72),
           if(artwork!=null||icon!=null)...[const SizedBox(width:10),
             SizedBox(width:72,height:66,child:artwork??Icon(icon,size:46,color:const Color(0xffb2fbc2)))],
         ])),
@@ -37,7 +45,11 @@ class GlassLineIcon extends StatelessWidget {
         gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[
           Color.lerp(s.surface,colour,dark ? .25 : .12)!,Color.lerp(s.surface,colour,dark ? .12 : .05)!,
         ]),border:Border.all(color:colour.withValues(alpha:.22))),
-      child:Icon(icon,size:size*.61,color:dark?Color.lerp(colour,Colors.white,.32):colour)));
+      child:Stack(alignment:Alignment.center,children:[
+        Transform.translate(offset:const Offset(0,1.4),
+          child:Icon(icon,size:size*.61,color:Color.lerp(colour,Colors.black,.38))),
+        Icon(icon,size:size*.61,color:dark?Color.lerp(colour,Colors.white,.47):colour),
+      ])));
   }
 }
 
