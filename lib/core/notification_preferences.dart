@@ -11,6 +11,17 @@ class NotificationPreferences extends ChangeNotifier {
 
   final ApiClient api;
   final String? userId;
+  bool _disposed = false;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   bool enabled = true;
   bool tmas = true;
@@ -37,7 +48,7 @@ class NotificationPreferences extends ChangeNotifier {
   Future<void> load() async {
     loading = true;
     error = null;
-    notifyListeners();
+    _notify();
     await _loadLocal();
     if (signedIn) {
       try {
@@ -47,7 +58,7 @@ class NotificationPreferences extends ChangeNotifier {
       }
     }
     loading = false;
-    notifyListeners();
+    _notify();
   }
 
   Future<void> sync() async {
@@ -67,7 +78,7 @@ class NotificationPreferences extends ChangeNotifier {
     await _persist();
     await NotificationService.loginStudent(userId!);
     await NotificationService.applyPreferences(payload);
-    notifyListeners();
+    _notify();
   }
 
   Future<void> change({
@@ -87,7 +98,7 @@ class NotificationPreferences extends ChangeNotifier {
     error = null;
     syncPending = signedIn;
     await _persist();
-    notifyListeners();
+    _notify();
     if (!signedIn) return;
     try {
       final saved = await api.postJson('/profile/settings', {'settings': payload});
@@ -97,12 +108,12 @@ class NotificationPreferences extends ChangeNotifier {
       await _persist();
       await NotificationService.loginStudent(userId!);
       await NotificationService.applyPreferences(payload);
-      notifyListeners();
+      _notify();
     } catch (e) {
       error = e;
       syncPending = true;
       await _persist();
-      notifyListeners();
+      _notify();
       rethrow;
     }
   }
@@ -143,3 +154,4 @@ class NotificationPreferences extends ChangeNotifier {
     if (!ok) throw StateError('Notification preferences could not be saved on this device.');
   }
 }
+

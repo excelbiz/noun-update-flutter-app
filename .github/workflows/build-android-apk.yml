@@ -104,11 +104,14 @@ jobs:
           if-no-files-found: error
 
       - name: Build physical-device APKs
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
         run: >-
           flutter build apk
           --release
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
+          --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
 
       - name: Preserve universal APK
         run: |
@@ -116,12 +119,15 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk dist/NOUN-Update-Student-App-universal.apk
 
       - name: Build smaller per-device APKs
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
         run: >-
           flutter build apk
           --release
           --split-per-abi
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
+          --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
 
       - name: Stage per-device APKs
         run: |
@@ -129,6 +135,8 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/NOUN-Update-Student-App-arm32.apk
 
       - name: Verify signatures and compatibility
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
         run: |
           APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
@@ -138,6 +146,11 @@ jobs:
             "$APKSIGNER" verify --verbose --print-certs "$apk"
           done
           "$AAPT" dump badging dist/NOUN-Update-Student-App-universal.apk | tee dist/package-info.txt
+          if [ -n "$ONESIGNAL_APP_ID" ]; then
+            echo "onesignal-app-id: configured" >> dist/package-info.txt
+          else
+            echo "onesignal-app-id: not-configured" >> dist/package-info.txt
+          fi
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
 
       - name: Upload verified APKs

@@ -19,12 +19,12 @@ enum GlassDockTab {
   final IconData icon;
 }
 
-/// The dark dock is shared by both Green Glass Lite appearances.
+/// A floating dock that takes its surface and ink from the current page.
 class GlassDock extends StatelessWidget {
   const GlassDock(
       {required this.selected, required this.onSelected, super.key});
 
-  final GlassDockTab selected;
+  final GlassDockTab? selected;
   final ValueChanged<GlassDockTab> onSelected;
 
   static const _deckTop = 21.0;
@@ -33,7 +33,8 @@ class GlassDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
+    final scheme = theme.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     final motion = !MediaQuery.disableAnimationsOf(context);
     final labelStyle = theme.textTheme.labelSmall!.copyWith(
       fontSize: 10,
@@ -75,7 +76,19 @@ class GlassDock extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              IgnorePointer(child: CustomPaint(painter: _DockPainter(dark))),
+              IgnorePointer(
+                  child: CustomPaint(
+                      painter: _DockPainter(
+                top: Color.lerp(
+                    scheme.surface,
+                    dark ? scheme.primaryContainer : Colors.white,
+                    dark ? .30 : .60)!,
+                bottom: Color.lerp(backdrop, scheme.surface, dark ? .18 : .39)!,
+                lightEdge: dark ? const Color(0xff397055) : Colors.white,
+                darkEdge: scheme.outlineVariant,
+                shadow:
+                    dark ? const Color(0x90121e17) : const Color(0x50364f44),
+              ))),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 9),
                 child: FocusTraversalGroup(
@@ -127,14 +140,15 @@ class _DockItemState extends State<_DockItem> {
   Widget build(BuildContext context) {
     final hero = widget.tab == GlassDockTab.study;
     final active = widget.selected;
-    final ink = active ? const Color(0xffa6f6c8) : const Color(0xffdae9e1);
+    final scheme = Theme.of(context).colorScheme;
+    final ink = active ? scheme.primary : scheme.onSurfaceVariant;
     final duration =
         widget.motion ? const Duration(milliseconds: 180) : Duration.zero;
     final scale = widget.motion && _pressed ? (hero ? .9 : .93) : 1.0;
     final lift = widget.motion && active && !_pressed ? -.10 : 0.0;
     final icon = Icon(
       widget.tab.icon,
-      size: hero ? 27 : 22,
+      size: hero ? 25 : 21,
       color: hero ? const Color(0xfff7fffa) : ink,
     );
 
@@ -154,10 +168,11 @@ class _DockItemState extends State<_DockItem> {
               borderRadius: BorderRadius.circular(25),
               enableFeedback: false,
               splashFactory: widget.motion ? null : NoSplash.splashFactory,
-              highlightColor:
-                  widget.motion ? const Color(0x129bf6c0) : Colors.transparent,
-              focusColor: const Color(0x249bf6c0),
-              splashColor: const Color(0x2f9bf6c0),
+              highlightColor: widget.motion
+                  ? scheme.primary.withValues(alpha: .07)
+                  : Colors.transparent,
+              focusColor: scheme.primary.withValues(alpha: .14),
+              splashColor: scheme.primary.withValues(alpha: .12),
               onTap: widget.onTap,
               onHighlightChanged: (value) {
                 if (_pressed != value) setState(() => _pressed = value);
@@ -177,8 +192,8 @@ class _DockItemState extends State<_DockItem> {
                       child: hero
                           ? AnimatedContainer(
                               duration: duration,
-                              width: 56,
-                              height: 56,
+                              width: 53,
+                              height: 53,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 gradient: LinearGradient(
@@ -215,7 +230,19 @@ class _DockItemState extends State<_DockItem> {
                               ),
                               child: Center(child: icon),
                             )
-                          : icon,
+                          : AnimatedContainer(
+                              duration: duration,
+                              curve: Curves.easeOutCubic,
+                              width: 42,
+                              height: 27,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(20),
+                                color: active
+                                    ? scheme.primaryContainer
+                                    : Colors.transparent,
+                              ),
+                              child: Center(child: icon),
+                            ),
                     ),
                   ),
                   SizedBox(height: hero ? 5 : 3),
@@ -239,7 +266,7 @@ class _DockItemState extends State<_DockItem> {
                     height: 2,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(2),
-                      color: const Color(0xff94f2b9),
+                      color: scheme.primary,
                     ),
                   ),
                   if (hero) const SizedBox(height: 3),
@@ -254,8 +281,13 @@ class _DockItemState extends State<_DockItem> {
 }
 
 class _DockPainter extends CustomPainter {
-  const _DockPainter(this.dark);
-  final bool dark;
+  const _DockPainter(
+      {required this.top,
+      required this.bottom,
+      required this.lightEdge,
+      required this.darkEdge,
+      required this.shadow});
+  final Color top, bottom, lightEdge, darkEdge, shadow;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -283,23 +315,25 @@ class _DockPainter extends CustomPainter {
       ..quadraticBezierTo(left, top, left + radius, top)
       ..close();
 
-    canvas.drawShadow(deck, const Color(0x80355546), 6, false);
-    final palette = dark
-        ? const [Color(0xff233a2e), Color(0xff0b1912)]
-        : const [Color(0xff20342a), Color(0xff0d1c14)];
+    canvas.drawShadow(deck, shadow, 5, false);
+    final bounds = Rect.fromLTRB(left, top, right, bottom);
     canvas.drawPath(
       deck,
       Paint()
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: palette,
-        ).createShader(Rect.fromLTRB(left, top, right, bottom)),
+          colors: [this.top, this.bottom],
+        ).createShader(bounds),
     );
     canvas.drawPath(
       deck,
       Paint()
-        ..color = const Color(0x4696c4ab)
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [lightEdge, darkEdge],
+        ).createShader(bounds)
         ..style = PaintingStyle.stroke
         ..strokeWidth = .9,
     );
@@ -307,5 +341,9 @@ class _DockPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DockPainter oldDelegate) =>
-      oldDelegate.dark != dark;
+      oldDelegate.top != top ||
+      oldDelegate.bottom != bottom ||
+      oldDelegate.lightEdge != lightEdge ||
+      oldDelegate.darkEdge != darkEdge ||
+      oldDelegate.shadow != shadow;
 }

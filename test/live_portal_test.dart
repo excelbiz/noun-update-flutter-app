@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/painting.dart' show debugNetworkImageHttpClientProvider;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as im;
 import 'package:noun_update_student_app/core/api_client.dart';
 import 'package:noun_update_student_app/core/app_theme.dart';
 import 'package:noun_update_student_app/core/appearance.dart';
@@ -72,6 +75,87 @@ class ServiceBundle extends CachingAssetBundle {
   }
   @override
   Future<ByteData> load(String key) => rootBundle.load(key);
+}
+
+class IllustratedFeedApi extends DirectoryApi {
+  IllustratedFeedApi(List<dynamic> services) : super(services, signedIn: true);
+  bool hasNewPost = false, offline = false;
+  int newsRequests = 0;
+  late final Uint8List avatar;
+  static const campus = 'https://nounupdate.com/latestnews_images/campus.webp';
+  static const study = 'https://nounupdate.com/blog_images/study.webp';
+
+  @override
+  Future<Map<String, dynamic>> getJson(String path) async {
+    if (path == '/app/bootstrap') return {'data': {
+      'profile': {'id': '12', 'name': 'Preview Student', 'photo_revision': 'sample-photo'},
+      'feature_flags': {'profile_photo': true},
+    }};
+    final news = {
+      'id': 32, 'category': 'news', 'title': 'What to check before exam week',
+      'excerpt': 'Confirm your timetable and get your study materials ready for the week ahead.',
+      'published_at': '2026-11-28 10:30:00', 'image_url': campus,
+    };
+    if (path == '/posts/news') {
+      newsRequests++;
+      if (offline) throw const ApiException('Connection interrupted');
+      return {'data': {'items': [news]}};
+    }
+    if (path == '/posts/blog') {
+      return {'data': {'items': [
+        if (hasNewPost) {
+          'id': 42, 'title': 'A new academic update',
+          'published_at': '2026-11-28 11:00:00', 'image_url': campus,
+        },
+        {
+          'id': 41, 'title': 'Build a study routine that works for you',
+          'published_at': '2026-11-27 09:00:00', 'image_url': '/blog_images/study.webp',
+        },
+      ]}};
+    }
+    if (path == '/posts/news/32') {
+      return {'data': {...news, 'content_text': 'Make a short revision plan and check your timetable.'}};
+    }
+    return super.getJson(path);
+  }
+
+  @override
+  Future<Uint8List?> getProfilePhoto() async => avatar;
+}
+
+class _StoryClient extends Fake implements HttpClient {
+  _StoryClient(this.images);
+  final Map<String, Uint8List> images;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async => _StoryRequest(images[url.toString()]!);
+}
+
+class _StoryRequest extends Fake implements HttpClientRequest {
+  _StoryRequest(this.bytes);
+  final Uint8List bytes;
+
+  @override
+  Future<HttpClientResponse> close() async => _StoryResponse(bytes);
+}
+
+class _StoryResponse extends Stream<List<int>> implements HttpClientResponse {
+  _StoryResponse(this.bytes);
+  final Uint8List bytes;
+
+  @override
+  int get statusCode => HttpStatus.ok;
+  @override
+  int get contentLength => bytes.length;
+  @override
+  HttpClientResponseCompressionState get compressionState => HttpClientResponseCompressionState.notCompressed;
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
+      {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+    Stream<List<int>>.value(bytes).listen(onData,
+      onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -300,6 +384,104 @@ void main() {
     expect(isSelected('Home'), isTrue);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Home shows illustrated stories first and keeps the unread bell current', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
+    await Appearance.instance.load();
+    await Appearance.instance.change(mode: ThemeMode.light);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    final originalProvider = debugNetworkImageHttpClientProvider;
+    final client = _StoryClient({
+      IllustratedFeedApi.campus: File('assets/images/skins/glass-campus.webp').readAsBytesSync(),
+      IllustratedFeedApi.study: File('assets/images/skins/glass-student.webp').readAsBytesSync(),
+    });
+    debugNetworkImageHttpClientProvider = () => client;
+    final key = GlobalKey();
+    final student = im.decodeWebP(client.images[IllustratedFeedApi.study]!)!;
+    final api = IllustratedFeedApi(services)..avatar = im.encodeJpg(im.copyCrop(
+      student, x: 393, y: 28, width: 220, height: 220,
+    ));
+    try {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(RepaintBoundary(key: key, child: NounUpdateApp(
+        home: LivePortal(apiClient: api, serviceBundle: ServiceBundle(jsonEncode(services))),
+      )));
+      await tester.pumpAndSettle();
+      final bell = find.byTooltip('Notifications');
+      Finder badge(int count) => find.descendant(of: bell, matching: find.text('$count'));
+      final avatar = find.byTooltip('Open My Account');
+      expect(tester.getCenter(bell).dy, closeTo(tester.getCenter(avatar).dy, 1));
+      expect(tester.getCenter(avatar).dx, greaterThan(tester.getCenter(bell).dx));
+      expect(find.descendant(of: avatar, matching: find.byWidgetPredicate(
+        (widget) => widget is Image && widget.image is MemoryImage,
+      )), findsOneWidget);
+      final story = find.text('What to check before exam week');
+      expect(tester.getTopLeft(story).dy,
+        lessThan(tester.getTopLeft(find.text('Prepare Smarter\nfor your POP & E-Exam')).dy));
+      expect(find.text('Build a study routine that works for you'), findsOneWidget);
+      expect(badge(2), findsOneWidget);
+
+      await tester.runAsync(() async {
+        final context = tester.element(find.byType(LivePortal));
+        for (final image in tester.widgetList<Image>(find.byType(Image))) {
+          await precacheImage(image.image, context);
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(find.byWidgetPredicate((widget) =>
+        widget is RawImage && (widget.image?.width ?? 0) >= 240), findsAtLeastNWidgets(2));
+      await capture(tester, key, 'green-glass-news-home-light');
+      await Appearance.instance.change(mode: ThemeMode.dark);
+      await tester.pumpAndSettle();
+      await capture(tester, key, 'green-glass-news-home-dark');
+
+      await tester.tap(story);
+      await tester.pumpAndSettle();
+      expect(find.byType(ArticlePage), findsOneWidget);
+      expect(find.text('Make a short revision plan and check your timetable.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(badge(1), findsOneWidget);
+
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      expect(find.text('1 unread update'), findsOneWidget);
+      await tester.tap(find.text('Mark all read'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 unread updates'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+      expect((await SharedPreferences.getInstance()).getStringList('nu-read-notices-12'),
+        unorderedEquals(['news:32', 'blog:41']));
+
+      api.offline = true;
+      api.hasNewPost = true;
+      final requests = api.newsRequests;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 61));
+      expect(api.newsRequests, requests);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(badge(1), findsOneWidget);
+      expect(story, findsOneWidget); // A failed fetch does not discard the cached news.
+
+      api.offline = false;
+      final resumedRequests = api.newsRequests;
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
+      expect(api.newsRequests, greaterThan(resumedRequests));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugNetworkImageHttpClientProvider = originalProvider;
+    }
   });
   testWidgets('Green Glass welcome completes once and persists on relaunch',(tester)async{
     SharedPreferences.setMockInitialValues({});
