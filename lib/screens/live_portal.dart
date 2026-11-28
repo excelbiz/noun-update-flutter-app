@@ -1,5 +1,6 @@
 import '../widgets/glass_components.dart';
 import '../widgets/glass_dock.dart';
+import '../widgets/home_news_carousel.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -433,15 +434,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     await _refreshTimetable();
    },
    child:ListView(key:const PageStorageKey('glass-home'),physics:const AlwaysScrollableScrollPhysics(),
-     padding:const EdgeInsets.fromLTRB(13,9,13,20),children:[
-    Text(_editorialGreeting,style:Theme.of(context).textTheme.titleLarge?.copyWith(
-      fontSize:21,fontWeight:FontWeight.w800,height:1.12)),
-    const SizedBox(height:4),
-    Text(_studentMeta.isEmpty?'Your student dashboard':_studentMeta,
-      style:TextStyle(fontSize:11,color:nuMuted(context),height:1.2)),
-    const SizedBox(height:7),
+     padding:const EdgeInsets.only(bottom:20),children:[
     _homeStories(),
-    const SizedBox(height:16),
+    Padding(padding:const EdgeInsets.fromLTRB(13,7,13,0),child:Column(
+     crossAxisAlignment:CrossAxisAlignment.stretch,children:[
     WorkspaceConflictNotice(workspace:workspace),
     BirthdayBanner(name:'${profile?['name']??'Student'}'),
     const GlassHero(title:'Prepare Smarter\nfor your POP & E-Exam',
@@ -458,35 +454,33 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     GlassRow(icon:Icons.school_outlined,title:'My Courses',subtitle:'${workspace.courses.length} registered courses',onTap:_courses),
     if(workspace.details.isEmpty)NuPanel(padding:0,child:_row('Set up your student details','Programme, level and study centre',Icons.badge_outlined,_setup)),
     MotivationCard(api:api,preview:widget.preview),
+    ])),
   ]));
  }
  Widget _homeStories()=>ListenableBuilder(listenable:_published,builder:(context,_){
   const sources=PublishedUpdates.homeSources;
-  final posts=_published.posts(sources);
-  final featured=posts.firstOrNull;
-  final next=featured==null?null:(posts.skip(1).where((post)=>post.source!=featured.source).firstOrNull??posts.skip(1).firstOrNull);
-  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-   Row(children:[
-    Expanded(child:Text('News & posts',style:Theme.of(context).textTheme.titleMedium?.copyWith(
-      fontWeight:FontWeight.w800,fontSize:17))),
-    TextButton(onPressed:_showUpdates,child:const Row(mainAxisSize:MainAxisSize.min,children:[
-      Text('See all'),SizedBox(width:2),Icon(Icons.chevron_right_rounded,size:19),
-    ])),
-   ]),
-   if(posts.isEmpty)
-    _published.loading(sources)
-     ?const Padding(padding:EdgeInsets.symmetric(vertical:17),child:LinearProgressIndicator(minHeight:2))
-     :_published.failed(sources)
-      ?AsyncError('News and posts could not load.',()=>_published.refresh(sources))
-      :const GlassSurface(padding:EdgeInsets.all(12),child:Text('No published stories yet.')),
-   if(featured!=null)...[
-    PublishedStoryCard(post:featured,featured:true,onTap:()=>_openStory(featured)),
-    if(next!=null)...[
-     const SizedBox(height:7),
-     PublishedStoryCard(post:next,onTap:()=>_openStory(next)),
-    ],
-   ],
-  ]);
+  final latest=_published.posts(sources);
+  final highlights=latest.take(3).toList();
+  if(highlights.isNotEmpty&&highlights.every((post)=>post.source==highlights.first.source)){
+   final other=latest.where((post)=>post.source!=highlights.first.source).firstOrNull;
+   if(other!=null)highlights[highlights.length-1]=other;
+  }
+  final hour=DateTime.now().hour;
+  final firstName=(profile?['name']??workspace.details['Name']??'').toString().trim()
+    .split(RegExp(r'\s+')).first;
+  return HomeNewsCarousel(
+   greeting:hour<12?'Good Morning':hour<18?'Good Afternoon':'Good Evening',
+   firstName:firstName.isEmpty?null:firstName,
+   subtitle:_studentMeta.isEmpty?'Study · Prepare · Succeed at NOUN':_studentMeta,
+   posts:highlights,
+   onRead:_openStory,
+   onAll:_showUpdates,
+   empty:_published.loading(sources)
+    ?const Padding(padding:EdgeInsets.symmetric(vertical:18),child:LinearProgressIndicator(minHeight:2))
+    :_published.failed(sources)
+     ?AsyncError('News and posts could not load.',()=>_published.refresh(sources))
+     :const GlassSurface(padding:EdgeInsets.all(12),child:Text('No published stories yet.')),
+  );
  });
  void _openStory(PublishedPost post){
   unawaited(_published.markRead([post]));
@@ -722,12 +716,17 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  @override Widget build(BuildContext context){
   final premium=SkinTokens.of(context).skin.isPremium;
   final appBar=_glass?AppBar(
+   backgroundColor:tab==0?homeMastheadColor:null,
+   foregroundColor:tab==0?Colors.white:null,
+   titleTextStyle:tab==0?Theme.of(context).appBarTheme.titleTextStyle?.copyWith(color:Colors.white):null,
+   systemOverlayStyle:tab==0?Theme.of(context).appBarTheme.systemOverlayStyle?.copyWith(
+    statusBarIconBrightness:Brightness.light,statusBarBrightness:Brightness.dark):null,
    leading:tab==0?IconButton(tooltip:'Open navigation menu',onPressed:()=>_scaffoldKey.currentState?.openDrawer(),icon:const Icon(Icons.menu_rounded)):
      IconButton(tooltip:'Back to Home',onPressed:()=>setState(()=>tab=0),icon:const Icon(Icons.arrow_back_rounded)),
    title:tab==0?const Row(mainAxisSize:MainAxisSize.min,children:[BrandLogo(size:29),SizedBox(width:7),Flexible(child:Text('NOUN Update',maxLines:1,overflow:TextOverflow.ellipsis))]):
      Text(switch(tab){1=>'Study',2=>'Tools',3=>'Updates',_=>'My Account'}),
    actions:[
-    NotificationBell(updates:_published,onTap:_openNotifications),
+    NotificationBell(updates:_published,onTap:_openNotifications,onDarkMasthead:tab==0),
     if(tab==0)Padding(padding:const EdgeInsets.only(right:5),child:Tooltip(
      message:'Open My Account',
      child:AccountPhoto(photos:photos,name:profile==null?'':_studentName,size:34,

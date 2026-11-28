@@ -17,6 +17,7 @@ import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/core/study_state_store.dart';
 import 'package:noun_update_student_app/widgets/native_ui.dart';
 import 'package:noun_update_student_app/widgets/glass_dock.dart';
+import 'package:noun_update_student_app/widgets/home_news_carousel.dart';
 import 'package:noun_update_student_app/screens/student_workspace.dart';
 import 'package:noun_update_student_app/app/noun_update_app.dart';
 import 'package:noun_update_student_app/screens/appearance_settings.dart';
@@ -99,7 +100,11 @@ class IllustratedFeedApi extends DirectoryApi {
     if (path == '/posts/news') {
       newsRequests++;
       if (offline) throw const ApiException('Connection interrupted');
-      return {'data': {'items': [news]}};
+      return {'data': {'items': [news, {
+        'id': 31, 'title': 'Get to know the academic calendar',
+        'excerpt': 'Plan your semester around important dates.',
+        'published_at': '2026-11-26 08:00:00', 'image_url': campus,
+      }]}};
     }
     if (path == '/posts/blog') {
       return {'data': {'items': [
@@ -385,8 +390,8 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets('Home shows illustrated stories first and keeps the unread bell current', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+  testWidgets('Home news carousel supports swipes and article links while keeping the unread bell current', (tester) async {
+    SharedPreferences.setMockInitialValues({'nu-read-notices-12': ['news:31']});
     FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
     await Appearance.instance.load();
     await Appearance.instance.change(mode: ThemeMode.light);
@@ -405,7 +410,7 @@ void main() {
     final key = GlobalKey();
     final student = im.decodeWebP(client.images[IllustratedFeedApi.study]!)!;
     final api = IllustratedFeedApi(services)..avatar = im.encodeJpg(im.copyCrop(
-      student, x: 393, y: 28, width: 220, height: 220,
+      student, x: 308, y: 73, width: 229, height: 229,
     ));
     try {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -424,7 +429,8 @@ void main() {
       final story = find.text('What to check before exam week');
       expect(tester.getTopLeft(story).dy,
         lessThan(tester.getTopLeft(find.text('Prepare Smarter\nfor your POP & E-Exam')).dy));
-      expect(find.text('Build a study routine that works for you'), findsOneWidget);
+      final carousel = find.byType(HomeNewsCarousel);
+      expect(find.byTooltip('Update 1 of 3'), findsOneWidget);
       expect(badge(2), findsOneWidget);
 
       await tester.runAsync(() async {
@@ -435,13 +441,23 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.byWidgetPredicate((widget) =>
-        widget is RawImage && (widget.image?.width ?? 0) >= 240), findsAtLeastNWidgets(2));
-      await capture(tester, key, 'green-glass-news-home-light');
+        widget is RawImage && (widget.image?.width ?? 0) >= 240), findsAtLeastNWidgets(1));
+      await capture(tester, key, 'green-glass-gold-news-light');
       await Appearance.instance.change(mode: ThemeMode.dark);
       await tester.pumpAndSettle();
-      await capture(tester, key, 'green-glass-news-home-dark');
+      await capture(tester, key, 'green-glass-gold-news-dark');
 
-      await tester.tap(story);
+      await tester.tap(find.byTooltip('Next update'));
+      await tester.pumpAndSettle();
+      expect(find.text('Build a study routine that works for you').hitTestable(), findsOneWidget);
+      expect(badge(2), findsOneWidget);
+      await tester.drag(carousel, const Offset(-320, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Get to know the academic calendar').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Update 1 of 3'));
+      await tester.pumpAndSettle();
+      expect(story.hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Read Details').hitTestable().first);
       await tester.pumpAndSettle();
       expect(find.byType(ArticlePage), findsOneWidget);
       expect(find.text('Make a short revision plan and check your timetable.'), findsOneWidget);
@@ -459,7 +475,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
       expect((await SharedPreferences.getInstance()).getStringList('nu-read-notices-12'),
-        unorderedEquals(['news:32', 'blog:41']));
+        unorderedEquals(['news:31', 'news:32', 'blog:41']));
 
       api.offline = true;
       api.hasNewPost = true;
@@ -470,13 +486,21 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(badge(1), findsOneWidget);
-      expect(story, findsOneWidget); // A failed fetch does not discard the cached news.
+      await tester.tap(find.byTooltip('Next update'));
+      await tester.pumpAndSettle();
+      // A failed fetch does not discard the cached news.
+      expect(story.hitTestable(), findsOneWidget);
 
       api.offline = false;
       final resumedRequests = api.newsRequests;
       await tester.pump(const Duration(seconds: 61));
       await tester.pumpAndSettle();
       expect(api.newsRequests, greaterThan(resumedRequests));
+      tester.view.physicalSize = const Size(320, 710);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.65;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(find.text('Read Details').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());

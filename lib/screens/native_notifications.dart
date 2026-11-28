@@ -13,10 +13,14 @@ import 'native_tools.dart';
 
 class NotificationBell extends StatelessWidget {
   const NotificationBell(
-      {super.key, required this.updates, required this.onTap});
+      {super.key,
+      required this.updates,
+      required this.onTap,
+      this.onDarkMasthead = false});
 
   final PublishedUpdates updates;
   final VoidCallback onTap;
+  final bool onDarkMasthead;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -49,8 +53,11 @@ class NotificationBell extends StatelessWidget {
                         ? Icons.notifications_none_rounded
                         : Icons.notifications_rounded,
                     size: 23,
-                    color:
-                        count == 0 ? scheme.onSurfaceVariant : scheme.primary,
+                    color: onDarkMasthead
+                        ? (count == 0 ? Colors.white : const Color(0xffb5f9cd))
+                        : (count == 0
+                            ? scheme.onSurfaceVariant
+                            : scheme.primary),
                   ),
                 ),
               ),

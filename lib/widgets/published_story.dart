@@ -31,10 +31,16 @@ String publishedDate(BuildContext context, DateTime? value) => value == null
 
 /// Fixed-size covers keep the feed stable while images decode.
 class StoryArtwork extends StatelessWidget {
-  const StoryArtwork({super.key, required this.url, this.cacheWidth = 800});
+  const StoryArtwork({
+    super.key,
+    required this.url,
+    this.cacheWidth = 800,
+    this.showFallbackIcon = true,
+  });
 
   final String? url;
   final int cacheWidth;
+  final bool showFallbackIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -47,10 +53,12 @@ class StoryArtwork extends StatelessWidget {
           colors: [scheme.primaryContainer, scheme.surfaceContainer],
         ),
       ),
-      child: Center(
-        child: Icon(Icons.article_outlined,
-            color: scheme.primary, size: cacheWidth <= 300 ? 23 : 33),
-      ),
+      child: showFallbackIcon
+          ? Center(
+              child: Icon(Icons.article_outlined,
+                  color: scheme.primary, size: cacheWidth <= 300 ? 23 : 33),
+            )
+          : null,
     );
     if (url == null) return ExcludeSemantics(child: fallback);
     return Stack(
