@@ -116,7 +116,16 @@ class NuPage extends StatelessWidget {const NuPage({super.key,required this.titl
  @override Widget build(BuildContext context){
  final t=SkinTokens.of(context);
  if(GreenGlass.of(context)!=null)return Scaffold(
-  appBar:AppBar(title:Text(title,maxLines:2,overflow:TextOverflow.ellipsis),actions:actions),
+  appBar:AppBar(
+   title:Text(title,maxLines:2,overflow:TextOverflow.ellipsis),actions:actions,
+   centerTitle:true,
+   leading:ModalRoute.of(context)?.canPop==true?IconButton(
+     tooltip:MaterialLocalizations.of(context).backButtonTooltip,
+     onPressed:()=>Navigator.maybePop(context),icon:const Icon(Icons.chevron_left_rounded,size:30),
+     color:Theme.of(context).colorScheme.primary):null,
+   bottom:PreferredSize(preferredSize:const Size.fromHeight(.7),child:Divider(
+     height:.7,thickness:.7,color:Theme.of(context).colorScheme.outlineVariant)),
+  ),
   body:SkinBackdrop(child:SafeArea(top:false,child:child)),
  );
  if(!t.skin.isPremium)return Scaffold(backgroundColor:nuDeep,appBar:AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:30),const SizedBox(width:9),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800)),Text(title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10,color:Color(0xffc9e9dc)))]))]),actions:actions),body:ClipRRect(borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),child:SkinBackdrop(child:SafeArea(top:false,child:child))));

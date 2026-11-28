@@ -8,6 +8,12 @@ return [
     // 'pop_papers_file' => '/home/your-account/nounupdate-private/mobile-pop-papers.json',
     // Optional operator-approved JSON outside the public web root.
     // 'native_information_file' => '/home/your-account/private/mobile-information.json',
+    // Optional approved PDF index if the public website catalogue is unavailable.
+    // 'past_questions_file' => '/home/your-account/private/mobile-past-questions.json',
+    // Set this only if Mock credentials are not already supplied as NU_MOCK_DB_*.
+    // 'mock_db' => ['host'=>'localhost', 'name'=>'existing_mock_database', 'user'=>'existing_mock_user', 'pass'=>'...'],
+    // Reuse the website's Course Summary text/cache database if different from wallet_db.
+    // 'summary_db' => ['host'=>'localhost', 'name'=>'existing_summary_database', 'user'=>'existing_summary_user', 'pass'=>'...'],
     'content_db' => [
         'host' => getenv('NU_CONTENT_DB_HOST') ?: getenv('DB_HOST'),
         'name' => getenv('NU_CONTENT_DB_NAME') ?: getenv('DB_NAME'),

@@ -26,6 +26,11 @@ import 'package:noun_update_student_app/screens/native_tools.dart';
 import 'package:noun_update_student_app/screens/glass_welcome.dart';
 import 'package:noun_update_student_app/screens/native_account.dart';
 import 'package:noun_update_student_app/screens/native_mock.dart';
+import 'package:noun_update_student_app/screens/native_exam_summaries.dart';
+import 'package:noun_update_student_app/screens/native_past_questions.dart';
+import 'package:noun_update_student_app/screens/study_tools_catalogue.dart';
+import 'package:noun_update_student_app/screens/personalisation.dart';
+import 'package:noun_update_student_app/widgets/study_ui.dart';
 import 'package:noun_update_student_app/screens/native_notifications.dart';
 import 'package:noun_update_student_app/screens/native_timetable.dart';
 
@@ -161,6 +166,62 @@ class _StoryResponse extends Stream<List<int>> implements HttpClientResponse {
       onError: onError, onDone: onDone, cancelOnError: cancelOnError);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class StudyReviewApi extends DirectoryApi {
+  StudyReviewApi(super.services);
+  int courseOpens=0, examPurchases=0;
+  String? pdfPath;
+  @override
+  Future<Uint8List> getPdf(String path) async {
+    pdfPath=path;
+    throw const ApiException('The test runner does not render platform PDFs.');
+  }
+  @override
+  Future<Map<String,dynamic>> getJson(String path) async {
+    if(path=='/mock/active')return {'data':{'attempt':null}};
+    if(path.startsWith('/mock/courses'))return {'data':{'items':[
+      {'id':4,'code':'GST101','title':'The Use of English','units':2,'available':true},
+    ]}};
+    if(path.startsWith('/materials'))return {'data':{'items':[
+      {'id':17,'course_code':'GST101','title':'The Use of English'},
+      {'id':18,'course_code':'CIT411','title':'Internet Programming'},
+      {'id':19,'course_code':'MTH101','title':'Elementary Mathematics I'},
+    ]}};
+    if(path.startsWith('/course-summaries/catalogue'))return {'data':{'items':[
+      {'course_code':'GST101','title':'Unit-by-unit revision'},
+    ]}};
+    if(path.startsWith('/past-questions'))return {'data':{'items':[
+      {'title':'GST101 · November practice','exam':'E-Exam','period':'2026_2','pdf_path':'/past-questions/pdf?q=GST101&document=fixture'},
+      {'title':'GST101 · Previous semester','exam':'E-Exam','period':'2026_1','pdf_path':'/past-questions/pdf?q=GST101&document=fixture2'},
+    ]}};
+    if(path.startsWith('/course-summary?'))return {'data':{'price':500,'has_access':false}};
+    if(path.startsWith('/exam-summaries?'))return {'data':{'items':[
+      {'id':37,'name':'GST101 Exam Summary','price_kobo':120000},
+      {'id':38,'name':'CIT411 Exam Summary','price_kobo':150000},
+    ]}};
+    if(path=='/orders/8')return {'data':{'items':[
+      {'id':5,'name':'GST101 Exam Summary','price_kobo':120000},
+    ]}};
+    return super.getJson(path);
+  }
+  @override
+  Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey}) async {
+    if(path.startsWith('/course-summary?action=summarize_init')){
+      courseOpens++;
+      return {'data':{'last_revealed_section':-1,'sections':[
+        {'index':0,'module_title':'Module 1','unit_title':'Introduction to English'},
+        {'index':1,'module_title':'Module 1','unit_title':'Reading skills'},
+        {'index':2,'module_title':'Module 2','unit_title':'Writing skills'},
+      ]}};
+    }
+    if(path=='/exam-summaries/quote')return {'data':{
+      'quote_id':'1234567890abcdef1234567890abcdef','fee_kobo':1800,'total_kobo':121800,
+      'items':[{'name':'GST101 Exam Summary','price_kobo':120000}],
+    }};
+    if(path=='/exam-summaries/purchase'){examPurchases++;return {'data':{'id':8}};}
+    return super.postJson(path,body,idempotencyKey:idempotencyKey);
+  }
 }
 
 void main() {
@@ -681,6 +742,88 @@ void main() {
     expect(tester.takeException(),isNull);await capture(tester,key,'study-course');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('Green Glass study pages show the source catalogues and confirm wallet actions', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize=const Size(390,844);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = StudyReviewApi(services);
+    final key = GlobalKey();
+    Future<void> show(Widget page,String name,{bool dark = false}) async {
+      await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(
+        key:ValueKey(name),debugShowCheckedModeBanner:false,
+        theme:buildGreenGlass(brightness:dark?Brightness.dark:Brightness.light),
+        home:page,
+      )));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(),isNull);
+      await capture(tester,key,name);
+    }
+
+    await show(NativeMockSetup(api:api,signedIn:true,onLogin:()async=>true),'inside-mock');
+    await tester.tap(find.text('Choose a course'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GST101'));
+    await tester.pumpAndSettle();
+    expect(find.text('GST101 · The Use of English'),findsOneWidget);
+
+    await show(MaterialLibrary(api:api),'inside-materials');
+    expect(find.byType(PdfFileBadge),findsNWidgets(3));
+    await tester.tap(find.text('GST101'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(NativePdf),findsOneWidget);
+    expect(tester.widget<NativePdf>(find.byType(NativePdf)).path,'/materials/17/pdf');
+
+    await show(NativePastQuestions(api:api,course:'GST 101'),'inside-past-questions',dark:true);
+    expect(find.text('GST101 · November practice'),findsOneWidget);
+
+    await show(MaterialLibrary(api:api,summaries:true,userId:'12'),'inside-course-catalogue');
+    await tester.tap(find.text('GST101'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open course summary'));
+    await tester.pumpAndSettle();
+    expect(api.courseOpens,0);
+    await tester.tap(find.text('Confirm and open'));
+    await tester.pumpAndSettle();
+    expect(api.courseOpens,1);
+    expect(find.text('Introduction to English'),findsOneWidget);
+    await capture(tester,key,'inside-course-summary');
+
+    await show(ExamShop(api:api,signedIn:true,onSignIn:()async=>true,onWallet:(){}),'inside-exam-summary',dark:true);
+    await tester.tap(find.text('GST101 Exam Summary'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review 1 selected'));
+    await tester.pumpAndSettle();
+    expect(api.examPurchases,0);
+    await tester.tap(find.text('Pay from wallet'));
+    await tester.pumpAndSettle();
+    expect(api.examPurchases,1);
+    expect(find.text('GST101 Exam Summary'),findsOneWidget);
+
+    await show(NuPage(title:'Tools',child:StudyToolsCatalogue(
+      services:services.map((row)=>Map<String,dynamic>.from(row as Map)).toList(),
+      pins:const {},onOpen:(_){},onPin:(_){},
+    )),'inside-tools');
+    await tester.enterText(find.byType(TextField),'past questions');
+    await tester.pumpAndSettle();
+    expect(find.text('Past Questions'),findsOneWidget);
+    expect(find.text('Course Materials'),findsNothing);
+
+    await show(const BrandedShareCard(
+      title:'Today’s motivation',message:'Small steps taken daily move you further than you think.',author:'NOUN Update',
+    ),'inside-quote');
+    await tester.runAsync(() => precacheImage(const AssetImage('assets/images/noun_update_logo.png'),
+      tester.element(find.byType(QuoteShareArtwork))));
+    await tester.pumpAndSettle();
+    await capture(tester,key,'inside-quote');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
 
 }
 

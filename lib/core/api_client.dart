@@ -115,12 +115,30 @@ class ApiClient {
     try { return await _refreshing!; } finally { _refreshing = null; }
   }
 
-  bool _central(String path) => path.startsWith('/mock/') || path.startsWith('/premium/') || path.startsWith('/motivation/') || path.startsWith('/auth/') || path.startsWith('/wallet') || path == '/app/bootstrap' || path == '/workspace' || path == '/saved-resources' || path.startsWith('/profile') || path.startsWith('/course-summary') || path.startsWith('/orders') || path.contains('/state') || (path.startsWith('/exam-summaries/') && !path.endsWith('/pdf'));
+  bool _central(String path) {
+    final value=Uri.tryParse(path);
+    if(value==null||value.hasAuthority||value.hasScheme)return false;
+    final route=value.path;
+    return route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
+      ||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
+      ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')
+      ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
+      ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
+      ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
+  }
 
   Uri _uri(String path) {
-    if (!_central(path)) return Uri.parse('${AppConfig.apiBaseUrl}$path');
     final route = Uri.parse(path);
-    return Uri.parse(AppConfig.apiBaseUrl).replace(path: '/api/central/index.php', queryParameters: {...route.queryParameters, 'route': route.path});
+    final base=Uri.parse(AppConfig.apiBaseUrl);
+    if(_central(path))return base.replace(path: '/api/central/index.php',
+      queryParameters:{...route.queryParameters,'route':route.path});
+    // Use the PHP entry point for study catalogues, including on shared hosts
+    // where URL rewriting is disabled.
+    if(route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
+      ||route.path=='/past-questions'||route.path=='/past-questions/pdf'){
+      return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
+    }
+    return Uri.parse('${AppConfig.apiBaseUrl}$path');
   }
 
   Future<Map<String, dynamic>> getJson(String path) async {
@@ -247,14 +265,31 @@ class ApiClient {
   Future<Uint8List> getPdf(String path) async {
     final base=Uri.parse(AppConfig.apiBaseUrl);
     final uri=path.startsWith('https://')?Uri.parse(path):_uri(path);
-    if(uri.origin!=base.origin||!uri.path.startsWith('${base.path}/'))throw const ApiException('Invalid document location.');
+    final privatePdf=_central(path)&&RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(Uri.parse(path).path);
+    if(uri.origin!=base.origin||uri.userInfo.isNotEmpty||
+      (!uri.path.startsWith('${base.path}/')&&!(privatePdf&&uri.path=='/api/central/index.php'))){
+      throw const ApiException('Invalid document location.');
+    }
+    final session=_sessionGeneration;
     final request=http.Request('GET',uri)..followRedirects=false;
     request.headers.addAll(await _headers(path));
+    if(privatePdf&&(!request.headers.containsKey('Authorization')||session!=_sessionGeneration)){
+      throw const ApiException('Sign in to open this purchased PDF.',statusCode:401,code:'LOGIN_REQUIRED');
+    }
     final response=await _client.send(request).timeout(const Duration(seconds:45));
-    if(response.statusCode!=200)throw const ApiException('Unable to load this document. Reopen your purchase and try again.');
+    if(response.statusCode!=200){
+      final body=BytesBuilder();
+      await for(final part in response.stream.timeout(const Duration(seconds:10))){
+        if(body.length+part.length>16384)break;
+        body.add(part);
+      }
+      _decode(http.Response.bytes(body.takeBytes(),response.statusCode,headers:response.headers));
+      throw const ApiException('Unable to load this PDF. Please try again.');
+    }
     final bytes=BytesBuilder();
     await for(final part in response.stream.timeout(const Duration(seconds:45))){bytes.add(part);if(bytes.length>50000000)throw const ApiException('This document is too large to open on this device.');}
     final data=bytes.takeBytes();
+    if(privatePdf&&session!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this document.',code:'SESSION_CHANGED');
     if(data.length<5||ascii.decode(data.sublist(0,5),allowInvalid:true)!='%PDF-')throw const ApiException('This resource is not a readable PDF.');
     return data;
   }
@@ -266,7 +301,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.7',
+      'X-App-Version': '0.10.8',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

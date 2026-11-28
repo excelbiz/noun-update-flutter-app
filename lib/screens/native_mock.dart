@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../core/api_client.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_ui.dart';
 
 class NativeMockSetup extends StatefulWidget {
   const NativeMockSetup(
@@ -169,7 +170,19 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                   subtitle: '${_active!['course_code']}',
                   highlight: true,
                   onTap: () => _open(_active!)),
-            if (_error != null) AsyncError(_error!, _load),
+            if (_error != null) ...[
+              StudyError(
+                  feature: 'Mock e-Exam',
+                  error: _error!,
+                  retry: _load,
+                  signIn: () async {
+                    if (await widget.onLogin() && mounted) {
+                      setState(() => _signedIn = true);
+                      await _load();
+                    }
+                  }),
+              const SizedBox(height: 9),
+            ],
             const _MockLabel('Select Course'),
             GlassRow(
                 icon: Icons.menu_book_outlined,
@@ -312,10 +325,8 @@ class _MockCourseFinderState extends State<_MockCourseFinder> {
       child: Column(children: [
         Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-            child: TextField(
-                decoration: const InputDecoration(
-                    labelText: 'Search course code or title',
-                    prefixIcon: Icon(Icons.search)),
+            child: StudySearch(
+                hint: 'Search course code or title',
                 onChanged: (text) {
                   _query = text.trim();
                   _debounce?.cancel();
@@ -329,7 +340,12 @@ class _MockCourseFinderState extends State<_MockCourseFinder> {
                 builder: (context, snap) {
                   if (snap.hasError)
                     return Center(
-                        child: AsyncError(snap.error!, () => setState(_load)));
+                        child: Padding(
+                            padding: const EdgeInsets.all(13),
+                            child: StudyError(
+                                feature: 'Mock courses',
+                                error: snap.error!,
+                                retry: () => setState(_load))));
                   if (snap.connectionState != ConnectionState.done)
                     return const Center(child: CircularProgressIndicator());
                   final rows = records(snap.data?['items']);

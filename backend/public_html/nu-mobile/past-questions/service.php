@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Adapter for the site's existing public, read-only course-code search. */
 function nu_past_query(mixed $raw): string
 {
-    $code = is_string($raw) ? strtoupper(trim($raw)) : '';
+    $code = is_string($raw) ? strtoupper(preg_replace('/\s+/','',trim($raw))??'') : '';
     if (!preg_match('/^[A-Z0-9-]{3,20}$/D',$code)) {
         throw new NuFailure(422,'PAST_CODE','Enter at least three characters of the course code.');
     }
@@ -23,7 +23,7 @@ function nu_past_parse(string $html,string $code): array
         $link = $x->query('.//a[@data-download-link]',$row)->item(0);
         if ($cells->length < 6 || !$link instanceof DOMElement) continue;
         $url = $link->getAttribute('href');
-        if (!preg_match('~^/?files/([^/?#]+)$~D',$url,$m)) continue;
+        if (!preg_match('~^(?:https://(?:www\.)?nounupdate\.com/|/)?files/([^/?#]+)$~iD',$url,$m)) continue;
         $file = rawurldecode($m[1]);
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._()&,+-]{0,175}\.pdf$/iD',$file)) continue;
         $ticket = rtrim(strtr(base64_encode($file),'+/','-_'),'=');
@@ -42,8 +42,9 @@ function nu_past_search(string $code): array
     $ch = curl_init('https://nounupdate.com/past_question.php');
     $html = '';
     curl_setopt_array($ch,[
-        CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>['input'=>$code],
-        CURLOPT_HTTPHEADER=>['X-Requested-With: XMLHttpRequest'],
+        CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query(['input'=>$code]),
+        CURLOPT_HTTPHEADER=>['X-Requested-With: XMLHttpRequest','Content-Type: application/x-www-form-urlencoded'],
+        CURLOPT_USERAGENT=>'NOUNUpdateMobile/Catalogue',
         CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,CURLOPT_FOLLOWLOCATION=>false,
         CURLOPT_WRITEFUNCTION=>static function($ch,string $part)use(&$html):int{
             if(strlen($html)+strlen($part)>300000)return 0;
@@ -59,10 +60,40 @@ function nu_past_search(string $code): array
     return nu_past_parse($html,$code);
 }
 
-function nu_past_pdf(string $root, string $code, mixed $ticket): string
+/** The optional private manifest is authoritative when configured. It only
+ * contains papers the operator has approved for public access. */
+function nu_past_catalogue(string $root,?string $source,string $code): array
+{
+    if($source===null)return nu_past_search($code);
+    $real=realpath($source);$web=realpath($root);
+    if(!$real||!$web||str_starts_with($real,$web.DIRECTORY_SEPARATOR)||!is_file($real)||!is_readable($real)
+        ||filesize($real)>4000000){
+        throw new NuFailure(503,'PAST_CATALOGUE_SETUP','The published past-question list is temporarily unavailable.');
+    }
+    try{$list=json_decode((string)file_get_contents($real),true,32,JSON_THROW_ON_ERROR)['papers']??null;}
+    catch(JsonException){$list=null;}
+    if(!is_array($list)||!array_is_list($list))throw new NuFailure(503,'PAST_CATALOGUE_SETUP','The published past-question list is not ready.');
+    $items=[];
+    foreach($list as $row){
+        if(!is_array($row)||($row['published']??null)!==true)continue;
+        $course=$row['course_code']??null;$file=$row['filename']??null;$title=$row['title']??null;
+        if(!is_string($course)||!preg_match('/^[A-Z0-9-]{3,20}$/D',$course)||!str_contains($course,$code)
+            ||!is_string($file)||!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._()&,+-]{0,175}\.pdf$/iD',$file)
+            ||!is_string($title)||trim($title)==='')continue;
+        $ticket=rtrim(strtr(base64_encode($file),'+/','-_'),'=');
+        $items[$ticket]=['title'=>mb_substr(trim($title),0,180),
+            'exam'=>is_string($row['exam']??null)?mb_substr($row['exam'],0,50):'',
+            'period'=>is_string($row['period']??null)?mb_substr($row['period'],0,50):'',
+            'pdf_path'=>'/past-questions/pdf?q='.rawurlencode($code).'&document='.$ticket];
+        if(count($items)>=75)break;
+    }
+    return $items;
+}
+
+function nu_past_pdf(string $root, string $code, mixed $ticket,?string $source=null): string
 {
     if (!is_string($ticket) || !preg_match('/^[A-Za-z0-9_-]{5,250}$/D',$ticket)
-        || !isset(nu_past_search($code)[$ticket])) {
+        || !isset(nu_past_catalogue($root,$source,$code)[$ticket])) {
         throw new NuFailure(404,'PAST_NOT_FOUND','This past question is not published.');
     }
     $file = base64_decode(strtr($ticket,'-_','+/'),true);

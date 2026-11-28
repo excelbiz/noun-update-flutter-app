@@ -11,6 +11,7 @@ import '../core/premium_service.dart';
 import '../core/skin_theme.dart';
 import '../core/green_glass.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/glass_components.dart';
 import 'profile_cosmetics.dart';
 
 class PremiumPage extends StatefulWidget {
@@ -221,27 +222,172 @@ class BrandedShareCard extends StatefulWidget {
   final String title,message,author;
   @override State<BrandedShareCard> createState()=>_BrandedShareCardState();
 }
-class _BrandedShareCardState extends State<BrandedShareCard>{
-  final captureKey=GlobalKey();bool busy=false;
-  Future<void> share()async{
-    setState(()=>busy=true);
-    try{
-      await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
+class _BrandedShareCardState extends State<BrandedShareCard> {
+  final captureKey = GlobalKey();
+  final shareKey = GlobalKey();
+  bool busy = false;
+
+  Future<void> share() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await precacheImage(const AssetImage('assets/images/noun_update_logo.png'), context);
       await WidgetsBinding.instance.endOfFrame;
-      final boundary=captureKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      final image=await boundary.toImage(pixelRatio:2);
-      final bytes=await image.toByteData(format:ui.ImageByteFormat.png);image.dispose();
-      if(!mounted||bytes==null)return;
-      final box=context.findRenderObject() as RenderBox;
-      await SharePlus.instance.share(ShareParams(files:[XFile.fromData(bytes.buffer.asUint8List(),mimeType:'image/png')],fileNameOverrides:['noun-update-card.png'],sharePositionOrigin:box.localToGlobal(Offset.zero)&box.size));
-    }catch(_){if(mounted)nuMessage(context,'The sharing menu could not open. Please try again.');}finally{if(mounted)setState(()=>busy=false);}
+      if (!mounted) return;
+      final boundary = captureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final anchor = shareKey.currentContext?.findRenderObject() as RenderBox?;
+      if (boundary == null || anchor == null) return;
+      final image = await boundary.toImage(pixelRatio: min(3.0, 1080.0 / boundary.size.width));
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (!mounted || bytes == null) return;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile.fromData(bytes.buffer.asUint8List(), mimeType: 'image/png')],
+        fileNameOverrides: ['noun-update-card.png'],
+        sharePositionOrigin: anchor.localToGlobal(Offset.zero) & anchor.size,
+      ));
+    } catch (_) {
+      if (mounted) nuMessage(context, 'The sharing menu could not open. Please try again.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
-  @override Widget build(BuildContext context)=>NuPage(title:'Share your card',child:ListView(padding:const EdgeInsets.all(20),children:[
-    RepaintBoundary(key:captureKey,child:Container(padding:const EdgeInsets.all(28),decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,border:Border.all(color:Theme.of(context).colorScheme.primary,width:2),borderRadius:BorderRadius.circular(22)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Row(children:[BrandLogo(size:48),SizedBox(width:12),Expanded(child:Text('NOUN UPDATE',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800)))]),
-      const SizedBox(height:36),Text(widget.title.toUpperCase(),style:TextStyle(color:Theme.of(context).colorScheme.primary,letterSpacing:1.4,fontSize:12,fontWeight:FontWeight.w700)),const SizedBox(height:20),Text(widget.message,style:const TextStyle(fontSize:26,height:1.4,fontWeight:FontWeight.w700)),const SizedBox(height:22),Text('— ${widget.author}'),const SizedBox(height:40),const Text('Stay focused. Keep learning.\nnounupdate.com',style:TextStyle(fontSize:13,height:1.6)),
-    ]))),const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:share,icon:const Icon(Icons.ios_share),label:Text(busy?'Preparing card…':'Share to your apps')),
-    const SizedBox(height:10),const Text('Choose an installed social app from your phone’s sharing menu. Nothing is posted automatically.'),
-  ]));
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return NuPage(title: 'Share your card', child: ListView(
+      padding: const EdgeInsets.fromLTRB(15, 12, 15, 22),
+      children: [
+        Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(3, 0, 3, 8),
+              child: Text('CARD PREVIEW', style: theme.textTheme.labelSmall?.copyWith(
+                letterSpacing: 1.5, fontWeight: FontWeight.w800, color: theme.colorScheme.primary,
+              )),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), boxShadow: [
+                BoxShadow(color: Colors.black.withValues(alpha: .18),
+                  blurRadius: 21, offset: const Offset(0, 9)),
+              ]),
+              child: RepaintBoundary(key: captureKey, child: QuoteShareArtwork(
+                title: widget.title, message: widget.message, author: widget.author,
+              )),
+            ),
+            const SizedBox(height: 18),
+            GlassAction(key: shareKey, label: busy ? 'Preparing your card…' : 'Share your card',
+              onPressed: busy ? null : share, icon: Icons.ios_share_rounded),
+            const SizedBox(height: 8),
+            Text('Share the image through your phone’s sharing menu.', textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ]),
+        )),
+      ],
+    ));
+  }
 }
 
+class QuoteShareArtwork extends StatelessWidget {
+  const QuoteShareArtwork({super.key,required this.title,required this.message,required this.author});
+  final String title, message, author;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const cream = Color(0xfff3f9ee);
+    const gold = Color(0xffeccc78);
+    final pill = theme.textTheme.labelSmall?.copyWith(
+      color: gold, fontWeight: FontWeight.w800, letterSpacing: 1.2, fontSize: 10,
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(26),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(gradient: LinearGradient(
+          colors: [Color(0xff116446),Color(0xff063e2b),Color(0xff031f17)],
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+        )),
+        child: Stack(children: [
+          const Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _CardGoldLine()))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 21, 22, 21),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Container(
+                  width: 46, height: 46, padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .84), borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: gold.withValues(alpha: .65)),
+                  ),
+                  child: const BrandLogo(size: 36),
+                ),
+                const SizedBox(width: 11),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('NOUN UPDATE', style: theme.textTheme.labelLarge?.copyWith(
+                    color: cream, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+                  const SizedBox(height: 2),
+                  Text('THE STUDENT EDITION', style: pill),
+                ])),
+              ]),
+              const SizedBox(height: 28),
+              Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: .12), borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: gold.withValues(alpha: .27)),
+                ),
+                child: Text(title.toUpperCase(), style: pill),
+              ),
+              const SizedBox(height: 13),
+              const Icon(Icons.format_quote_rounded, size: 35, color: gold),
+              const SizedBox(height: 4),
+              Text(message, style: const TextStyle(
+                fontFamily: 'NUReading', fontSize: 28, height: 1.24, fontWeight: FontWeight.w600, color: cream,
+              )),
+              if (author.trim().isNotEmpty) ...[
+                const SizedBox(height: 15),
+                Text('— $author', style: theme.textTheme.bodySmall?.copyWith(
+                  color: gold, fontWeight: FontWeight.w700, height: 1.3)),
+              ],
+              const SizedBox(height: 43),
+              const Divider(color: Color(0x55eccc78), height: 1),
+              const SizedBox(height: 11),
+              Text('STUDY  ·  PREPARE  ·  SUCCEED', style: pill),
+              const SizedBox(height: 4),
+              Text('nounupdate.com', style: theme.textTheme.bodySmall?.copyWith(color: cream, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _CardGoldLine extends CustomPainter {
+  const _CardGoldLine();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final box = Offset.zero & size;
+    final w = size.width, h = size.height;
+    final haze = Paint()..shader = const RadialGradient(
+      center: Alignment(1, -.85), radius: 1.1,
+      colors: [Color(0x48ffe3a2), Color(0x00ffe3a2)],
+    ).createShader(box);
+    canvas.drawRect(box, haze);
+    final ribbon = Path()..moveTo(0, h - 48)
+      ..cubicTo(w * .28, h - 90, w * .61, h - 44, w, h - 118)
+      ..lineTo(w, h - 108)
+      ..cubicTo(w * .61, h - 39, w * .27, h - 83, 0, h - 43)
+      ..close();
+    canvas.drawPath(ribbon, Paint()..shader = const LinearGradient(colors: [
+      Color(0x46ae792a), Color(0xb6edcc75), Color(0x62977236), Color(0xe8f6d88b),
+    ], stops: [0,.32,.57,1]).createShader(box));
+    final border = RRect.fromRectAndRadius(box.deflate(.5), const Radius.circular(26));
+    canvas.drawRRect(border, Paint()..color = const Color(0x67eccc78)
+      ..style = PaintingStyle.stroke..strokeWidth = 1);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CardGoldLine oldDelegate) => false;
+}

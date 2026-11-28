@@ -9,6 +9,7 @@ import '../core/study_state_store.dart';
 import '../widgets/resource_bookmark.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/glass_components.dart';
+import '../widgets/study_ui.dart';
 import '../core/green_glass.dart';
 
 class NativePdf extends StatefulWidget {
@@ -31,8 +32,10 @@ class _NativePdfState extends State<NativePdf>{
  @override void initState(){super.initState();load();}
  Future<void> load()async{
   try{
-   final cached=canDownload?await OfflineMaterials.find(widget.path):null;
-   if(canDownload)_preferences=await SharedPreferences.getInstance();
+   final cached=canDownload?await OfflineMaterials.find(widget.path).catchError((Object _)=>null):null;
+   if(canDownload){
+    try{_preferences=await SharedPreferences.getInstance();}catch(_){/* Online reading still works. */}
+   }
    final doc=cached!=null?await PdfDocument.openFile(cached.path):await PdfDocument.openData(await widget.api.getPdf(widget.path));
    if(!mounted){await doc.close();return;}
    final initial=(_preferences?.getInt('$_readerKey-position')??1).clamp(1,doc.pagesCount);
@@ -177,10 +180,143 @@ class _NativeCheckoutState extends State<NativeCheckout>{WebViewController? cont
  }
  @override Widget build(BuildContext context)=>NuPage(title:'Secure Paystack payment',actions:[TextButton(onPressed:()=>Navigator.pop(context),child:Text('Done',style:TextStyle(color:nuGold)))],child:Column(children:[if(progress<100)LinearProgressIndicator(value:progress/100),if(error!=null)Padding(padding:EdgeInsets.all(16),child:Text(error!)),if(controller!=null)Expanded(child:WebViewWidget(controller:controller!))]));}
 
-class MaterialLibrary extends StatefulWidget {const MaterialLibrary({super.key,required this.api,this.userId,this.summaries=false});final ApiClient api;final String? userId;final bool summaries;@override State<MaterialLibrary> createState()=>_MaterialLibraryState();}
-class _MaterialLibraryState extends State<MaterialLibrary>{List<Map<String,dynamic>> rows=[];String query='';Object? error;bool busy=false,more=false;int page=1;@override void initState(){super.initState();load();}
- Future<void> load({bool next=false})async{if(busy)return;setState(()=>busy=true);try{final p=next?page+1:1;final data=unpack(await widget.api.getJson('/materials?q=${Uri.encodeQueryComponent(query)}&page=$p'));if(mounted)setState((){rows=next?[...rows,...records(data['items'])]:records(data['items']);page=p;more=data['has_more']==true;error=null;});}catch(e){if(mounted)setState(()=>error=e);}finally{if(mounted)setState(()=>busy=false);}}
- @override Widget build(BuildContext context)=>NuPage(title:widget.summaries?'Course Summary':'Study & course materials',child:Column(children:[Padding(padding:EdgeInsets.all(16),child:TextField(onChanged:(v)=>query=v,onSubmitted:(_)=>load(),decoration:InputDecoration(hintText:'Search course code or title',prefixIcon:Icon(Icons.search),suffixIcon:IconButton(onPressed:()=>load(),icon:Icon(Icons.arrow_forward))))),if(busy)LinearProgressIndicator(),if(error!=null)AsyncError(error!,()=>load()),Expanded(child:ListView(padding:EdgeInsets.symmetric(horizontal:16),children:[ServiceHero(title:widget.summaries?'Course summaries':'Course library',subtitle:widget.summaries?'Understand key concepts with structured, unit-by-unit summaries.':'Find your course and read the available learning materials.',icon:widget.summaries?Icons.auto_stories_rounded:Icons.local_library_rounded),for(final row in rows)NuPanel(padding:0,child:ListTile(contentPadding:EdgeInsets.all(12),leading:GlossIcon(Icons.menu_book_rounded,size:46,color:serviceColour(widget.summaries?'course-summary':'courses')),title:Text('${row['course_code']}',style:TextStyle(fontWeight:FontWeight.w800)),subtitle:Text('${row['title']??row['course_code']}'),trailing:ResourceBookmarkButton(key:ValueKey('bookmark-${row['course_code']}-${widget.summaries}'),api:widget.api,userId:widget.userId,resource:courseBookmark('${row['course_code']}',summary:widget.summaries)),onTap:()=>pushNu(context,widget.summaries?NativeSummary(api:widget.api,code:'${row['course_code']}',signedIn:widget.userId!=null,userId:widget.userId):NativeStudy(api:widget.api,row:row,userId:widget.userId)))),if(more)TextButton(onPressed:()=>load(next:true),child:Text('Load more')),if(!busy&&error==null&&rows.isEmpty)Padding(padding:EdgeInsets.all(24),child:Text('No materials match your search.'))]))]));}
+class MaterialLibrary extends StatefulWidget {
+  const MaterialLibrary({
+    super.key, required this.api, this.userId, this.summaries = false, this.onSignIn,
+  });
+  final ApiClient api;
+  final String? userId;
+  final bool summaries;
+  final Future<bool> Function()? onSignIn;
+  @override
+  State<MaterialLibrary> createState() => _MaterialLibraryState();
+}
+
+class _MaterialLibraryState extends State<MaterialLibrary> {
+  final search = TextEditingController();
+  List<Map<String, dynamic>> rows = [];
+  String query = '';
+  Object? error;
+  bool busy = false, more = false;
+  int page = 1, revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> load({bool next = false, String? term}) async {
+    if (next && busy) return;
+    final token = ++revision;
+    final target = (term ?? query).trim();
+    final requested = next ? page + 1 : 1;
+    setState(() {
+      busy = true;
+      error = null;
+      if (target != query) {
+        rows = [];
+        more = false;
+      }
+      query = target;
+    });
+    try {
+      final route = widget.summaries ? '/course-summaries/catalogue' : '/materials';
+      final data = unpack(await widget.api.getJson(
+        '$route?q=${Uri.encodeQueryComponent(target)}&page=$requested',
+      ));
+      if (!mounted || token != revision) return;
+      setState(() {
+        rows = next ? [...rows, ...records(data['items'])] : records(data['items']);
+        page = requested;
+        more = data['has_more'] == true;
+      });
+    } catch (e) {
+      if (mounted && token == revision) setState(() => error = e);
+    } finally {
+      if (mounted && token == revision) setState(() => busy = false);
+    }
+  }
+
+  void open(Map<String, dynamic> row) {
+    final code = '${row['course_code']}';
+    if (widget.summaries) {
+      pushNu(context, NativeSummary(api: widget.api, code: code, signedIn: widget.userId != null,
+        userId: widget.userId, onSignIn: widget.onSignIn));
+      return;
+    }
+    if (GreenGlass.of(context) == null) {
+      pushNu(context, NativeStudy(api: widget.api, row: row, userId: widget.userId));
+      return;
+    }
+    pushNu(context, NativePdf(api: widget.api, path: '/materials/${row['id']}/pdf',
+      title: '$code · Course Material'));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = widget.summaries ? 'Course Summary' : 'Course Materials';
+    return NuPage(title: label, child: RefreshIndicator(
+      onRefresh: load,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(padding: const EdgeInsets.fromLTRB(13, 12, 13, 8),
+            sliver: SliverList.list(children: [
+              GlassHero(
+                title: widget.summaries ? 'Revise by unit' : 'The PDF library',
+                subtitle: widget.summaries
+                  ? 'Shorter reads built from complete course materials.'
+                  : 'Find a course, open its PDF, and keep studying on the go.',
+                icon: widget.summaries ? Icons.auto_stories_rounded : Icons.picture_as_pdf_rounded,
+              ),
+              const SizedBox(height: 12),
+              StudySearch(controller: search,
+                hint: widget.summaries ? 'Search course code' : 'Search course code or title',
+                onSubmit: (value) => load(term: value)),
+              const SizedBox(height: 4),
+              NuTitle(query.isEmpty ? 'Browse courses' : 'Results for $query',
+                subtitle: widget.summaries ? 'Choose a course to see its summary.' : 'Tap a course to open its PDF.'),
+              if (busy) const LinearProgressIndicator(minHeight: 2),
+              if (error != null) StudyError(feature: label, error: error!, retry: load),
+              if (!busy && error == null && rows.isEmpty)
+                const StudyNotice(title: 'No courses found',
+                  message: 'Try a course code such as GST101, or clear your search.', icon: Icons.search_off_rounded),
+            ])),
+          SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 13), sliver: SliverList.builder(
+            itemCount: rows.length,
+            itemBuilder: (context, index) {
+              final row = rows[index], code = '${rows[index]['course_code']}';
+              final title = '${row['title'] ?? ''}'.trim();
+              final note = title.isEmpty || title == code ? (widget.summaries ? 'Unit-by-unit revision' : 'Course material') : title;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: StudyFileRow(
+                  title: code,
+                  subtitle: widget.summaries ? note : 'PDF  ·  $note',
+                  icon: widget.summaries ? const GlassLineIcon(Icons.auto_stories_rounded) : const PdfFileBadge(),
+                  onTap: () => open(row),
+                  trailing: ResourceBookmarkButton(key: ValueKey('bookmark-$code-${widget.summaries}'),
+                    api: widget.api, userId: widget.userId, resource: courseBookmark(code, summary: widget.summaries)),
+                ),
+              );
+            },
+          )),
+          SliverToBoxAdapter(child: Padding(
+            padding: const EdgeInsets.fromLTRB(13, 6, 13, 22),
+            child: more ? GlassAction(label: 'Load more courses', onPressed: busy ? null : () => load(next: true)) : null,
+          )),
+        ],
+      ),
+    ));
+  }
+}
 
 class NativeStudy extends StatefulWidget {const NativeStudy({super.key,required this.api,required this.row,this.userId});final ApiClient api;final Map<String,dynamic> row;final String? userId;@override State<NativeStudy> createState()=>_NativeStudyState();}
 class _NativeStudyState extends State<NativeStudy>{
@@ -220,12 +356,169 @@ class _NativeStudyState extends State<NativeStudy>{
  for(final t in [('Summarize',Icons.summarize_rounded,nuGreen),('Explain',Icons.chat_bubble_rounded,nuRed),('Active Recall',Icons.psychology_rounded,nuGold),('Pomodoro',Icons.timer_rounded,nuGreen),('Voice Reader',Icons.volume_up_rounded,nuRed)])Expanded(child:InkWell(onTap:()=>pushNu(context,switch(t.$1){'Summarize'=>NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId),'Pomodoro'=>FocusTimer(),'Active Recall'=>StudyRecall(sections),_=>NativeUnavailable(t.$1)}),child:Column(children:[GlossIcon(t.$2,color:t.$3,size:40),SizedBox(height:7),Text(t.$1,textAlign:TextAlign.center,style:TextStyle(fontSize:9,fontWeight:FontWeight.w700))])))]),
  SizedBox(height:18),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:NuPanel(color:Color(0xfffff0b7),padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Course Summary',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('A focused summary for your revision.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>pushNu(context,NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId)),child:Text('Open summary',style:TextStyle(fontSize:10)))]))),SizedBox(width:10),Expanded(child:NuPanel(color:nuMint,padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('My Notes & Review',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('Keep your notes and revision questions.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>setState(()=>tab='Notes'),child:Text('Open notebook',style:TextStyle(fontSize:10)))])))]),SizedBox(height:20)]));}}
 
-class NativeSummary extends StatefulWidget {const NativeSummary({super.key,required this.api,required this.code,required this.signedIn,this.userId});final ApiClient api;final String code;final bool signedIn;final String? userId;@override State<NativeSummary> createState()=>_NativeSummaryState();}
-class _NativeSummaryState extends State<NativeSummary>{Map<String,dynamic>? outline;Map<int,dynamic> generated={};Object? error;bool busy=false;
- Future<void> start()async{if(!widget.signedIn){nuMessage(context,'Sign in from Profile to use your Course Summary wallet.');return;}if(busy)return;setState(()=>busy=true);try{final access=unpack(await widget.api.getJson('/course-summary?action=check_access&course=${widget.code}'));if(!mounted)return;final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text('Course Summary'),content:Text(access['has_access']==true?'Open your unlocked course?':'Unlock this course for ${naira((access['price'] as num)*100)} from your central wallet?'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:Text('Continue'))]));if(yes!=true)return;final result=unpack(await widget.api.postJson('/course-summary?action=summarize_init',{'course_code':widget.code,'expected_price':access['price']}));if(mounted)setState(()=>outline=result);}catch(e){if(mounted)setState(()=>error=e);}finally{if(mounted)setState(()=>busy=false);}}
- Future<void> section(int i)async{if(busy)return;setState(()=>busy=true);try{final result=unpack(await widget.api.postJson('/course-summary?action=summarize_section',{'course_code':widget.code,'section_index':i}));if(mounted){setState(()=>generated[i]=result['section']);await pushNu(context,NuPage(title:'${widget.code} summary',child:ListView(padding:EdgeInsets.all(20),children:structured(result['section']))));}}catch(e){if(mounted)setState(()=>error=e);}finally{if(mounted)setState(()=>busy=false);}}
- List<Widget> structured(dynamic x){if(x is Map)return [for(final e in x.entries)...[NuTitle('${e.key}'.replaceAll('_',' ')),...structured(e.value)]];if(x is List)return [for(final v in x)...structured(v)];return [Padding(padding:EdgeInsets.only(bottom:10),child:SelectableText('$x',style:TextStyle(height:1.6)))];}
- @override Widget build(BuildContext context)=>NuPage(title:'Course Summary · ${widget.code}',actions:[ResourceBookmarkButton(api:widget.api,userId:widget.userId,resource:courseBookmark(widget.code,summary:true))],child:ListView(padding:EdgeInsets.all(18),children:[GreenBanner(title:'Revise with purpose.',text:'Your course, organised into focused study sections.',icon:Icons.summarize_rounded),SizedBox(height:20),if(busy)LinearProgressIndicator(),if(error!=null)AsyncError(error!,()=>setState(()=>error=null)),if(outline==null)FilledButton(onPressed:busy?null:start,child:Text('Open course summary')),if(outline!=null)...[NuTitle('Your summary sections',subtitle:'Generate sections in order. Previously generated content is reused.'),for(final s in records(outline!['sections']))NuPanel(child:ListTile(title:Text('${s['unit_title']}'),subtitle:Text('${s['module_title']}'),trailing:Icon(Icons.chevron_right),onTap:busy?null:()=>section((s['index'] as num).toInt())))]]));}
+class NativeSummary extends StatefulWidget {
+  const NativeSummary({
+    super.key, required this.api, required this.code, required this.signedIn,
+    this.userId, this.onSignIn,
+  });
+  final ApiClient api;
+  final String code;
+  final bool signedIn;
+  final String? userId;
+  final Future<bool> Function()? onSignIn;
+
+  @override
+  State<NativeSummary> createState() => _NativeSummaryState();
+}
+
+class _NativeSummaryState extends State<NativeSummary> {
+  Map<String, dynamic>? outline;
+  Object? error;
+  bool busy = false, confirming = false;
+  int revealed = -1;
+  int? failedSection;
+  late bool signedIn = widget.signedIn;
+  String get code => widget.code.replaceAll(' ', '').toUpperCase();
+
+  Future<bool> signIn() async {
+    if (widget.onSignIn == null) {
+      nuMessage(context, 'Sign in from My Account to open your summaries.');
+      return false;
+    }
+    final ok = await widget.onSignIn!();
+    if (ok && mounted) setState(() {signedIn = true; error = null;});
+    return ok && mounted;
+  }
+
+  Future<void> start() async {
+    if (busy) return;
+    setState(() {busy = true; error = null; failedSection = null;});
+    try {
+      if (!signedIn && !await signIn()) return;
+      if (!mounted) return;
+      final session = widget.api.sessionGeneration;
+      final access = unpack(await widget.api.getJson('/course-summary?action=check_access&course=$code'));
+      if (!mounted) return;
+      final owned = access['has_access'] == true;
+      final price = int.tryParse('${access['price']}');
+      if (price == null || price < 0) throw const ApiException('The summary price could not be confirmed.');
+      if (!owned) {
+        setState(() => confirming = true);
+        final confirmed = await showModalBottomSheet<bool>(
+          context: context, useSafeArea: true, isScrollControlled: true,
+          showDragHandle: true,
+          builder: (context) => Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.paddingOf(context).bottom),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              GlassHero(title: 'Unlock $code', subtitle: 'One purchase opens the complete Course Summary.',
+                icon: Icons.lock_open_rounded, compact: true),
+              NuTitle(naira(price * 100), subtitle: 'Paid from your central wallet once the first unit is ready.'),
+              GlassAction(label: 'Confirm and open', onPressed: () => Navigator.pop(context, true)),
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            ]),
+          ),
+        );
+        if (mounted) setState(() => confirming = false);
+        if (confirmed != true || !mounted || session != widget.api.sessionGeneration) return;
+      }
+      if (session != widget.api.sessionGeneration) return;
+      final opened = unpack(await widget.api.postJson('/course-summary?action=summarize_init',
+        {'course_code': code, 'expected_price': price}));
+      if (mounted && session == widget.api.sessionGeneration) setState(() {
+        outline = opened;
+        revealed = int.tryParse('${opened['last_revealed_section']}') ?? -1;
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    } finally {
+      if (mounted) setState(() {busy = false; confirming = false;});
+    }
+  }
+
+  Future<void> section(int index, String title) async {
+    if (busy || index > revealed + 1) return;
+    setState(() {busy = true; error = null; failedSection = null;});
+    try {
+      final result = unpack(await widget.api.postJson('/course-summary?action=summarize_section',
+        {'course_code':code,'section_index':index}));
+      if (!mounted) return;
+      setState(() {
+        final last = int.tryParse('${result['last_revealed_section']}') ?? index;
+        if (last > revealed) revealed = last;
+      });
+      await pushNu(context, NuPage(title: '$code Summary', child: ListView(
+        padding: const EdgeInsets.fromLTRB(13, 12, 13, 22), children: [
+          GlassHero(title: title, subtitle: 'Course Summary  ·  $code', icon: Icons.auto_stories_rounded),
+          ...structured(result['section']),
+        ],
+      )));
+    } catch (e) {
+      if (mounted) setState(() {error = e; failedSection = index;});
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  List<Widget> structured(dynamic value) {
+    if (value is Map) return [for (final item in value.entries) ...[
+      NuTitle('${item.key}'.replaceAll('_',' ')), ...structured(item.value),
+    ]];
+    if (value is List) return [for (final item in value) ...structured(item)];
+    if (value == null) return [];
+    return [Padding(padding: const EdgeInsets.only(bottom: 9), child: GlassSurface(
+      radius: 16, padding: const EdgeInsets.all(13),
+      child: SelectableText('$value', style: const TextStyle(fontSize: 15, height: 1.6)),
+    ))];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = records(outline?['sections']);
+    return NuPage(title: 'Course Summary · $code',
+      actions: [ResourceBookmarkButton(api: widget.api, userId: widget.userId,
+        resource: courseBookmark(code, summary: true))],
+      child: ListView(padding: const EdgeInsets.fromLTRB(13, 12, 13, 22), children: [
+        GlassHero(title: 'Make each unit count', subtitle: '$code  ·  A focused study guide',
+          icon: Icons.summarize_rounded),
+        const SizedBox(height: 11),
+        if (busy && !confirming) const LinearProgressIndicator(minHeight: 2),
+        if (error != null) ...[
+          StudyError(feature: 'Course Summary', error: error!,
+            retry: () {
+              final index = failedSection;
+              if (index == null) {start();return;}
+              final item = sections.where((r) => r['index'] == index).firstOrNull;
+              section(index, '${item?['unit_title'] ?? 'Unit ${index + 1}'}');
+            },
+            signIn: widget.onSignIn == null ? null : () async {
+              if (await signIn() && outline == null) await start();
+            }),
+          const SizedBox(height: 8),
+        ],
+        if (outline == null) ...[
+          const StudyNotice(title: 'One course, one unlock',
+            message: 'Review the price first. Open units in order and return to the same summary whenever you need it.',
+            icon: Icons.menu_book_outlined),
+          const SizedBox(height: 10),
+          GlassAction(label: busy ? 'Preparing your summary…' : 'Open course summary',
+            icon: Icons.arrow_forward_rounded, onPressed: busy ? null : start),
+        ] else ...[
+          NuTitle('Your summary units', subtitle: '${(revealed + 1).clamp(0, sections.length)} of ${sections.length} opened'),
+          for (final item in sections)
+            if (item['index'] is int)
+              GlassRow(
+                icon: (item['index'] as int) <= revealed ? Icons.check_circle_outline_rounded
+                  : (item['index'] as int) > revealed + 1 ? Icons.lock_outline_rounded : Icons.auto_stories_rounded,
+                title: '${item['unit_title']}',
+                subtitle: '${item['module_title']}',
+                onTap: busy || (item['index'] as int) > revealed + 1 ? null
+                  : () => section(item['index'] as int, '${item['unit_title']}'),
+              ),
+        ],
+      ]),
+    );
+  }
+}
 
 class NativeFees extends StatefulWidget{const NativeFees(this.api,{super.key});final ApiClient api;@override State<NativeFees> createState()=>_NativeFeesState();}
 class _NativeFeesState extends State<NativeFees>{List<Map<String,dynamic>> options=[];String? program,level,semester;Map<String,dynamic>? result;Object? error;bool busy=false;@override void initState(){super.initState();load();}Future<void> load()async{try{final d=unpack(await widget.api.getJson('/fees/options'));if(mounted)setState(()=>options=records(d['items']));}catch(e){if(mounted)setState(()=>error=e);}}

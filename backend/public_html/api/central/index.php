@@ -82,9 +82,16 @@ try {
         response(['data'=>['signed_out'=>true]]);
     }
     if (str_starts_with($route, '/mock/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/companion/analytics.php';
         require_once $root.'/nu-mobile/mock/service.php';
-        $mockDb = NuPremiumAnalytics::mockPdoFromEnvironment();
+        try {
+            $mockDb = isset($nuConfig['mock_db'])
+                ? nu_connect($nuConfig['mock_db']) : NuPremiumAnalytics::mockPdoFromEnvironment();
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] Mock connection unavailable: '.get_class($e));
+            $mockDb=null;
+        }
         if (!$mockDb) failure(503, 'MOCK_UNAVAILABLE', 'The Mock e-Exam question bank is not connected on this server.');
         $email = $pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
         $email->execute([$accountId]);
@@ -105,7 +112,52 @@ try {
                 if ($method==='POST' && isset($m[2])) response(['data'=>$mock->change($m[1],$m[2],$body)]);
             }
         } catch (NuMockFailure $e) { failure($e->status,$e->reason,$e->getMessage()); }
+        catch (PDOException $e) {
+            error_log('[CENTRAL MOBILE API] Mock query failed: '.$e->getCode());
+            failure(503,'MOCK_BANK_SETUP','The Mock question bank or attempt storage is unavailable. Try again shortly.');
+        }
         failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
+    }
+    if ($route==='/course-summary'||$route==='/orders'||str_starts_with($route,'/orders/')
+        ||str_starts_with($route,'/exam-summaries/')||str_starts_with($route,'/downloads/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/study-commerce/wallet.php';
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        // Account-to-wallet links belong to the authenticated identity database.
+        $link=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=? LIMIT 1');
+        $link->execute([$accountId]);
+        $walletUser=(int)$link->fetchColumn();
+        $buyer=new NuStudyWallet(nu_cwallet_pdo(),$accountId,$walletUser);
+        if ($route==='/course-summary') {
+            require_once $root.'/nu-mobile/study-commerce/courses.php';
+            $course=new NuCentralCourseSummaries($buyer,$nuConfig);
+            $action=$_GET['action']??'';
+            if($method==='GET'&&$action==='check_access')response(['data'=>$course->access($_GET['course']??null)]);
+            if($method==='POST'&&$action==='summarize_init')response(['data'=>$course->open($body)]);
+            if($method==='POST'&&$action==='summarize_section')response(['data'=>$course->section($body)]);
+        } else {
+            require_once $root.'/nu-mobile/study-commerce/exams.php';
+            $exams=new NuCentralExamSummaries($buyer,$nuConfig);
+            if($method==='POST'&&$route==='/exam-summaries/quote')response(['data'=>$exams->quote($body['file_ids']??null,$walletUser)]);
+            if($method==='POST'&&$route==='/exam-summaries/purchase')response(['data'=>$exams->purchase(
+                $body['quote_id']??null,$walletUser,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
+            if($method==='GET'&&$route==='/orders')response(['data'=>$exams->listOrders()]);
+            if($method==='GET'&&preg_match('#^/orders/([1-9][0-9]{0,17})$#D',$route,$m))response(['data'=>$exams->order((int)$m[1])]);
+            if(preg_match('#^/downloads/([1-9][0-9]{0,17})(/pdf)?$#D',$route,$m)){
+                if($method==='POST'&&!isset($m[2])){
+                    $exams->document((int)$m[1]);
+                    response(['data'=>['url'=>'/downloads/'.$m[1].'/pdf']]);
+                }
+                if($method==='GET'&&isset($m[2])){
+                    $file=$exams->document((int)$m[1]);
+                    header('Content-Type: application/pdf');
+                    header('Content-Disposition: inline; filename="exam-summary.pdf"');
+                    header('Content-Length: '.filesize($file));
+                    readfile($file);exit;
+                }
+            }
+        }
+        failure(404,'STUDY_ROUTE','This study resource action is not available.');
     }
     if ($route === '/profile/photo') {
         require_once $root.'/nu-mobile/profile-photo/service.php';
@@ -283,6 +335,8 @@ try {
     }
     if ($method==='GET' && $route==='/wallet') response(['data'=>$result]);
     failure(503,'NOT_AVAILABLE','This feature is being connected to your central account. Please try again later.');
+} catch (NuFailure $e) {
+    failure($e->status,$e->reason,$e->getMessage());
 } catch (NuCompanionException $e) {
     failure($e->status,$e->reason,$e->getMessage());
 } catch (InvalidArgumentException $e) {

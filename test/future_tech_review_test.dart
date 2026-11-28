@@ -20,7 +20,7 @@ class TechReviewApi extends ApiClient {
  @override Future<Map<String,dynamic>> getJson(String path)async{
   if(path=='/services')return {'data':{'items':jsonDecode(File('assets/data/services.json').readAsStringSync())}};
   if(path.startsWith('/study/'))return futurePreviewStudy(path);
-  if(path.startsWith('/materials'))return {'data':{'items':[{'course_code':'GST101','title':'Use of English'}]}};
+  if(path.startsWith('/materials')||path.startsWith('/course-summaries/catalogue'))return {'data':{'items':[{'course_code':'GST101','title':'Use of English'}]}};
   if(path=='/fees/options')return {'data':{'items':[{'program':'B.Sc. Computer Science','level':'300','semester':'2026_2'}]}};
   if(path.startsWith('/posts/'))return {'data':{'items':boldPreviewNotices()}};
   return {'data':{'items':[]}};
@@ -84,3 +84,4 @@ void main(){
   await tester.pageBack();await tester.pumpAndSettle();await tester.pageBack();await tester.pumpAndSettle();await tester.pageBack();await tester.pumpAndSettle();expect(find.text('Open fee form'),findsOneWidget);expect(api.writes,isEmpty);expect(tester.takeException(),isNull);
  });}}
 }
+

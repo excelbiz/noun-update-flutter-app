@@ -14,6 +14,8 @@ import '../core/profile_photo.dart';
 import '../core/published_updates.dart';
 import 'profile_photo.dart';
 import 'native_mock.dart';
+import 'native_exam_summaries.dart';
+import 'study_tools_catalogue.dart';
 import 'native_past_questions.dart';
 import 'personalisation.dart';
 import 'profile_cosmetics.dart';
@@ -37,9 +39,7 @@ import 'native_saved_resources.dart';
 import 'appearance_settings.dart';
 import 'student_workspace.dart';
 
-String _money(dynamic v)=>naira(v);
 Map<String,dynamic> _data(Map<String,dynamic> v)=>unpack(v);
-List<Map<String,dynamic>> _items(dynamic v)=>records(v);
 String _key()=>List.generate(24,(_)=>math.Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
 
 class LivePortal extends StatefulWidget {
@@ -70,7 +70,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final code='${item['course_code']??''}'.replaceAll(' ','').toUpperCase();
   if(RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(code)){
    final type=item['resource_type'];
-   if(type=='course_summary'){pushNu(context,NativeSummary(api:api,code:code,signedIn:profile!=null,userId:profile?['id']?.toString()));return;}
+   if(type=='course_summary'){pushNu(context,NativeSummary(api:api,code:code,signedIn:profile!=null,userId:profile?['id']?.toString(),onSignIn:_signInForStudy));return;}
    if(type=='course_material'){pushNu(context,SavedMaterialPage(api:api,code:code,userId:profile?['id']?.toString()));return;}
   }
   final route='${item['route']??''}'.trim();if(route.isNotEmpty)_service({'id':route,'label':'${item['title']??'Saved resource'}'});
@@ -216,6 +216,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }}
  Future<void> _run(Future<void> Function() action)async{if(busy)return;setState(()=>busy=true);try{await action();}catch(e){if(mounted)nuMessage(context,e);}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> _login()async{if(!mounted)return;final ok=await pushNu<bool>(context,NativeAuth(api));if(ok==true)await _loadAccount();}
+ Future<bool> _signInForStudy()async{
+  if(!mounted)return false;
+  final ok=await pushNu<bool>(context,NativeAuth(api));
+  if(!mounted||ok!=true)return false;
+  await _loadAccount();
+  return mounted&&profile!=null;
+ }
  Future<void> _fund() async {
   if(profile==null)return;
   final naira=int.tryParse(amount.text.trim());
@@ -274,14 +281,15 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
         onTap:()=>_service({'id':'pop-practice','label':popTitle})),
     ]))),
     onPop:()=>_service({'id':'pop-practice','label':popTitle})),
-   StudentRoute.courseSummary=>MaterialLibrary(api:api,userId:uid,summaries:true),
-   StudentRoute.examSummary=>ExamShop(api:api,signedIn:profile!=null,onWallet:(){Navigator.pop(context);_openWallet();}),
+   StudentRoute.courseSummary=>MaterialLibrary(api:api,userId:uid,summaries:true,onSignIn:_signInForStudy),
+   StudentRoute.examSummary=>ExamShop(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,onWallet:(){
+     if(!_glass)Navigator.pop(context);
+     _openWallet();
+   }),
    StudentRoute.timetable=>NativeTimetable(api:api,scope:workspace.scope,faculty:workspace.details['Faculty'],matric:profile?['matric_number'] as String?,courses:List<String>.from(workspace.courses),onManageCourses:(){Navigator.of(context).pop();_courses();}),
    StudentRoute.calendar=>NativeCalendar(api),StudentRoute.fees=>NativeFees(api),
-   StudentRoute.pastQuestions=>NativePastQuestions(api:api),
-   StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:()async{
-     await _login();return mounted&&profile!=null;
-   }),
+   StudentRoute.pastQuestions=>NativePastQuestions(api:api,courses:List<String>.from(workspace.courses)),
+   StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api),
    StudentRoute.info=>NativeInformation(api:api,id:id,title:title),
@@ -351,7 +359,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    ])),
    const SizedBox(height:10),
    for(final row in [
-    (Icons.grid_view_rounded,'All tools',()=>setState(()=>tab=2)),
+    (Icons.grid_view_rounded,'All tools',()=>setState((){tab=2;search='';})),
     (Icons.person_outline,'My Account',()=>setState(()=>tab=4)),
     (Icons.menu_book_outlined,'My Courses',_courses),
     (Icons.account_balance_wallet_outlined,'Wallet & transactions',_openWallet),
@@ -551,6 +559,18 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   ]));
  }
  Widget _study(){
+  if(_glass)return ListView(key:const PageStorageKey('glass-study'),padding:const EdgeInsets.fromLTRB(13,12,13,22),children:[
+    const GlassHero(title:'Study smarter',subtitle:'Pick up where you left off, or find something new to revise.',
+      photoAsset:'assets/images/skins/glass-student.webp'),
+    const SizedBox(height:10),
+    GlassRow(icon:Icons.menu_book_outlined,title:'My Courses',subtitle:'Your workspace and registered courses',onTap:_courses),
+    const NuTitle('Study resources'),
+    _grid(_studyServices,compact:true),
+    const NuTitle('Your collection'),
+    GlassRow(icon:Icons.bookmark_border,title:'Saved resources',onTap:_saved),
+    GlassRow(icon:Icons.download_outlined,title:'Downloads',onTap:()=>pushNu(context,NativeDownloads(api:api))),
+    MotivationCard(api:api,preview:widget.preview),
+  ]);
   if(_tech)return _techResources(_studyServices,true);
   if(SkinTokens.of(context).skin.isPremium){
     return PremiumStudyLayout(onSearch:()=>setState(()=>tab=2),motivation:MotivationCard(api:api,preview:widget.preview),courseCount:workspace.courses.length,services:_studyServices,onCourses:_courses,onOpen:_service,onSaved:_saved,onDownloads:()=>pushNu(context,NativeDownloads(api:api)),onFocus:()=>pushNu(context,const FocusTimer()));
@@ -563,6 +583,12 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  Widget _techResources(List<Map<String,dynamic>> rows,bool study)=>TechResourceLayout(services:rows,study:study,onOpen:_service,onCourses:_courses,onSearch:()=>setState(()=>tab=2),search:search,onSearchChanged:(v)=>setState(()=>search=v),pinned:workspace.pins,onUpdates:()=>setState(()=>tab=3),onTogglePin:(s)=>_run(()async{final id='${s['id']}',old=Set<String>.from(workspace.pins);if(!workspace.pins.add(id))workspace.pins.remove(id);try{await workspace.save();}catch(_){workspace.pins=old;rethrow;}if(mounted)setState((){});}));
  Widget _tools(){
+  if(_glass)return StudyToolsCatalogue(services:services,pins:workspace.pins,onOpen:_service,
+    onPin:(id)=>_run(()async{
+      final target=workspace,old=Set<String>.from(workspace.pins);
+      if(!target.pins.add(id))target.pins.remove(id);
+      try{await target.save();}catch(_){target.pins=old;rethrow;}
+    }));
   final rows=services.where((s)=>'${s['label']} ${s['group']}'.toLowerCase().contains(search.toLowerCase())&&!['news','guides','scholarships','career','blog','wallet'].contains(s['id'])).toList();
   if(_tech)return _techResources(rows,false);
   if(_bold)return BoldToolsLayout(services:rows,balance:_walletLabel,signedIn:profile!=null,transactions:records(wallet?['transactions']),onOpen:_service,
@@ -791,29 +817,3 @@ class _ArticlePageState extends State<ArticlePage> {
   ),
  );
 }
-class ExamShop extends StatefulWidget {
- const ExamShop({required this.api,required this.signedIn,required this.onWallet,super.key});
- final ApiClient api;final bool signedIn;final VoidCallback onWallet;
- @override State<ExamShop> createState()=>_ExamShopState();
-}
-class _ExamShopState extends State<ExamShop> {
- List<Map<String,dynamic>> rows=[];final selected=<int>{};String query='';int page=1;bool more=false,busy=false;String? error;
- Map<String,dynamic>? pendingQuote;
- @override void initState(){super.initState();_load();}
- Future<void> _load({bool next=false})async{if(busy)return;setState(()=>busy=true);try{final p=next?page+1:1;final d=_data(await widget.api.getJson('/exam-summaries?q=${Uri.encodeQueryComponent(query)}&page=$p'));if(mounted)setState((){rows=next?[...rows,..._items(d['items'])]:_items(d['items']);page=p;more=d['has_more']==true;error=null;});}catch(e){if(mounted)setState(()=>error=e.toString());}finally{if(mounted)setState(()=>busy=false);}}
- Future<void> _checkout()async{
-  if(!widget.signedIn){widget.onWallet();return;}if(busy)return;setState(()=>busy=true);
-  try{pendingQuote??=_data(await widget.api.postJson('/exam-summaries/quote',{'file_ids':selected.toList()}));if(!mounted)return;final q=pendingQuote!;final yes=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:const Text('Review Exam Summary order'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[for(final i in _items(q['items']))Padding(padding:const EdgeInsets.only(bottom:8),child:Text('${i['name']} · ${_money(i['price_kobo'])}')),const Divider(),Text('Subtotal: ${_money(q['subtotal_kobo'])}'),Text('Service charge: ${_money(q['fee_kobo'])}'),const SizedBox(height:10),Text('Total: ${_money(q['total_kobo'])}',style:const TextStyle(fontWeight:FontWeight.w800))])),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Pay from wallet'))]));if(yes!=true)return;final order=_data(await widget.api.postJson('/exam-summaries/purchase',{'quote_id':q['quote_id']},idempotencyKey:'app-${q['quote_id']}'));pendingQuote=null;selected.clear();if(mounted)await pushNu(context,OrderPage(api:widget.api,id:'${order['id']}'));}catch(e){if(e is ApiException&&e.code=='QUOTE_EXPIRED')pendingQuote=null;if(mounted)setState(()=>error=e.toString());}finally{if(mounted)setState(()=>busy=false);}
- }
- @override Widget build(BuildContext context)=>NuPage(title:'Exam Summary',child:Column(children:[Padding(padding:const EdgeInsets.all(18),child:TextField(onChanged:(v)=>query=v,onSubmitted:(_)=>_load(),decoration:InputDecoration(hintText:'Search a course or summary',prefixIcon:const Icon(Icons.search),suffixIcon:IconButton(onPressed:()=>_load(),icon:const Icon(Icons.arrow_forward))))),if(busy)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(14),child:Text(error!,style:const TextStyle(color:Colors.red))),Expanded(child:ListView(children:[for(final r in rows)CheckboxListTile(value:selected.contains((r['id'] as num).toInt()),onChanged:busy?null:(v)=>setState((){pendingQuote=null;final id=(r['id'] as num).toInt();if(v==true){selected.add(id);}else{selected.remove(id);}}),title:Text(r['name'] as String),subtitle:Text(_money(r['price_kobo'])),secondary:const GlossIcon(Icons.description_rounded,size:44,color:nuRed)),if(more)TextButton(onPressed:busy?null:()=>_load(next:true),child:const Text('Load more')),if(rows.isEmpty&&!busy)TextButton(onPressed:()=>_load(),child:const Text('No summaries loaded. Retry'))])),SafeArea(top:false,child:Padding(padding:const EdgeInsets.all(18),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[FilledButton(onPressed:busy||selected.isEmpty?null:_checkout,child:Text(widget.signedIn?'Review ${selected.length} selected':'Sign in to purchase')),TextButton(onPressed:widget.onWallet,child:const Text('Open central wallet'))])))]));
-}
-class OrdersPage extends StatelessWidget {
- const OrdersPage({required this.api,super.key});final ApiClient api;
- @override Widget build(BuildContext context)=>NuPage(title:'My Exam Summaries',child:FutureBuilder<Map<String,dynamic>>(future:api.getJson('/orders').then(_data),builder:(context,s){if(s.hasError)return const Center(child:Text('Unable to load purchases. Please reopen this page.'));if(!s.hasData)return const Center(child:CircularProgressIndicator());final rows=_items(s.data!['items']);if(rows.isEmpty)return const Center(child:Text('No central-wallet purchases yet.'));return ListView(children:[for(final r in rows)ListTile(leading:const GlossIcon(Icons.description_rounded,size:46,color:nuRed),title:Text('Order #${r['id']}'),subtitle:Text('${r['created_at']}'),trailing:Text(_money(r['total_kobo'])),onTap:()=>pushNu(context,OrderPage(api:api,id:'${r['id']}')))]);}));
-}
-class OrderPage extends StatelessWidget {
- const OrderPage({required this.api,required this.id,super.key});final ApiClient api;final String id;
- @override Widget build(BuildContext context)=>NuPage(title:'Order #$id',child:FutureBuilder<Map<String,dynamic>>(future:api.getJson('/orders/$id').then(_data),builder:(context,s){if(s.hasError)return const Center(child:Text('Unable to load this order. Please reopen it.'));if(!s.hasData)return const Center(child:CircularProgressIndicator());return ListView(padding:const EdgeInsets.all(20),children:[const Text('Your Exam Summaries',style:TextStyle(fontSize:24,fontWeight:FontWeight.w800)),const SizedBox(height:18),for(final r in _items(s.data!['items']))Card(child:ListTile(title:Text(r['name'] as String),trailing:IconButton(tooltip:'Download',icon:const Icon(Icons.download),onPressed:()async{try{final d=_data(await api.postJson('/downloads/${r['id']}',{}));if(context.mounted)await pushNu(context,NativePdf(api:api,path:d['url'] as String,title:r['name'] as String));}catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}})))]);}));
-}
-
-
