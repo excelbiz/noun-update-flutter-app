@@ -210,8 +210,6 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPadding);
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
 
     final key = GlobalKey();
     final portal = LivePortal(
