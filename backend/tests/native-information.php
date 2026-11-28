@@ -16,7 +16,10 @@ try{
     $config=['native_information_file'=>$test];
     $page=nu_native_information($config,'privacy-policy');
     verify($page['sections']===[['heading'=>'Scope','text'=>'Approved fixture text']],'Structured data omits link and HTML navigation fields');
-    foreach(['about-noun'=>503,'../../config.local'=>404,'private-help'=>404] as $id=>$status){
+    $fallback=nu_native_information(['native_information_file'=>$test.'.missing'],'privacy-policy');
+    verify($fallback['title']==='Privacy Policy'&&count($fallback['sections'])>=8,'Missing private policy falls back to the full native document');
+    verify(nu_native_information($config,'about-noun')['title']==='About the National Open University of Nigeria','Missing override pages preserve the bundled document');
+    foreach(['../../config.local'=>404,'private-help'=>404] as $id=>$status){
         try{nu_native_information($config,$id);throw new RuntimeException('Expected rejection');}
         catch(NuFailure $e){verify($e->status===$status,"Expected status $status for $id");}
     }

@@ -11,9 +11,11 @@ class StudyToolsCatalogue extends StatefulWidget {
       required this.services,
       required this.pins,
       required this.onOpen,
-      required this.onPin});
+      required this.onPin,
+      this.bottomInset = 0});
   final List<Map<String, dynamic>> services;
   final Set<String> pins;
+  final double bottomInset;
   final ValueChanged<Map<String, dynamic>> onOpen;
   final ValueChanged<String> onPin;
   @override
@@ -32,6 +34,7 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
   String group(StudentRoute route) => switch (route) {
         StudentRoute.mock ||
         StudentRoute.pastQuestions ||
+        StudentRoute.tmaArchive ||
         StudentRoute.courseSummary ||
         StudentRoute.examSummary ||
         StudentRoute.popPractice =>
@@ -160,7 +163,7 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
                   ],
                 )),
           ],
-        const SliverToBoxAdapter(child: SizedBox(height: 22)),
+        SliverToBoxAdapter(child: SizedBox(height: 22 + widget.bottomInset)),
       ],
     );
   }

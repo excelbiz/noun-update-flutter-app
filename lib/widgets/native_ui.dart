@@ -64,7 +64,7 @@ class GlossIcon extends StatelessWidget {
   ]))));
 }
 String serviceCaption(String id)=>switch(id){'fees'=>'Check school fees and breakdown','cgpa-calculator'=>'Calculate your CGPA instantly','personalized-timetable'=>'Create your study schedule','result'=>'Check your exam results','courses'=>'Access study materials','calendar'=>'View important dates and events','marketplace'=>'Buy and sell study essentials','mock'=>'Practise with past questions','exam-practice.html'||'pop-practice'=>'Written answers for POP courses','news'=>'Stay informed on campus news','course-summary'=>'Understand every unit','exam-summary'=>'Focus your revision',_=>'Explore student resources'};
-String serviceLabel(String id,String fallback)=>switch(id){'courses'=>'Course Materials','news'=>'News & Updates','mock'=>'Mock e-Exam','exam-practice.html'||'pop-practice'=>'POP Exam Practice',_=>fallback};
+String serviceLabel(String id,String fallback)=>switch(id){'courses'=>'Course Materials','news'=>'News & Updates','course-summary'=>'Smart Course Summary','mock'=>'Mock e-Exam','exam-practice.html'||'pop-practice'=>'POP Exam Practice',_=>fallback};
 class LearningBanner extends StatelessWidget {
  const LearningBanner({super.key});
  @override Widget build(BuildContext context)=>ServiceHero(title:'Your academic toolkit',subtitle:'Plan your semester, find resources and manage your studies.',icon:Icons.handyman_rounded);

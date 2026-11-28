@@ -1,0 +1,292 @@
+{
+  "about": {
+    "title": "About NOUN Update",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/about",
+    "sections": [
+      {
+        "heading": "Who runs NOUN Update",
+        "text": "NOUN Update is operated by NOUN Update Educational Consultant, an independent educational consultancy registered in Nigeria (BN 8844728). We build tools and publish information for people exploring, applying to, or studying at the National Open University of Nigeria."
+      },
+      {
+        "heading": "Find what you need to study",
+        "text": "Use the app to find course materials, past examination questions and Tutor-Marked Assignment (TMA) archives. Build a revision routine with Mock e-Exam, written POP practice, the Study Hub, and course planning tools. Smart Course Summary helps you work through a course by units; Exam Summaries are separate revision resources. Availability depends on the course and published content."
+      },
+      {
+        "heading": "Plan your semester",
+        "text": "Follow academic notices, organise your courses, check timetable information and revisit saved resources. The service may also offer calculators, admission guidance, project and seminar support, and other tools described in the active catalogue."
+      },
+      {
+        "heading": "One NOUN Update account",
+        "text": "Use your central account to access synced preferences, eligible purchases and the Central Wallet. Browse free academic resources without paying. Paid resources and optional membership benefits are labelled before checkout."
+      },
+      {
+        "heading": "Where the university fits in",
+        "text": "NOUN Update does not speak for the university. Confirm registration, fees, deadlines, assessment rules, results and graduation decisions with NOUN. Practice scores and AI explanations are study aids; they are not university results."
+      },
+      {
+        "heading": "Get in touch",
+        "text": "NOUN Update Educational Consultant · info@nounupdate.com\nSupport: +234 916 627 2869"
+      }
+    ]
+  },
+  "about-noun": {
+    "title": "About the National Open University of Nigeria",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nou.edu.ng/",
+    "sections": [
+      {
+        "heading": "Open and distance learning",
+        "text": "The National Open University of Nigeria (NOUN) offers open and distance learning. Students use university learning platforms and may receive academic and administrative help through their study centre."
+      },
+      {
+        "heading": "Official information",
+        "text": "Visit nou.edu.ng or the university portal for authoritative programme requirements, admission, academic records and examination instructions. Your study centre can clarify what applies to your programme and semester."
+      },
+      {
+        "heading": "What NOUN Update does",
+        "text": "NOUN Update is separate from the university. Our materials, mock exams, past questions, summaries and reminders are intended to make your preparation easier. Our account and Central Wallet are not your university account or school-fee wallet."
+      }
+    ]
+  },
+  "privacy-policy": {
+    "title": "Privacy Policy",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/privacy-policy",
+    "sections": [
+      {
+        "heading": "Who is responsible",
+        "text": "NOUN Update Educational Consultant (BN 8844728) operates NOUN Update. This notice covers the mobile app and the information it exchanges with NOUN Update services. Official university systems, payment providers and other services you use separately have their own notices."
+      },
+      {
+        "heading": "Information you provide",
+        "text": "This can include your name, email, phone number or matriculation number when requested for an account or service; programme, study centre and registered courses; your optional profile photo and birthday month and day; and messages, attachments or content you send for support."
+      },
+      {
+        "heading": "Activity and device information",
+        "text": "We process account sessions, saved resources, workspace preferences, learning activity where a feature records it, and timestamps needed for those services. App and server logs can include IP address, device or app information and error records used to operate and troubleshoot the platform."
+      },
+      {
+        "heading": "Why we use information",
+        "text": "We use information to deliver the services you request, allow permitted access, maintain security, reconcile payments, protect against misuse, respond to enquiries, and improve reliability. The applicable basis may be delivering a requested service, a legal requirement, a legitimate operational interest or consent where required."
+      },
+      {
+        "heading": "Your device and account",
+        "text": "Some settings, downloaded files and study progress are kept on your device. Signing in can sync supported information to your central account. The app may ask for camera or photo access when you choose to add a picture and notification permission when you request alerts. You can manage permissions through your device."
+      },
+      {
+        "heading": "Study tools and AI processing",
+        "text": "A question, answer options or course text you send to the TMA Solver or other AI-assisted study features may be processed by NOUN Update and the providers needed to generate or verify the response. Do not include passwords, access codes, student IDs, private records or unrelated personal details in a study prompt. Avoid sharing someone else’s data without permission."
+      },
+      {
+        "heading": "Payments and the Central Wallet",
+        "text": "We keep the amount, currency, reference, service, status and other records needed for purchases, receipts, billing and disputes. A supported payment provider may handle a payment directly. Never send us your bank PIN, card security code or one-time verification code."
+      },
+      {
+        "heading": "Push notifications and communications",
+        "text": "If you enable notifications, a delivery provider may use a device registration and your chosen categories to send updates. You can change the categories, turn off app notifications or contact us about marketing communications. Account and payment messages may still be needed to deliver a service."
+      },
+      {
+        "heading": "Advertising, where enabled",
+        "text": "Free users may see a small labelled banner in News and Posts. Active Premium accounts are excluded from ad requests in the app. Our AdMob setup requests non-personalised ads; Google can still process information needed to deliver ads, manage consent, measure performance and prevent fraud. Use Advertising privacy choices in Settings when that option is available. We do not attach your profile details, practice answers, or wallet details to ad requests."
+      },
+      {
+        "heading": "Who may receive data",
+        "text": "Authorised personnel and providers may receive information needed for hosting, payments, messaging, app analytics, advertising or requested study features. We may also disclose information where lawfully required or necessary to resolve fraud, a safety concern or a rights dispute. Some providers may process information outside Nigeria."
+      },
+      {
+        "heading": "Retention and safeguards",
+        "text": "Retention depends on the service and whether information remains necessary for account operation, reconciliation, support, legal duties or disputes. We use access and security controls appropriate to the service. Protect your device and credentials, and let us know if you suspect unauthorised activity."
+      },
+      {
+        "heading": "Your privacy choices and rights",
+        "text": "Contact us to ask what we hold, obtain a copy, correct inaccuracies, or request erasure, restriction, portability or objection where applicable. You may withdraw consent where processing relies on it. We may verify your identity and retain records that we must keep. You may also raise concerns with the Nigeria Data Protection Commission."
+      },
+      {
+        "heading": "Questions or requests",
+        "text": "NOUN Update Educational Consultant · info@nounupdate.com\nSupport: +234 916 627 2869\nUse “Privacy request” in your subject line. Tell us which account or service is involved without including credentials. Check the date on this notice when reviewing changes."
+      }
+    ]
+  },
+  "terms-of-use": {
+    "title": "Terms of Use",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/terms-of-use",
+    "sections": [
+      {
+        "heading": "Who provides the service",
+        "text": "NOUN Update is operated by NOUN Update Educational Consultant (BN 8844728). These terms describe how the mobile app and its NOUN Update services may be used. We provide independent support and do not act as NOUN’s official representative."
+      },
+      {
+        "heading": "Accounts and access",
+        "text": "Use accurate account details and protect your sign-in information. Contact support if someone else may have accessed your account. Do not share paid access, use another person’s account without permission, or attempt to bypass security or payment controls."
+      },
+      {
+        "heading": "Academic information and records",
+        "text": "Check dates, rules, fees, admissions, results and graduation decisions against the university’s own information. We may correct or withdraw outdated content. Use your official university platform for registrations, TMA submissions, examinations and records."
+      },
+      {
+        "heading": "Study resources and AI tools",
+        "text": "Mock questions, practice scores, summaries and solver explanations support revision. They do not predict or guarantee grades or eligibility. AI-generated explanations can be wrong or incomplete. Review the underlying material and follow your university’s academic integrity rules. Do not use NOUN Update to impersonate another student or submit work dishonestly."
+      },
+      {
+        "heading": "Prices and subscriptions",
+        "text": "Review the service, period, price and any stated fees before confirming payment. A one-time purchase such as an Exam Summary or an answer is separate from an optional app Premium membership. Available plans, prices, promotions and renewals are shown by the app or checkout at the time of purchase."
+      },
+      {
+        "heading": "Central Wallet and checkout",
+        "text": "Central Wallet funds and payments are for supported NOUN Update services. They are separate from the university’s school-fee balance. A pending payment is not a completed purchase. Keep your reference and use payment verification or recovery before paying again. Only a confirmed payment and entitlement unlock a purchase."
+      },
+      {
+        "heading": "Billing concerns",
+        "text": "If a payment was deducted but access is missing, or you see a duplicate or unrecognised charge, send the service, date, amount and reference to support. We review the payment and available options based on the service terms and applicable law. These terms do not remove mandatory consumer rights."
+      },
+      {
+        "heading": "Ownership and acceptable use",
+        "text": "Use resources only within the permissions that apply. The app does not transfer ownership of university, publisher or other third-party materials. Do not upload unlawful content, misuse personal data, copy and resell protected resources, disrupt the service, distribute harmful files or misrepresent the source of content."
+      },
+      {
+        "heading": "Sponsored content and third parties",
+        "text": "An advertisement or listing is not an academic endorsement. Check the terms, prices and identity of any third party before dealing with them. External providers and official university portals govern their own services."
+      },
+      {
+        "heading": "Service changes and complaints",
+        "text": "Features may be updated, limited or temporarily unavailable. Serious misuse can result in restricted access. Nigerian law applies subject to mandatory rights. Keep references for purchases you want reviewed, and contact us for service or policy questions."
+      },
+      {
+        "heading": "Contact",
+        "text": "NOUN Update Educational Consultant · info@nounupdate.com\nSupport: +234 916 627 2869"
+      }
+    ]
+  },
+  "support": {
+    "title": "Help & Support",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/support.php",
+    "sections": [
+      {
+        "heading": "Tell us where you are stuck",
+        "text": "Send a short message with the feature name, course code if relevant, the exact error and what you expected to happen. Include app version and a screenshot with personal details covered. Use App Settings → Study connections to see whether a resource is connected or waiting for publication."
+      },
+      {
+        "heading": "Payments and purchases",
+        "text": "Include the service name, amount, date and payment or wallet reference. If access is pending, use the existing payment recovery or purchase history first. Contact us before repeating a debit you cannot confirm."
+      },
+      {
+        "heading": "Missing material or wrong information",
+        "text": "Share the course code, course title and semester for resources you cannot find. For a correction, include the post or page title and a reliable source. Please remove personal records from screenshots."
+      },
+      {
+        "heading": "Account and admission enquiries",
+        "text": "Tell us the account or situation affected. For admission guidance, include the programme and intended entry level. We can guide you to official information; the University makes all official decisions. Never send us your password, one-time code, card details or bank PIN."
+      },
+      {
+        "heading": "Contact us",
+        "text": "NOUN Update Educational Consultant · info@nounupdate.com\nSupport: +234 916 627 2869\nPublished phone support hours: Monday to Friday, 9:00 am to 5:00 pm, Nigeria time."
+      }
+    ]
+  },
+  "faqs": {
+    "title": "Frequently Asked Questions",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/support.php",
+    "sections": [
+      {
+        "heading": "Do I need an account for free resources?",
+        "text": "You can browse publicly available course materials, Past Questions and the TMA Archive without purchasing access. Sign in to sync student preferences, access the Central Wallet and use services that need an account."
+      },
+      {
+        "heading": "Why is a paper or Smart Course Summary missing?",
+        "text": "Search by the exact course code. A material may exist while the matching summary, assessment archive or written practice paper is not yet published. If you need help, send the code and semester to support."
+      },
+      {
+        "heading": "How do Mock e-Exam and POP differ?",
+        "text": "Mock e-Exam helps you practise electronic examination questions. POP Practice is designed for eligible pen-on-paper courses and written answers. Course and examination formats should be confirmed with NOUN."
+      },
+      {
+        "heading": "What happens after a failed payment?",
+        "text": "Check your wallet and orders first. Keep your payment reference and use verification or contact support if they do not show the expected status. Do not confirm a second payment solely because a response was slow."
+      },
+      {
+        "heading": "Can you change my official record?",
+        "text": "No. Results, course registration, examinations and other university records must be handled with NOUN or your study centre."
+      }
+    ]
+  },
+  "editorial-policy": {
+    "title": "Editorial Policy",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/editorial-policy",
+    "sections": [
+      {
+        "heading": "Purpose and independence",
+        "text": "NOUN Update publishes relevant education news, study guidance and explanations for current and prospective students. Editorial decisions and summaries are made independently of the university and of paid placements."
+      },
+      {
+        "heading": "Verification and context",
+        "text": "When reporting academic dates, policies, fees or results, use official university sources where available. Distinguish confirmed facts from estimates, commentary and explanations. Check the original notice if you need to take action."
+      },
+      {
+        "heading": "Corrections and updates",
+        "text": "When information changes or an error is verified, we aim to update the relevant material and clarify significant corrections. Tell us what should be reviewed at info@nounupdate.com."
+      }
+    ]
+  },
+  "corrections": {
+    "title": "Corrections Policy",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/corrections-policy",
+    "sections": [
+      {
+        "heading": "What to report",
+        "text": "Please flag incorrect dates, course codes, prices, academic statements, broken files or misleading wording. Include the page or article title, what appears wrong and an authoritative reference if available."
+      },
+      {
+        "heading": "How we review a correction",
+        "text": "We compare the report with the original sources and update confirmed errors where possible. Changes to an official rule are normally distinct from correcting the way we reported it."
+      },
+      {
+        "heading": "Send a correction",
+        "text": "Email info@nounupdate.com with “Correction” in the subject. Use the support channel for an individual account, payment or order problem."
+      }
+    ]
+  },
+  "sources": {
+    "title": "Sources Policy",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/sources-policy",
+    "sections": [
+      {
+        "heading": "Primary sources",
+        "text": "The best sources for official academic decisions are NOUN’s own portal, notices, directorates and study centres. Official notices take precedence if they differ from our app."
+      },
+      {
+        "heading": "How to read our content",
+        "text": "NOUN Update also publishes original guides, timelines and study resources. An explanation, analysis or archived question may be useful without being an official instruction or current assessment. Check dates and the relevant semester."
+      },
+      {
+        "heading": "Questions about a source",
+        "text": "If a source is missing or no longer current, send the title and a reliable reference to info@nounupdate.com."
+      }
+    ]
+  },
+  "advertising": {
+    "title": "Advertising Policy",
+    "updated_at": "2026-11-28",
+    "source_url": "https://nounupdate.com/advertising-policy",
+    "sections": [
+      {
+        "heading": "How ads fit into the app",
+        "text": "Where enabled, the free app can show a small, labelled banner in the News and Posts feed. Ads are separate from editorial content. We do not place them in active exams, payment, account recovery or document reading. Active Premium accounts do not receive app ads."
+      },
+      {
+        "heading": "Ad quality and privacy",
+        "text": "We use controls to limit unsuitable ads. Automatic classification does not guarantee every ad will be appropriate. Ads and sponsored placements do not determine official notices, scores, prices or resource access. See our Privacy Policy for information about AdMob and privacy options."
+      },
+      {
+        "heading": "Report an ad",
+        "text": "If an ad looks misleading, offensive or broken, report the date, placement and advertiser to info@nounupdate.com. Share a screenshot if you can do so safely; you do not need to click the ad to report it."
+      }
+    ]
+  }
+}

@@ -267,7 +267,7 @@ void main() {
       await tester.scrollUntilVisible(find.text('Exam Summary'), 150, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       expect(find.text('Exam Summary'), findsOneWidget);
-      expect(find.text('Course Summary'), findsOneWidget);
+      expect(find.text('Smart Course Summary'), findsOneWidget);
       await tester.tap(find.text('Exam Summary'));await tester.pumpAndSettle();
       expect(find.text('Open central wallet'),findsOneWidget);
       await tester.tap(find.text('Open central wallet'));await tester.pumpAndSettle();
@@ -431,6 +431,20 @@ void main() {
 
     await render(dark: true);
     await capture(tester, key, 'green-glass-dock-study-dark');
+    await Appearance.instance.setTransparentDock(true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<GlassDock>(find.byType(GlassDock)).translucent, isTrue);
+    expect(tester.widget<Scaffold>(find.byType(Scaffold).first).extendBody, isTrue);
+    expect(find.descendant(of: find.byType(GlassDock), matching: find.byType(BackdropFilter)), findsOneWidget);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    scroll.position.jumpTo(175);
+    await tester.pumpAndSettle();
+    await capture(tester, key, 'green-glass-transparent-dock-dark');
+    await render();
+    await capture(tester, key, 'green-glass-transparent-dock-light');
+    await Appearance.instance.setTransparentDock(false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Scaffold>(find.byType(Scaffold).first).extendBody, isFalse);
     tester.view.physicalSize = const Size(320, 690);
     await render(dark: true, reduced: true);
     final staticWidth = tester.getRect(studyIcon).width;
@@ -785,7 +799,7 @@ void main() {
     await show(MaterialLibrary(api:api,summaries:true,userId:'12'),'inside-course-catalogue');
     await tester.tap(find.text('GST101'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open course summary'));
+    await tester.tap(find.text('Open Smart Course Summary'));
     await tester.pumpAndSettle();
     expect(api.courseOpens,0);
     await tester.tap(find.text('Confirm and open'));

@@ -19,6 +19,9 @@ class Appearance extends ChangeNotifier {
       : mode;
   String font = 'Modern sans', accent = 'Emerald';
   bool dataSaver = false;
+  // Part of the device's display setup. Old account APIs can continue syncing
+  // school and appearance settings without resetting this local choice.
+  bool transparentDock = false;
   bool accountSyncPending = false;
   String? get family => fonts[font]!.isEmpty ? null : fonts[font];
   Color get colour => accents[accent]!;
@@ -42,17 +45,31 @@ class Appearance extends ChangeNotifier {
       font = fonts.containsKey(value['font']) ? value['font'] as String : 'Modern sans';
       accent = accents.containsKey(value['accent']) ? value['accent'] as String : 'Emerald';
       dataSaver = value['dataSaver'] == true;
+      transparentDock = value['transparentDock'] == true;
       accountSyncPending = value['accountSyncPending'] == true;
-    } catch (_) { mode=ThemeMode.system; automatic=true; textSize='Default'; font='Modern sans'; accent='Emerald'; dataSaver=false; accountSyncPending=false; }
+    } catch (_) { mode=ThemeMode.system; automatic=true; textSize='Default'; font='Modern sans'; accent='Emerald'; dataSaver=false; transparentDock=false; accountSyncPending=false; }
     notifyListeners();
   }
 
   Future<void> _persist() async {
     final ok=await (await SharedPreferences.getInstance()).setString(storageKey,jsonEncode({
       'automatic':automatic,'textSize':textSize,'mode':mode.name,'font':font,'accent':accent,
-      'dataSaver':dataSaver,'accountSyncPending':accountSyncPending,
+      'dataSaver':dataSaver,'transparentDock':transparentDock,'accountSyncPending':accountSyncPending,
     }));
     if(!ok)throw StateError('Your preference could not be saved. Please try again.');
+  }
+
+  Future<void> setTransparentDock(bool enabled) async {
+    final previous = transparentDock;
+    transparentDock = enabled;
+    notifyListeners();
+    try {
+      await _persist();
+    } catch (_) {
+      transparentDock = previous;
+      notifyListeners();
+      rethrow;
+    }
   }
 
   Future<void> sync(ApiClient api) async {

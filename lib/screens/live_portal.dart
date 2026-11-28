@@ -1,6 +1,7 @@
 import '../widgets/glass_components.dart';
 import '../widgets/glass_dock.dart';
 import '../widgets/home_news_carousel.dart';
+import '../widgets/news_banner_ad.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -8,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
+import '../core/appearance.dart';
+import '../core/archive_catalogue.dart';
 import '../core/notification_service.dart';
 import '../core/premium_service.dart';
 import '../core/profile_photo.dart';
@@ -17,6 +20,7 @@ import 'native_mock.dart';
 import 'native_exam_summaries.dart';
 import 'study_tools_catalogue.dart';
 import 'native_past_questions.dart';
+import 'native_tma_solver.dart';
 import 'personalisation.dart';
 import 'profile_cosmetics.dart';
 import '../widgets/native_ui.dart';
@@ -170,8 +174,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  Future<void> _loadServices()async{
   final rows=records(jsonDecode(await (widget.serviceBundle??rootBundle).loadString('assets/data/services.json')));
-  if(mounted)setState(()=>services=rows.where((s)=>s['id']!='quizly').toList());
-  try{final d=unpack(await api.getJson('/services'));if(mounted)setState(()=>services=records(d['items']).where((s)=>s['id']!='quizly').toList());}catch(_){/* Retain bundled directory. */}
+  List<Map<String,dynamic>> appDirectory(List<Map<String,dynamic>> entries)=>[
+   for(final service in entries)
+    if(service['id']!='quizly')
+     service['id']=='course-summary'?{...service,'label':'Smart Course Summary'}:service,
+  ];
+  if(mounted)setState(()=>services=appDirectory(rows));
+  try{final d=unpack(await api.getJson('/services'));if(mounted)setState(()=>services=appDirectory(records(d['items'])));}catch(_){/* Retain bundled directory. */}
  }
  Future<void> _loadAccount()async{if(widget.preview)return;final generation=api.sessionGeneration;try{
   if(!await api.hasSession())return;
@@ -289,6 +298,14 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.timetable=>NativeTimetable(api:api,scope:workspace.scope,faculty:workspace.details['Faculty'],matric:profile?['matric_number'] as String?,courses:List<String>.from(workspace.courses),onManageCourses:(){Navigator.of(context).pop();_courses();}),
    StudentRoute.calendar=>NativeCalendar(api),StudentRoute.fees=>NativeFees(api),
    StudentRoute.pastQuestions=>NativePastQuestions(api:api,courses:List<String>.from(workspace.courses)),
+   StudentRoute.tmaArchive=>NativePastQuestions(api:api,kind:ArchiveKind.tma,
+    courses:List<String>.from(workspace.courses),onSolver:(code)=>pushNu(context,NativeTmaSolver(
+     api:api,signedIn:profile!=null,course:code,onSignIn:_signInForStudy,
+     onAnswer:()=>unawaited(_loadAccount()),onWallet:(){
+      _openWallet();
+      unawaited(_loadAccount());
+     }))),
+
    StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api),
@@ -375,7 +392,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  void _openWallet(){if(_glass){pushNu(context,NuPage(title:'Wallet & Transactions',child:_glassWallet()));}else{setState(()=>tab=_bold?5:4);}}
  String get _walletLabel=>wallet==null?'—':(_bold||_tech)?editorialMoney(wallet!['balance_kobo']):naira(wallet!['balance_kobo']);
  List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','result']:_bold?['fees','past-questions','mock','result']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
- List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','mock','study-hub','pop-practice','exam-practice.html'].contains(s['id'])).toList();
+ List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','tma-archive','mock','study-hub','pop-practice','exam-practice.html'].contains(s['id'])).toList();
 
  Widget _glassWallet()=>ListenableBuilder(listenable:_walletUpdates,builder:(context,_){
    final scheme=Theme.of(context).colorScheme;
@@ -430,7 +447,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     ],
    ]);
  });
- Widget _glassHome(){
+ Widget _glassHome(double dockInset){
   const shortcuts=[
     ('mock','Mock e-Exam'),('courses','Course Materials'),('past-questions','Past Questions'),
     ('exam-summary','Exam Summary'),('personalized-timetable','Timetable'),('study-hub','Study Hub'),
@@ -442,7 +459,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     await _refreshTimetable();
    },
    child:ListView(key:const PageStorageKey('glass-home'),physics:const AlwaysScrollableScrollPhysics(),
-     padding:const EdgeInsets.only(bottom:20),children:[
+     padding:EdgeInsets.only(bottom:20+dockInset),children:[
     _homeStories(),
     Padding(padding:const EdgeInsets.fromLTRB(13,7,13,0),child:Column(
      crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -499,7 +516,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   setState((){tab=3;_updatesSource=source;});
   _refreshNotifications();
  }
- Widget _glassUpdatesFeed({bool withFilters=false})=>ListenableBuilder(listenable:_published,builder:(context,_){
+ Widget _glassUpdatesFeed({bool withFilters=false,double dockInset=0})=>ListenableBuilder(listenable:_published,builder:(context,_){
   final source=withFilters?_updatesSource:null;
   final sources=source==null?PublishedUpdates.homeSources:[source];
   final posts=_published.posts(sources);
@@ -508,7 +525,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    child:ListView.builder(
     key:PageStorageKey('glass-updates-${source?.name??'latest'}'),
     physics:const AlwaysScrollableScrollPhysics(),
-    padding:const EdgeInsets.fromLTRB(13,7,13,25),
+    padding:EdgeInsets.fromLTRB(13,7,13,25+dockInset),
     itemCount:posts.length+1,
     itemBuilder:(context,index){
      if(index==0)return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -527,13 +544,16 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      ]);
      final post=posts[index-1];
      return Padding(padding:const EdgeInsets.only(bottom:8),
-      child:PublishedStoryCard(post:post,featured:index==1,onTap:()=>_openStory(post)));
+      child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+       PublishedStoryCard(post:post,featured:index==1,onTap:()=>_openStory(post)),
+       if(withFilters&&index==4&&!widget.preview)NewsBannerAd(api:api,accountId:profile?['id']?.toString()),
+      ]));
     },
    ),
   );
  });
- Widget _home(){
-  if(_glass)return _glassHome();
+ Widget _home({double dockInset=0}){
+  if(_glass)return _glassHome(dockInset);
   if(_tech)return RefreshIndicator(onRefresh:()async{await _loadAccount();await _refreshTimetable();if(mounted)setState(()=>feed=_feed());},child:TechHomeLayout(
    services:services,api:api,courses:List<String>.from(workspace.courses),balance:_walletLabel,feed:feed,examSummary:_nextExamSubtitle,
    exam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,centre:workspace.details['Study centre'],userId:profile?['id']?.toString(),preview:widget.preview,
@@ -558,8 +578,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    NuTitle('Quick access'),_grid(_quickServices,compact:true),NuTitle('Latest updates'),_news(compact:true),
   ]));
  }
- Widget _study(){
-  if(_glass)return ListView(key:const PageStorageKey('glass-study'),padding:const EdgeInsets.fromLTRB(13,12,13,22),children:[
+ Widget _study({double dockInset=0}){
+  if(_glass)return ListView(key:const PageStorageKey('glass-study'),padding:EdgeInsets.fromLTRB(13,12,13,22+dockInset),children:[
     const GlassHero(title:'Study smarter',subtitle:'Pick up where you left off, or find something new to revise.',
       photoAsset:'assets/images/skins/glass-student.webp'),
     const SizedBox(height:10),
@@ -582,8 +602,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   ]);
  }
  Widget _techResources(List<Map<String,dynamic>> rows,bool study)=>TechResourceLayout(services:rows,study:study,onOpen:_service,onCourses:_courses,onSearch:()=>setState(()=>tab=2),search:search,onSearchChanged:(v)=>setState(()=>search=v),pinned:workspace.pins,onUpdates:()=>setState(()=>tab=3),onTogglePin:(s)=>_run(()async{final id='${s['id']}',old=Set<String>.from(workspace.pins);if(!workspace.pins.add(id))workspace.pins.remove(id);try{await workspace.save();}catch(_){workspace.pins=old;rethrow;}if(mounted)setState((){});}));
- Widget _tools(){
-  if(_glass)return StudyToolsCatalogue(services:services,pins:workspace.pins,onOpen:_service,
+ Widget _tools({double dockInset=0}){
+  if(_glass)return StudyToolsCatalogue(services:services,pins:workspace.pins,onOpen:_service,bottomInset:dockInset,
     onPin:(id)=>_run(()async{
       final target=workspace,old=Set<String>.from(workspace.pins);
       if(!target.pins.add(id))target.pins.remove(id);
@@ -609,7 +629,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   groups.sort((a,b)=>orderOf(a).compareTo(orderOf(b)));
   return ListView(key:const PageStorageKey('tools'),padding:const EdgeInsets.all(20),children:[const NuTitle('Tools',subtitle:'Useful shortcuts for every stage of your semester.'),TextField(onChanged:(v)=>setState(()=>search=v),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Find a tool')),const NuTitle('Pinned tools',subtitle:'Tap the pin beside any tool to keep it here.'),if(pinned.isEmpty)const NuPanel(child:Text('Your favourite tools will appear here.')),for(final s in pinned)tool(s),for(final group in groups)...[NuTitle(group),for(final s in rows.where((s)=>'${s['group']??'Academic tools'}'==group&&!workspace.pins.contains(s['id'])))tool(s)],if(rows.isEmpty)const NuPanel(child:Text('No tools match your search.'))]);
  }
- Widget _updates()=>_glass?_glassUpdatesFeed(withFilters:true):ListView(key:const PageStorageKey('updates'),padding:const EdgeInsets.all(20),children:[const NuTitle('Updates',subtitle:'Stay informed. Know what matters.'),Wrap(spacing:8,runSpacing:6,children:[for(final c in [('news','News'),('guides','Guides'),('scholarships','Scholarships'),('career','Careers')])ChoiceChip(label:Text(c.$2),selected:category==c.$1,onSelected:(_)=>setState((){category=c.$1;feed=_feed();}))]),const SizedBox(height:18),_news()]);
+ Widget _updates({double dockInset=0})=>_glass?_glassUpdatesFeed(withFilters:true,dockInset:dockInset):ListView(key:const PageStorageKey('updates'),padding:const EdgeInsets.all(20),children:[const NuTitle('Updates',subtitle:'Stay informed. Know what matters.'),Wrap(spacing:8,runSpacing:6,children:[for(final c in [('news','News'),('guides','Guides'),('scholarships','Scholarships'),('career','Careers')])ChoiceChip(label:Text(c.$2),selected:category==c.$1,onSelected:(_)=>setState((){category=c.$1;feed=_feed();}))]),const SizedBox(height:18),_news()]);
  Widget _news({bool compact=false})=>FutureBuilder<Map<String,dynamic>>(future:feed,builder:(context,s){
   if(s.hasError)return AsyncError('Updates could not load. Please try again.',()=>setState(()=>feed=_feed()));
   if(!s.hasData)return const Padding(padding:EdgeInsets.all(24),child:Center(child:CircularProgressIndicator()));
@@ -633,7 +653,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    NuPanel(child:Row(children:[PremiumProfileAvatar(name:'${profile!['name']}',size:64),const SizedBox(width:15),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${profile!['name']}',style:const TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('${profile!['email']}',style:const TextStyle(fontSize:12))])),IconButton(tooltip:'Edit profile',onPressed:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount()),icon:const Icon(Icons.edit_outlined))])),
    if(accountError!=null)AsyncError(accountError!,_loadAccount),
    CentralWalletCard(balance:wallet==null?'—':naira(wallet!['balance_kobo']),onFund:_glass&&!walletFundingAvailable?()=>nuMessage(context,'Wallet funding is not enabled for the app yet.'):_fundDialog,onTools:()=>setState(()=>tab=2),onHistory:()=>pushNu(context,NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(18),children:[for(final t in records(wallet?['transactions']))NuPanel(child:ListTile(title:Text('${t['title']}'),subtitle:Text('${t['created_at']}'),trailing:Text(naira(t['amount_kobo'])))),if(records(wallet?['transactions']).isEmpty)const Text('No wallet transactions yet.')])))),
-   NuTitle('My tools & purchases'),NuPanel(padding:0,child:Column(children:[for(final t in [('course-summary','Course Summary','Understand your course, unit by unit'),('exam-summary','Exam Summary','Focused resources for revision'),('study-hub','Study Hub','Your materials, notes and progress')])ListTile(leading:GlossIcon(serviceIcon(t.$1),color:serviceColour(t.$1),size:38),title:Text(t.$2,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800)),subtitle:Text(t.$3,style:const TextStyle(fontSize:10)),trailing:const Icon(Icons.chevron_right,size:18),onTap:()=>_service({'id':t.$1,'label':t.$2}))])),
+   NuTitle('My tools & purchases'),NuPanel(padding:0,child:Column(children:[for(final t in [('course-summary','Smart Course Summary','Understand your course, unit by unit'),('exam-summary','Exam Summary','Focused resources for revision'),('study-hub','Study Hub','Your materials, notes and progress')])ListTile(leading:GlossIcon(serviceIcon(t.$1),color:serviceColour(t.$1),size:38),title:Text(t.$2,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800)),subtitle:Text(t.$3,style:const TextStyle(fontSize:10)),trailing:const Icon(Icons.chevron_right,size:18),onTap:()=>_service({'id':t.$1,'label':t.$2}))])),
    if(pendingReference!=null)NuPanel(child:Column(children:[const Text('A payment is awaiting confirmation.'),SelectableText(pendingReference!,style:const TextStyle(fontSize:11)),TextButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Recheck payment'))])),
    NuTitle('My account'),NuPanel(padding:0,child:Column(children:[ListTile(leading:Icon(Icons.description_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('My Exam Summaries'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,OrdersPage(api:api))),ListTile(leading:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary),title:const Text('Profile details'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount())),if(PremiumService.instance.isPremium)ListTile(leading:Icon(Icons.auto_awesome_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('Profile style'),subtitle:const Text('Premium frame and profile appearance'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,ProfileCosmeticsPage(api:api,name:'${profile!['name']}')).then((_)=>setState((){})))])),
    OutlinedButton(onPressed:busy?null:()=>_run(()async{final revoked=await api.signOut();PremiumService.instance.clear();if(mounted)setState((){profile=null;wallet=null;walletFundingAvailable=false;pendingReference=null;accountError=null;});if(mounted)_published.setUser(null);await _workspace('guest');if(!revoked&&mounted)nuMessage(context,'Signed out on this device. The server could not confirm session revocation.');}),child:const Text('Sign out')),
@@ -655,10 +675,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   await _workspace('guest');
   if(!revoked&&mounted)nuMessage(context,'Signed out on this device. The server could not confirm session revocation.');
  }
- Widget _glassProfile(){
+ Widget _glassProfile(double dockInset){
   final student=profile;
   final name='${student?['name']??'Your NOUN Update account'}';
-  return ListView(key:const PageStorageKey('glass-account'),padding:const EdgeInsets.fromLTRB(13,8,13,25),children:[
+  return ListView(key:const PageStorageKey('glass-account'),padding:EdgeInsets.fromLTRB(13,8,13,25+dockInset),children:[
    NuPanel(color:nuTint(context),padding:10,child:Row(children:[
     if(student!=null)AccountPhoto(photos:photos,name:name,size:60,camera:photoAvailable,onTap:_managePhoto)else const GlassLineIcon(Icons.person_outline_rounded,size:52),
     const SizedBox(width:11),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -687,8 +707,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    if(student!=null&&PremiumService.instance.isPremium)GlassRow(icon:Icons.auto_awesome_outlined,title:'Profile style',compact:true,
       onTap:()=>pushNu(context,ProfileCosmeticsPage(api:api,name:name)).then((_){if(mounted)setState((){});})),
    GlassRow(icon:Icons.favorite_border,title:'Saved Motivation',compact:true,onTap:()=>pushNu(context,SavedMotivation(api:api))),
-   GlassRow(icon:Icons.support_agent_rounded,title:'Help & Support',compact:true,onTap:()=>pushNu(context,const NuPage(title:'Help & Support',
-    child:Padding(padding:EdgeInsets.all(18),child:NuPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869')))))),
+   GlassRow(icon:Icons.support_agent_rounded,title:'Help & Support',compact:true,
+    onTap:()=>_service({'id':'support','label':'Help & Support'})),
    for(final item in [('about','About NOUN Update',Icons.info_outline),('privacy-policy','Privacy Policy',Icons.privacy_tip_outlined),('terms-of-use','Terms of Use',Icons.gavel_outlined)])
     GlassRow(icon:item.$3,title:item.$2,compact:true,onTap:()=>_service({'id':item.$1,'label':item.$2})),
    if(student!=null)FilledButton.icon(
@@ -698,8 +718,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     icon:const Icon(Icons.logout_rounded),label:const Text('Log out')),
   ]);
  }
- Widget _profile(){
-  if(_glass)return _glassProfile();
+ Widget _profile({double dockInset=0}){
+  if(_glass)return _glassProfile(dockInset);
   if(SkinTokens.of(context).skin!=AppSkin.elegantEditorial)return _standardProfile();
   void settings()=>pushNu(context,AppearanceSettings(api:api));
   void edit()=>profile==null?_setup():pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount());
@@ -760,10 +780,18 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     )),
    ]):_tech?TechTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',scale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):_bold?BoldTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',textScale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialTopBar(page:tab,textScale:MediaQuery.textScalerOf(context).scale(14)/14,greeting:_editorialGreeting,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):premium?PremiumTopBar(onTools:()=>setState(()=>tab=2),onRefresh:()=>_run(()async{await _loadAccount();await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),onNotifications:_openNotifications):AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:38),const SizedBox(width:10),Expanded(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('Your academic companion',style:TextStyle(fontSize:9,color:const Color(0xffc9e9dc)))])))]),actions:[IconButton(tooltip:'Search tools',onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.search)),IconButton(tooltip:'Refresh',onPressed:()=>_run(()async{await _loadAccount();await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),icon:const Icon(Icons.refresh,size:21)),IconButton(tooltip:'Notifications',onPressed:_openNotifications,icon:const Icon(Icons.notifications_none_rounded))]);
   if(_glass){
-   return Scaffold(key:_scaffoldKey,drawer:_glassDrawer(),appBar:appBar,body:SkinBackdrop(child:SafeArea(top:false,child:Column(children:[
+   return ListenableBuilder(listenable:Appearance.instance,builder:(context,_){
+   // Collapse the overlay while the keyboard is present, and leave enough
+   // scroll area to bring the last control clear of the floating dock.
+   final keyboard=MediaQuery.viewInsetsOf(context).bottom>0;
+   final translucent=Appearance.instance.transparentDock&&!keyboard;
+   final dockInset=translucent?GlassDock.scrollInset(context):0.0;
+   return Scaffold(key:_scaffoldKey,drawer:_glassDrawer(),appBar:appBar,extendBody:translucent,
+   body:SkinBackdrop(child:SafeArea(top:false,bottom:!translucent,child:Column(children:[
     if(busy)const LinearProgressIndicator(minHeight:2),
-    Expanded(child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),_=>_profile()}),
-   ]))),bottomNavigationBar:GlassDock(
+    Expanded(child:switch(tab){0=>_home(dockInset:dockInset),1=>_study(dockInset:dockInset),2=>_tools(dockInset:dockInset),3=>_updates(dockInset:dockInset),_=>_profile(dockInset:dockInset)}),
+   ]))),bottomNavigationBar:keyboard?null:GlassDock(
+    translucent:translucent,
     selected:switch(tab){0=>GlassDockTab.home,1=>GlassDockTab.study,4=>GlassDockTab.account,_=>null},
     onSelected:(destination){
      switch(destination){
@@ -775,6 +803,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      }
     },
    ));
+   });
   }
   return Scaffold(backgroundColor:SkinTokens.of(context).skin==AppSkin.elegantEditorial?const Color(0xff003c29):premium?SkinTokens.of(context).background:nuDeep,appBar:appBar,
    body:ClipRRect(borderRadius:BorderRadius.vertical(top:Radius.circular((_bold||_tech)?0:premium?SkinTokens.of(context).radius:25)),child:SkinBackdrop(child:Column(children:[if(busy)const LinearProgressIndicator(minHeight:2),Expanded(child:SafeArea(top:false,child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),5=>_bold?_boldWallet():_profile(),_=>_profile()}))]))),

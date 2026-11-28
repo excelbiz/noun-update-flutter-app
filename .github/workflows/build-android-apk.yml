@@ -89,6 +89,11 @@ jobs:
           p.write_text(s)
           PY
 
+      - name: Configure Android advertising metadata
+        env:
+          ADMOB_ANDROID_APP_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_APP_ID || '' }}
+        run: python tools/configure_admob.py android
+
       - name: Analyse live app
         run: flutter analyze --no-fatal-infos
 
@@ -106,12 +111,14 @@ jobs:
       - name: Build physical-device APKs
         env:
           ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_BANNER_ID || '' }}
         run: >-
           flutter build apk
           --release
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
           --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
+          --dart-define="ADMOB_ANDROID_BANNER_ID=$ADMOB_ANDROID_BANNER_ID"
 
       - name: Preserve universal APK
         run: |
@@ -121,6 +128,7 @@ jobs:
       - name: Build smaller per-device APKs
         env:
           ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_BANNER_ID || '' }}
         run: >-
           flutter build apk
           --release
@@ -128,6 +136,7 @@ jobs:
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
           --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
+          --dart-define="ADMOB_ANDROID_BANNER_ID=$ADMOB_ANDROID_BANNER_ID"
 
       - name: Stage per-device APKs
         run: |

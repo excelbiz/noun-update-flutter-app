@@ -22,6 +22,10 @@ return [
     ],
     // Retains the existing Exam Summary checkout's 1.5% service charge.
     'exam_fee_basis_points' => 150,
+    // Enable only after testing the existing site's protected TMA price hook.
+    // 'tma_solver_enabled' => true,
+    // Optional Android/iOS News & Posts banner; leave off before AdMob review.
+    // 'mobile_news_ads_enabled' => true,
     // Local purchased files may ONLY be streamed from these directories.
     'download_roots' => [dirname(__DIR__) . '/file_storage'],
 ];

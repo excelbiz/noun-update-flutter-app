@@ -1,6 +1,6 @@
 /// IDs are data, never URLs. The same resolver handles bundled and remote rows.
 enum StudentRoute {
-  materials, courseSummary, examSummary, studyHub, timetable, calendar, popPractice, mock, pastQuestions,
+  materials, courseSummary, examSummary, studyHub, timetable, calendar, popPractice, mock, pastQuestions, tmaArchive,
   fees, cgpa, wallet, courses, home, account, tools, premium, feed, info,
 }
 
@@ -11,6 +11,7 @@ StudentRoute? studentRoute(String id) => switch (id) {
   'study-hub' || 'study-planner' => StudentRoute.studyHub,
   'personalized-timetable' || 'personalised-timetable' => StudentRoute.timetable,
   'past-questions' => StudentRoute.pastQuestions,
+  'tma-archive' => StudentRoute.tmaArchive,
   'mock' => StudentRoute.mock,
   'calendar' => StudentRoute.calendar,
   'exam-practice.html' || 'pop-practice' => StudentRoute.popPractice,
@@ -23,7 +24,7 @@ StudentRoute? studentRoute(String id) => switch (id) {
   'search' || 'noun-student-resource-centre' => StudentRoute.tools,
   'premium' => StudentRoute.premium,
   'news' || 'guides' || 'scholarships' || 'career' || 'career-hub' || 'blog' => StudentRoute.feed,
-  'about' || 'about-noun' || 'faqs' || 'privacy-policy' || 'terms-of-use' ||
+  'about' || 'about-noun' || 'support' || 'faqs' || 'privacy-policy' || 'terms-of-use' ||
   'editorial-policy' || 'corrections' || 'sources' || 'advertising' => StudentRoute.info,
   _ => null,
 };

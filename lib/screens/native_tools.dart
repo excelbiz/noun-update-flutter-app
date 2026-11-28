@@ -261,7 +261,7 @@ class _MaterialLibraryState extends State<MaterialLibrary> {
 
   @override
   Widget build(BuildContext context) {
-    final label = widget.summaries ? 'Course Summary' : 'Course Materials';
+    final label = widget.summaries ? 'Smart Course Summary' : 'Course Materials';
     return NuPage(title: label, child: RefreshIndicator(
       onRefresh: load,
       child: CustomScrollView(
@@ -354,7 +354,7 @@ class _NativeStudyState extends State<NativeStudy>{
  else ...[NuPanel(color:nuMint,child:Row(children:[Expanded(child:Text('Build your knowledge, one unit at a time.',style:TextStyle(fontWeight:FontWeight.w700,color:nuInk(context)))),ToolArtwork(icon:Icons.menu_book_rounded)])),NuTitle('Course modules'),if(loading)LinearProgressIndicator(),if(error!=null)AsyncError(error!,load),for(var i=0;i<sections.length;i++)NuPanel(padding:4,child:ListTile(leading:GlossIcon(Icons.menu_book_rounded,label:'${i+1}',size:40,color:i%3==1?nuGold:i%3==2?nuRed:nuGreen),title:Text('${sections[i]['unit_title']}',style:TextStyle(fontSize:14,fontWeight:FontWeight.w700)),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${sections[i]['module_title']}',style:TextStyle(fontSize:11)),SizedBox(height:6),LinearProgressIndicator(value:done.contains(i)?1:0,backgroundColor:nuMint)]),trailing:Icon(done.contains(i)?Icons.check_circle:Icons.chevron_right,color:nuGreen),onTap:()async{final complete=await pushNu<bool>(context,NuPage(title:'${sections[i]['unit_title']}',child:ListView(padding:EdgeInsets.all(22),children:[SelectableText('${sections[i]['source_text']}',style:TextStyle(fontSize:16,height:1.7)),SizedBox(height:24),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Mark as read'))])));if(complete==true&&mounted){setState(()=>done.add(i));await save();}}))],
  NuTitle('Study tools'),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
  for(final t in [('Summarize',Icons.summarize_rounded,nuGreen),('Explain',Icons.chat_bubble_rounded,nuRed),('Active Recall',Icons.psychology_rounded,nuGold),('Pomodoro',Icons.timer_rounded,nuGreen),('Voice Reader',Icons.volume_up_rounded,nuRed)])Expanded(child:InkWell(onTap:()=>pushNu(context,switch(t.$1){'Summarize'=>NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId),'Pomodoro'=>FocusTimer(),'Active Recall'=>StudyRecall(sections),_=>NativeUnavailable(t.$1)}),child:Column(children:[GlossIcon(t.$2,color:t.$3,size:40),SizedBox(height:7),Text(t.$1,textAlign:TextAlign.center,style:TextStyle(fontSize:9,fontWeight:FontWeight.w700))])))]),
- SizedBox(height:18),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:NuPanel(color:Color(0xfffff0b7),padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Course Summary',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('A focused summary for your revision.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>pushNu(context,NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId)),child:Text('Open summary',style:TextStyle(fontSize:10)))]))),SizedBox(width:10),Expanded(child:NuPanel(color:nuMint,padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('My Notes & Review',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('Keep your notes and revision questions.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>setState(()=>tab='Notes'),child:Text('Open notebook',style:TextStyle(fontSize:10)))])))]),SizedBox(height:20)]));}}
+ SizedBox(height:18),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:NuPanel(color:Color(0xfffff0b7),padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Smart Course Summary',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('A focused summary for your revision.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>pushNu(context,NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId)),child:Text('Open summary',style:TextStyle(fontSize:10)))]))),SizedBox(width:10),Expanded(child:NuPanel(color:nuMint,padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('My Notes & Review',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('Keep your notes and revision questions.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>setState(()=>tab='Notes'),child:Text('Open notebook',style:TextStyle(fontSize:10)))])))]),SizedBox(height:20)]));}}
 
 class NativeSummary extends StatefulWidget {
   const NativeSummary({
@@ -410,7 +410,7 @@ class _NativeSummaryState extends State<NativeSummary> {
           builder: (context) => Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.paddingOf(context).bottom),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              GlassHero(title: 'Unlock $code', subtitle: 'One purchase opens the complete Course Summary.',
+              GlassHero(title: 'Unlock $code', subtitle: 'One purchase opens the complete Smart Course Summary.',
                 icon: Icons.lock_open_rounded, compact: true),
               NuTitle(naira(price * 100), subtitle: 'Paid from your central wallet once the first unit is ready.'),
               GlassAction(label: 'Confirm and open', onPressed: () => Navigator.pop(context, true)),
@@ -448,7 +448,7 @@ class _NativeSummaryState extends State<NativeSummary> {
       });
       await pushNu(context, NuPage(title: '$code Summary', child: ListView(
         padding: const EdgeInsets.fromLTRB(13, 12, 13, 22), children: [
-          GlassHero(title: title, subtitle: 'Course Summary  ·  $code', icon: Icons.auto_stories_rounded),
+          GlassHero(title: title, subtitle: 'Smart Course Summary  ·  $code', icon: Icons.auto_stories_rounded),
           ...structured(result['section']),
         ],
       )));
@@ -474,7 +474,7 @@ class _NativeSummaryState extends State<NativeSummary> {
   @override
   Widget build(BuildContext context) {
     final sections = records(outline?['sections']);
-    return NuPage(title: 'Course Summary · $code',
+    return NuPage(title: 'Smart Course Summary · $code',
       actions: [ResourceBookmarkButton(api: widget.api, userId: widget.userId,
         resource: courseBookmark(code, summary: true))],
       child: ListView(padding: const EdgeInsets.fromLTRB(13, 12, 13, 22), children: [
@@ -483,7 +483,7 @@ class _NativeSummaryState extends State<NativeSummary> {
         const SizedBox(height: 11),
         if (busy && !confirming) const LinearProgressIndicator(minHeight: 2),
         if (error != null) ...[
-          StudyError(feature: 'Course Summary', error: error!,
+          StudyError(feature: 'Smart Course Summary', error: error!,
             retry: () {
               final index = failedSection;
               if (index == null) {start();return;}
@@ -500,7 +500,7 @@ class _NativeSummaryState extends State<NativeSummary> {
             message: 'Review the price first. Open units in order and return to the same summary whenever you need it.',
             icon: Icons.menu_book_outlined),
           const SizedBox(height: 10),
-          GlassAction(label: busy ? 'Preparing your summary…' : 'Open course summary',
+          GlassAction(label: busy ? 'Preparing your summary…' : 'Open Smart Course Summary',
             icon: Icons.arrow_forward_rounded, onPressed: busy ? null : start),
         ] else ...[
           NuTitle('Your summary units', subtitle: '${(revealed + 1).clamp(0, sections.length)} of ${sections.length} opened'),

@@ -25,11 +25,15 @@ try {
     if(isset($_GET['route']))$path='/'.trim((string)$_GET['route'],'/');
     if($method==='GET'&&$path==='/')nu_send(['name'=>'NOUN Update mobile API','version'=>'1.0','health_url'=>'/api/v1/health','logo_url'=>$nuConfig['site_url'].'/images/logo.webp']);
     if($method==='GET'&&$path==='/services')nu_send(['items'=>nu_services($nuConfig)]);
-    if ($method === 'GET' && ($path === '/past-questions' || $path === '/past-questions/pdf')) {
+    if ($method === 'GET' && ($path === '/past-questions' || $path === '/past-questions/pdf' || $path === '/tma-archive')) {
         require_once dirname(__DIR__,2).'/nu-mobile/past-questions/service.php';
         $code = nu_past_query($_GET['q']??'');
         $source = $nuConfig['past_questions_file']??getenv('NU_PAST_QUESTIONS_FILE');
         $source = is_string($source)&&trim($source)!==''?$source:null;
+        if ($path === '/tma-archive' || ($path === '/past-questions' && $source===null)) {
+            require_once dirname(__DIR__,2).'/nu-mobile/tma/archive.php';
+            nu_send(['items'=>nu_archive_search($code,$path==='/tma-archive')]);
+        }
         if ($path === '/past-questions') nu_send(['items'=>array_values(nu_past_catalogue($nuConfig['root'],$source,$code))]);
         $pdf=nu_past_pdf($nuConfig['root'],$code,$_GET['document']??null,$source);
         header('Content-Type: application/pdf');

@@ -50,7 +50,7 @@ void main(){
   await tester.tap(find.text('Study').last);await tester.pumpAndSettle();
   if(scenario.$3==1)expect(find.byType(TechResourceRow),findsNWidgets(6));expect(tester.takeException(),isNull);
   if(screenshots)await capture(tester,key,'future-study-$suffix');
-  await tester.tap(find.text('Course Summary'));await tester.pumpAndSettle();expect(find.byType(MaterialLibrary),findsOneWidget);
+  await tester.tap(find.text('Smart Course Summary'));await tester.pumpAndSettle();expect(find.byType(MaterialLibrary),findsOneWidget);
   expect(SkinTokens.of(tester.element(find.byType(MaterialLibrary))).skin,AppSkin.futureTech);expect(tester.takeException(),isNull);
   if(screenshots)await capture(tester,key,'future-summary-$suffix');await tester.pageBack();await tester.pumpAndSettle();
   await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();expect(find.text('Fee Checker'),findsOneWidget);expect(tester.takeException(),isNull);

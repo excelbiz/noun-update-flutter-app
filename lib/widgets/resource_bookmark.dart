@@ -6,7 +6,7 @@ import 'native_ui.dart';
 Map<String,dynamic> courseBookmark(String code,{bool summary=false})=>{
   'resource_key':'course:$code:${summary?'summary':'material'}',
   'resource_type':summary?'course_summary':'course_material',
-  'title':'$code ${summary?'Course Summary':'Course Material'}',
+  'title':'$code ${summary?'Smart Course Summary':'Course Material'}',
   'course_code':code,
   'route':'/${summary?'course-summary':'courses'}/$code',
 };

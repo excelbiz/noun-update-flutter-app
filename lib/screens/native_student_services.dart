@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
 import '../widgets/native_ui.dart';
@@ -16,18 +17,21 @@ class NativeInformation extends StatefulWidget {
 
 class _NativeInformationState extends State<NativeInformation> {
   late Future<Map<String,dynamic>> document = fetch();
+
   Future<Map<String,dynamic>> fetch() async {
-    if (widget.id == 'about') {
-      return {
-        'title': 'About NOUN Update',
-        'sections': [
-          {'heading':'Your academic companion', 'text':'NOUN Update is an independent educational support platform for students of the National Open University of Nigeria. Use it to organise your courses, find study materials and follow academic updates.'},
-          {'heading':'Official student records', 'text':'NOUN Update is not the university. Use notices from the university to confirm official dates, results and requirements.'},
-        ],
-      };
+    final bundled=Map<String,dynamic>.from(
+      (jsonDecode(await rootBundle.loadString('assets/data/information.json')) as Map)[widget.id] as Map? ?? {});
+    try {
+      final remote=unpack(await widget.api.getJson('/information/${widget.id}').timeout(const Duration(seconds:3)));
+      final date='${remote['updated_at']??''}';
+      if (records(remote['sections']).isNotEmpty &&
+          (bundled.isEmpty || date.compareTo('${bundled['updated_at']??''}')>=0)) return remote;
+    } catch (_) {
+      // Legal and support information must remain readable offline.
     }
-    return unpack(await widget.api.getJson('/information/${widget.id}'));
+    return bundled;
   }
+
   @override
   Widget build(BuildContext context) => NuPage(title:widget.title, child:FutureBuilder(
     future:document,builder:(context,snapshot) {
@@ -36,19 +40,34 @@ class _NativeInformationState extends State<NativeInformation> {
       if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
       final data=snapshot.data!;
       final sections=records(data['sections']);
-      return ListView.builder(padding:const EdgeInsets.all(18),itemCount:sections.length+1,
+      final updated=DateTime.tryParse('${data['updated_at']??''}');
+      final list = ['privacy-policy','terms-of-use','advertising','editorial-policy','corrections','sources',
+        'faqs','about','about-noun','support'].where((id)=>id!=widget.id);
+      const labels = {'privacy-policy':'Privacy Policy','terms-of-use':'Terms of Use','advertising':'Advertising',
+        'editorial-policy':'Editorial Policy','corrections':'Corrections','sources':'Sources','faqs':'FAQs',
+        'about':'About NOUN Update','about-noun':'About NOUN','support':'Help & Support'};
+      return ListView.builder(padding:const EdgeInsets.fromLTRB(13,10,13,25),itemCount:sections.length+2,
         itemBuilder:(context,index) {
-          if(index==0)return NuTitle('${data['title']}',subtitle:data['updated_at'] as String?);
+          if(index==0)return Padding(padding:const EdgeInsets.only(bottom:10),child:GlassHero(
+            title:'${data['title']??widget.title}',icon:Icons.verified_user_outlined,
+            subtitle:updated==null?'NOUN Update · Help and policies':
+              'Updated ${MaterialLocalizations.of(context).formatMediumDate(updated)}',compact:true));
+          if(index==sections.length+1)return Column(children:[
+            const NuTitle('More help and policies'),
+            Wrap(spacing:7,runSpacing:3,children:[for(final id in list)
+              ActionChip(label:Text(labels[id]!),onPressed:()=>pushNu(context,NativeInformation(api:widget.api,id:id,title:labels[id]!)))]),
+          ]);
           final section=sections[index-1];
-          return NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          return Padding(padding:const EdgeInsets.only(bottom:8),child:GlassSurface(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             if('${section['heading']??''}'.isNotEmpty) ...[
-              Text('${section['heading']}',style:Theme.of(context).textTheme.titleMedium),
+              Text('${section['heading']}',style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w800)),
               const SizedBox(height:8),
             ],
             SelectableText('${section['text']}',style:const TextStyle(height:1.5)),
-          ]));
+          ])));
         });
     }));
+
 }
 
 /// Local revision plan: scoped separately for each signed-in student and guest.

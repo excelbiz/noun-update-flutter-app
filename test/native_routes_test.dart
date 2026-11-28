@@ -11,6 +11,7 @@ void main() {
     }
     expect(studentRoute('mock'),StudentRoute.mock);
     expect(studentRoute('past-questions'),StudentRoute.pastQuestions);
+    expect(studentRoute('tma-archive'),StudentRoute.tmaArchive);
     expect(studentRoute('course-summary'),StudentRoute.courseSummary);
     expect(studentRoute('exam-summary'),StudentRoute.examSummary);
     expect(studentRoute('personalised-timetable'),StudentRoute.timetable);

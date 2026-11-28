@@ -1,0 +1,48 @@
+--- a/public_html/api/premium-tma/answer.php
++++ b/public_html/api/premium-tma/answer.php
+@@ -26,10 +26,12 @@
+     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+     exit;
+ }
+-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
++$method = $_SERVER['REQUEST_METHOD'] ?? '';
++$mobileQuote = $method === 'GET' && ($_GET['mobile_quote'] ?? null) === '1';
++if ($method !== 'POST' && !$mobileQuote) {
+     nutma_bootstrap_json(['ok'=>false, 'error'=>'Method not allowed.', 'code'=>'method_not_allowed'], 405);
+ }
+-if (stripos((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json') === false) {
++if (!$mobileQuote && stripos((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json') === false) {
+     nutma_bootstrap_json(['ok'=>false, 'error'=>'Expected JSON input.', 'code'=>'invalid_content_type'], 415);
+ }
+ // Record the exact startup phase privately. Never expose file paths or exception text to students.
+@@ -63,12 +65,21 @@
+ $bootstrapStage = 'account_lookup';
+ $account = nu_current_account();
+ if (!$account || (int)($account['id'] ?? 0) < 1) nutma_json(['error'=>'Please log in to your NOUN Update account.','login_url'=>'/account/login.php?return=%2Fpremium-tma-portal'],401);
++if ($mobileQuote) {
++    require_once $root.'/nu-mobile/tma/portal-price.php';
++    nu_tma_mobile_price_guard(NUTMA_PRICE_MINOR);
++}
+ $bootstrapStage = 'wallet_identity';
+ $walletUserId = nu_auth_wallet_user_id($account);
+ if ($walletUserId < 1) nutma_json(['error'=>'Your central wallet could not be linked.'],403);
+ $bootstrapStage = 'csrf_verification';
+ $csrf = (string)($_SERVER['HTTP_X_TMA_CSRF'] ?? '');
+ if ($csrf === '' || !hash_equals((string)($_SESSION['nutma_csrf'] ?? ''),$csrf)) nutma_json(['error'=>'Session security token expired. Refresh the page.'],403);
++if (isset($_SERVER['HTTP_X_NOUN_TMA_EXPECTED_PRICE_MINOR'])) {
++    require_once $root.'/nu-mobile/tma/portal-price.php';
++    // The private billing core uses the same constant for the wallet debit.
++    nu_tma_mobile_price_guard(NUTMA_PRICE_MINOR);
++}
+ $bootstrapStage = 'input_read';
+ $raw = file_get_contents('php://input', false, null, 0, 17000);
+ if (!is_string($raw) || strlen($raw) > 16000) nutma_json(['error'=>'Request is too large.'],413);
+@@ -108,7 +119,7 @@
+     if ($old && $old['state']==='complete' && $old['encrypted_answer']) {
+         nutma_json(['ok'=>true,'answer'=>nutma_public_answer(nutma_relabel_saved_answer(nutma_decrypt((string)$old['encrypted_answer']),$options)), 'charged_minor'=>0,'already_paid'=>true,'balance_minor'=>$balance]);
+     }
+-    if ($balance < NUTMA_PRICE_MINOR) nutma_json(['error'=>'Insufficient wallet balance. Fund at least ₦10 before requesting a new answer.','code'=>'insufficient_funds','balance_minor'=>$balance],402);
++    if ($balance < NUTMA_PRICE_MINOR) nutma_json(['error'=>'Insufficient wallet balance. Fund your wallet before requesting a new answer.','code'=>'insufficient_funds','balance_minor'=>$balance],402);
+     // Account-level throttle before any private content lookup or paid AI call.
+     $lim=$pdo->prepare("SELECT COUNT(*) FROM nutma_answer_requests WHERE wallet_user_id=? AND created_at > DATE_SUB(NOW(),INTERVAL 5 MINUTE)");
+     $lim->execute([$walletUserId]);

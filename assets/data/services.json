@@ -123,7 +123,7 @@
     "group": "Study",
     "icon": "book",
     "enabled": true,
-    "mode": "web"
+    "mode": "native"
   },
   {
     "id": "tma-archive",
@@ -132,7 +132,7 @@
     "group": "Study",
     "icon": "book",
     "enabled": true,
-    "mode": "web"
+    "mode": "native"
   },
   {
     "id": "courses",
@@ -145,7 +145,7 @@
   },
   {
     "id": "course-summary",
-    "label": "Course Summary",
+    "label": "Smart Course Summary",
     "path": "/course/summary",
     "group": "Study",
     "icon": "book",

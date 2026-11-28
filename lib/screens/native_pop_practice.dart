@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_ui.dart';
+import 'native_past_questions.dart';
 
 const popTitle = 'POP Exam Practice';
 const _difficulties = {'': 'Any difficulty', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
@@ -96,9 +98,25 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       const NuTitle('Published POP papers'),
       FutureBuilder<List<Map<String, dynamic>>>(future: papers, builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
-        if (snapshot.hasError) return AsyncError(snapshot.error!, search);
         final rows = snapshot.data ?? [];
-        if (rows.isEmpty) return const NuPanel(child: Text('No published POP papers match these filters.'));
+        if (snapshot.hasError || rows.isEmpty) return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (snapshot.hasError)
+              StudyError(feature: popTitle, error: snapshot.error!, retry: search)
+            else StudyNotice(
+              title: 'No written practice papers found',
+              message: course.text.trim().isEmpty && difficulty.isEmpty
+                  ? 'The website has not published written practice papers to the app yet.'
+                  : 'There are no published papers for these filters. Try a different course or difficulty.',
+            ),
+            const SizedBox(height: 8),
+            GlassRow(
+              icon: Icons.history_edu_outlined, title: 'Browse published Past Questions',
+              subtitle: 'Find available exam papers while more written practice is published.',
+              onTap: () => pushNu(context, NativePastQuestions(api: widget.api, course: course.text, courses: widget.courses)),
+            ),
+          ]);
+
         return Column(children: [
           for (final row in rows)
             GlassRow(icon: Icons.description_outlined,

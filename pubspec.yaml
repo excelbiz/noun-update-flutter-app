@@ -1,10 +1,11 @@
 name: noun_update_student_app
 description: Native NOUN Update student companion for Android and iOS.
 publish_to: none
-version: 0.10.8+26
+version: 0.10.9+27
 
 environment:
-  sdk: ">=3.6.0 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
@@ -22,6 +23,10 @@ dependencies:
   image: ^4.5.4
   pdf: ^3.11.3
   webview_flutter: ^4.14.1
+  google_mobile_ads: 9.2.0
+  html: ^0.15.7
+  archive: ^4.7.1
+  xml: ^7.1.0
 
 dev_dependencies:
   flutter_test:
@@ -48,6 +53,7 @@ flutter:
     - assets/images/logo.webp
     - assets/images/skins/
     - assets/data/services.json
+    - assets/data/information.json
     - assets/fonts/Lato-OFL.txt
     - assets/fonts/SourceSerif4-OFL.txt
 

@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_config.dart';
+import 'archive_catalogue.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode, this.code});
@@ -123,6 +124,7 @@ class ApiClient {
       ||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
       ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
+      ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
       ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
   }
@@ -135,7 +137,8 @@ class ApiClient {
     // Use the PHP entry point for study catalogues, including on shared hosts
     // where URL rewriting is disabled.
     if(route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
-      ||route.path=='/past-questions'||route.path=='/past-questions/pdf'){
+      ||route.path=='/past-questions'||route.path=='/past-questions/pdf'
+      ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')){
       return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
     }
     return Uri.parse('${AppConfig.apiBaseUrl}$path');
@@ -266,8 +269,10 @@ class ApiClient {
     final base=Uri.parse(AppConfig.apiBaseUrl);
     final uri=path.startsWith('https://')?Uri.parse(path):_uri(path);
     final privatePdf=_central(path)&&RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(Uri.parse(path).path);
+    final archivePdf=publicArchiveDocument(uri,base.origin)!=null&&
+      uri.pathSegments.last.toLowerCase().endsWith('.pdf');
     if(uri.origin!=base.origin||uri.userInfo.isNotEmpty||
-      (!uri.path.startsWith('${base.path}/')&&!(privatePdf&&uri.path=='/api/central/index.php'))){
+      (!archivePdf&&!uri.path.startsWith('${base.path}/')&&!(privatePdf&&uri.path=='/api/central/index.php'))){
       throw const ApiException('Invalid document location.');
     }
     final session=_sessionGeneration;
@@ -294,6 +299,63 @@ class ApiClient {
     return data;
   }
 
+  Future<Uint8List> _publicBytes(http.Request request, int limit) async {
+    request.followRedirects = false;
+    final response = await _client.send(request).timeout(const Duration(seconds: 16));
+    if (response.statusCode != 200) {
+      await response.stream.listen(null).cancel();
+      throw ApiException('The published archive could not load.', statusCode: response.statusCode);
+    }
+    if ((response.contentLength ?? 0) > limit) {
+      await response.stream.listen(null).cancel();
+      throw const ApiException('This archive file is too large to open.');
+    }
+    final bytes = BytesBuilder();
+    await for (final part in response.stream.timeout(const Duration(seconds: 16))) {
+      if (bytes.length + part.length > limit) {
+        throw const ApiException('This archive file is too large to open.');
+      }
+      bytes.add(part);
+    }
+    return bytes.takeBytes();
+  }
+
+  Future<List<ArchiveDocument>> archiveSearch(ArchiveKind kind, String course) async {
+    if (!validArchiveCode(course)) throw const ApiException('Enter a valid course code.');
+    final base = Uri.parse(AppConfig.apiBaseUrl);
+    try {
+      final response = await getJson('${kind.route}?q=${Uri.encodeQueryComponent(course)}');
+      final items = (response['data'] as Map?)?['items'];
+      if (items is! List) throw const FormatException('Invalid archive list.');
+      return items.whereType<Map>().map((row) => ArchiveDocument.parse(
+        Map<String, dynamic>.from(row), kind, base.origin)).nonNulls.toList(growable: false);
+    } on ApiException catch (error) {
+      // A 401 here is the old API routing these public lookups through its
+      // legacy wallet. Only fall back to the operator's public search form.
+      if (base.origin != 'https://nounupdate.com' ||
+          (![401, 404, 405].contains(error.statusCode) && error.code != 'ARCHIVE_UNAVAILABLE')) {
+        rethrow;
+      }
+      final request = http.Request('POST', base.replace(path: kind.websiteSearch))
+        ..headers['X-Requested-With'] = 'XMLHttpRequest'
+        ..headers['Accept'] = 'text/html'
+        ..bodyFields = {'input': course};
+      final bytes = await _publicBytes(request, 350000);
+      return parseWebsiteArchive(utf8.decode(bytes, allowMalformed: true), kind, base.origin);
+    }
+  }
+
+  Future<Uint8List> getArchiveDocument(ArchiveDocument document) {
+    final uri = Uri.tryParse(document.path);
+    final base = Uri.parse(AppConfig.apiBaseUrl);
+    if (uri == null || publicArchiveDocument(uri, base.origin) == null ||
+        document.format == 'pdf' || !archiveFormats.contains(document.format) ||
+        !uri.pathSegments.last.toLowerCase().endsWith('.${document.format}')) {
+      throw const ApiException('Invalid archive file location.');
+    }
+    return _publicBytes(http.Request('GET', uri), 6000000);
+  }
+
   Future<Map<String, String>> _headers(String path) async {
     final token = await _sessionStore.readAccessToken();
     return {
@@ -301,7 +363,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.8',
+      'X-App-Version': '0.10.9',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

@@ -46,12 +46,19 @@ final class NuStudyWallet
         return $row;
     }
 
-    public function purchase(array $fulfilmentTables, callable $work): mixed
+    public function checkoutReady(array $fulfilmentTables): bool
     {
         foreach(array_merge(['nu_cwallet_accounts','nu_cwallet_users','nu_cwallet_orders','nu_cwallet_ledger'],$fulfilmentTables) as $table){
             $row=$this->row('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',[$table]);
-            if(strtoupper((string)($row['ENGINE']??''))!=='INNODB')
-                throw new NuFailure(503,'STUDY_CHECKOUT_SETUP','Study checkout is not ready on this server. No money has been deducted.');
+            if(strtoupper((string)($row['ENGINE']??''))!=='INNODB') return false;
+        }
+        return true;
+    }
+
+    public function purchase(array $fulfilmentTables, callable $work): mixed
+    {
+        if(!$this->checkoutReady($fulfilmentTables)) {
+            throw new NuFailure(503,'STUDY_CHECKOUT_SETUP','Study checkout is not ready on this server. No money has been deducted.');
         }
         $this->db->beginTransaction();
         try{
@@ -99,7 +106,7 @@ final class NuStudyWallet
     {
         return $this->purchase(['nu_mobile_course_access'],function(array $wallet)use($code,$amount,$confirmed){
             if($this->courseAccess($code))return false;
-            if($amount!==$confirmed)throw new NuFailure(409,'PRICE_CHANGED','The Course Summary price changed. Review it before paying.');
+            if($amount!==$confirmed)throw new NuFailure(409,'PRICE_CHANGED','The Smart Course Summary price changed. Review it before paying.');
             $id=$this->debit($wallet,'mobile_course_summary',$code,$amount,
                 'study:course:'.hash('sha256',$this->account.':'.$code),'Course Summary · '.$code);
             $this->run('INSERT INTO nu_mobile_course_access(account_id,course_code,order_id) VALUES (?,?,?)',[$this->account,$code,$id]);

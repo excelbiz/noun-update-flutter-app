@@ -81,6 +81,23 @@ try {
         $stmt->execute([hash('sha256',$match[1]),$accountId]);
         response(['data'=>['signed_out'=>true]]);
     }
+    if ($method==='GET'&&$route==='/ads/config') {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        if (($nuConfig['mobile_news_ads_enabled']??false)!==true) response(['data'=>['news_banner'=>false]]);
+        require_once $root.'/nu-mobile/companion/service.php';
+        $status=(new NuCompanion($pdo))->entitlement($accountId);
+        response(['data'=>['news_banner'=>($status['status']??null)==='inactive']]);
+    }
+    if (($method==='GET'&&$route==='/tma-solver/config')||($method==='POST'&&$route==='/tma-solver/answer')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        if (($nuConfig['tma_solver_enabled']??false)!==true) {
+            failure(503,'TMA_SOLVER_SETUP','The mobile connection to the website solver is not enabled yet. The archive remains free.');
+        }
+        require_once $root.'/nu-mobile/tma/solver.php';
+        $relay=new NuTmaRelay(NU_AUTH_COOKIE,$match[1]);
+        $solver=new NuMobileTmaSolver(Closure::fromCallable($relay));
+        response(['data'=>$method==='GET'?$solver->configuration():$solver->answer($body)]);
+    }
     if (str_starts_with($route, '/mock/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/companion/analytics.php';
@@ -118,7 +135,7 @@ try {
         }
         failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
     }
-    if ($route==='/course-summary'||$route==='/orders'||str_starts_with($route,'/orders/')
+    if ($route==='/study-status/checkout'||$route==='/course-summary'||$route==='/orders'||str_starts_with($route,'/orders/')
         ||str_starts_with($route,'/exam-summaries/')||str_starts_with($route,'/downloads/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/study-commerce/wallet.php';
@@ -128,6 +145,13 @@ try {
         $link->execute([$accountId]);
         $walletUser=(int)$link->fetchColumn();
         $buyer=new NuStudyWallet(nu_cwallet_pdo(),$accountId,$walletUser);
+        if($method==='GET'&&$route==='/study-status/checkout'){
+            $buyer->wallet();
+            response(['data'=>[
+                'exam_summaries'=>$buyer->checkoutReady(['nu_mobile_exam_quotes','nu_mobile_exam_items','nu_mobile_study_rate']),
+                'smart_course_summary'=>$buyer->checkoutReady(['nu_mobile_course_access','nu_mobile_course_progress','nu_mobile_study_rate']),
+            ]]);
+        }
         if ($route==='/course-summary') {
             require_once $root.'/nu-mobile/study-commerce/courses.php';
             $course=new NuCentralCourseSummaries($buyer,$nuConfig);

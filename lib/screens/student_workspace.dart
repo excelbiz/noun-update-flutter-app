@@ -330,7 +330,7 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
  void hub(String course)=>pushNu(context,NuPage(title:course,child:ListView(padding:const EdgeInsets.all(20),children:[
   NuTitle('$course Course Hub',subtitle:'Your resources, together.',trailing:IconButton(tooltip:saved.contains(bookmarkKey(course))?'Remove saved course':'Save course hub',onPressed:bookmarksReady?()=>toggleBookmark(course):null,icon:Icon(saved.contains(bookmarkKey(course))?Icons.bookmark_rounded:Icons.bookmark_border_rounded))),
   const NuPanel(child:Text('Exam date and assessment classification have not been verified. A non-examinable course is not automatically a PAS course.')),
-  for(final item in [('courses','Course Material'),('course-summary','Course Summary'),('exam-summary','Exam Summary'),('past-questions','Past Questions'),('mock','Mock Examination'),('study-hub','Study Hub')])NuPanel(padding:0,child:ListTile(title:Text(item.$2),subtitle:Text('Open the library and search $course'),leading:const Icon(Icons.menu_book_outlined),trailing:const Icon(Icons.chevron_right),onTap:()=>widget.openResource(item.$1,item.$2))),
+  for(final item in [('courses','Course Material'),('course-summary','Smart Course Summary'),('exam-summary','Exam Summary'),('past-questions','Past Questions'),('mock','Mock Examination'),('study-hub','Study Hub')])NuPanel(padding:0,child:ListTile(title:Text(item.$2),subtitle:Text('Open the library and search $course'),leading:const Icon(Icons.menu_book_outlined),trailing:const Icon(Icons.chevron_right),onTap:()=>widget.openResource(item.$1,item.$2))),
  ])));
  @override Widget build(BuildContext context)=>NuPage(title:'My Courses',child:ListenableBuilder(listenable:widget.workspace,builder:(context,_)=>glass?glassCourses(context):ListView(padding:const EdgeInsets.all(20),children:[
   const NuTitle('Your semester starts here',subtitle:'Keep your registered courses in one place.'),
@@ -393,7 +393,7 @@ class _GlassCourseOverviewState extends State<GlassCourseOverview>{
           ]else if(result.connectionState==ConnectionState.done&&!result.hasError)
             const NuPanel(child:Text('There is no matched PDF in the course library yet.')),
         ]else if(tab=='Summary')...[
-          GlassRow(icon:Icons.auto_stories_outlined,title:'Course Summary',subtitle:'Review key concepts by unit',
+          GlassRow(icon:Icons.auto_stories_outlined,title:'Smart Course Summary',subtitle:'Review key concepts by unit',
             onTap:()=>pushNu(context,NativeSummary(api:widget.api,code:widget.code,signedIn:widget.userId!=null,userId:widget.userId))),
           GlassRow(icon:Icons.description_outlined,title:'Exam Summary',subtitle:'Open the exam revision catalogue',
             onTap:()=>widget.openResource('exam-summary','Exam Summary')),

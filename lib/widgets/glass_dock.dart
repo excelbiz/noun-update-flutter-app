@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show OrdinalSortKey;
@@ -22,13 +23,25 @@ enum GlassDockTab {
 /// A floating dock that takes its surface and ink from the current page.
 class GlassDock extends StatelessWidget {
   const GlassDock(
-      {required this.selected, required this.onSelected, super.key});
+      {required this.selected,
+      required this.onSelected,
+      this.translucent = false,
+      super.key});
 
   final GlassDockTab? selected;
   final ValueChanged<GlassDockTab> onSelected;
+  final bool translucent;
 
   static const _deckTop = 21.0;
   static const _studyWidth = 74.0;
+
+  static double _height(BuildContext context) =>
+      83.0 +
+      math.max(0.0, MediaQuery.textScalerOf(context).scale(10) * 1.12 - 11.2);
+
+  static double scrollInset(BuildContext context) =>
+      _height(context) +
+      math.max(6.0, MediaQuery.viewPaddingOf(context).bottom);
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +55,6 @@ class GlassDock extends StatelessWidget {
       fontWeight: FontWeight.w700,
       letterSpacing: 0,
     );
-    final labelHeight = MediaQuery.textScalerOf(context).scale(10) * 1.12;
-    final height = 83.0 + math.max(0.0, labelHeight - 11.2);
     final backdrop =
         GreenGlass.of(context)?.bottom ?? theme.colorScheme.surface;
 
@@ -66,51 +77,59 @@ class GlassDock extends StatelessWidget {
               padding: const EdgeInsets.only(top: _deckTop), child: item(tab)),
         );
 
-    return ColoredBox(
-      color: backdrop,
-      child: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-        child: SizedBox(
-          height: height,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
+    final dock = SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      child: SizedBox(
+        height: _height(context),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (translucent)
               IgnorePointer(
-                  child: CustomPaint(
-                      painter: _DockPainter(
-                top: Color.lerp(
-                    scheme.surface,
-                    dark ? scheme.primaryContainer : Colors.white,
-                    dark ? .30 : .60)!,
-                bottom: Color.lerp(backdrop, scheme.surface, dark ? .18 : .39)!,
-                lightEdge: dark ? const Color(0xff397055) : Colors.white,
-                darkEdge: scheme.outlineVariant,
-                shadow:
-                    dark ? const Color(0x90121e17) : const Color(0x50364f44),
-              ))),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9),
-                child: FocusTraversalGroup(
-                  policy: OrderedTraversalPolicy(),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      sideItem(GlassDockTab.home),
-                      sideItem(GlassDockTab.courses),
-                      SizedBox(
-                          width: _studyWidth, child: item(GlassDockTab.study)),
-                      sideItem(GlassDockTab.timetable),
-                      sideItem(GlassDockTab.account),
-                    ],
-                  ),
+                  child: ClipPath(
+                clipper: const _DockClipper(),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 11, sigmaY: 11),
+                  child: const SizedBox.expand(),
+                ),
+              )),
+            IgnorePointer(
+                child: CustomPaint(
+                    painter: _DockPainter(
+              top: Color.lerp(
+                      scheme.surface,
+                      dark ? scheme.primaryContainer : Colors.white,
+                      dark ? .30 : .60)!
+                  .withValues(alpha: translucent ? .83 : 1),
+              bottom: Color.lerp(backdrop, scheme.surface, dark ? .18 : .39)!
+                  .withValues(alpha: translucent ? .89 : 1),
+              lightEdge: dark ? const Color(0xff397055) : Colors.white,
+              darkEdge: scheme.outlineVariant,
+              shadow: dark ? const Color(0x90121e17) : const Color(0x50364f44),
+            ))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              child: FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    sideItem(GlassDockTab.home),
+                    sideItem(GlassDockTab.courses),
+                    SizedBox(
+                        width: _studyWidth, child: item(GlassDockTab.study)),
+                    sideItem(GlassDockTab.timetable),
+                    sideItem(GlassDockTab.account),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
+    return translucent ? dock : ColoredBox(color: backdrop, child: dock);
   }
 }
 
@@ -291,32 +310,9 @@ class _DockPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const top = GlassDock._deckTop;
-    const radius = 28.0;
-    final middle = size.width / 2;
-    final bottom = size.height - 1;
-    final right = size.width - .5;
-    const left = .5;
-
-    final deck = Path()
-      ..moveTo(left + radius, top)
-      ..lineTo(middle - 53, top)
-      ..cubicTo(middle - 36, top, middle - 36, top + 17, middle - 30, top + 25)
-      ..cubicTo(
-          middle - 15, top + 46, middle + 15, top + 46, middle + 30, top + 25)
-      ..cubicTo(middle + 36, top + 17, middle + 36, top, middle + 53, top)
-      ..lineTo(right - radius, top)
-      ..quadraticBezierTo(right, top, right, top + radius)
-      ..lineTo(right, bottom - radius)
-      ..quadraticBezierTo(right, bottom, right - radius, bottom)
-      ..lineTo(left + radius, bottom)
-      ..quadraticBezierTo(left, bottom, left, bottom - radius)
-      ..lineTo(left, top + radius)
-      ..quadraticBezierTo(left, top, left + radius, top)
-      ..close();
-
+    final deck = _dockPath(size);
     canvas.drawShadow(deck, shadow, 5, false);
-    final bounds = Rect.fromLTRB(left, top, right, bottom);
+    final bounds = deck.getBounds();
     canvas.drawPath(
       deck,
       Paint()
@@ -346,4 +342,35 @@ class _DockPainter extends CustomPainter {
       oldDelegate.lightEdge != lightEdge ||
       oldDelegate.darkEdge != darkEdge ||
       oldDelegate.shadow != shadow;
+}
+
+class _DockClipper extends CustomClipper<Path> {
+  const _DockClipper();
+  @override
+  Path getClip(Size size) => _dockPath(size);
+  @override
+  bool shouldReclip(_DockClipper oldClipper) => false;
+}
+
+Path _dockPath(Size size) {
+  const top = GlassDock._deckTop, radius = 28.0, left = .5;
+  final middle = size.width / 2,
+      bottom = size.height - 1,
+      right = size.width - .5;
+  return Path()
+    ..moveTo(left + radius, top)
+    ..lineTo(middle - 53, top)
+    ..cubicTo(middle - 36, top, middle - 36, top + 17, middle - 30, top + 25)
+    ..cubicTo(
+        middle - 15, top + 46, middle + 15, top + 46, middle + 30, top + 25)
+    ..cubicTo(middle + 36, top + 17, middle + 36, top, middle + 53, top)
+    ..lineTo(right - radius, top)
+    ..quadraticBezierTo(right, top, right, top + radius)
+    ..lineTo(right, bottom - radius)
+    ..quadraticBezierTo(right, bottom, right - radius, bottom)
+    ..lineTo(left + radius, bottom)
+    ..quadraticBezierTo(left, bottom, left, bottom - radius)
+    ..lineTo(left, top + radius)
+    ..quadraticBezierTo(left, top, left + radius, top)
+    ..close();
 }
