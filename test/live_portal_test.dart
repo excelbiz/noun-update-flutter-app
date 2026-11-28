@@ -13,6 +13,7 @@ import 'package:noun_update_student_app/core/appearance.dart';
 import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/core/study_state_store.dart';
 import 'package:noun_update_student_app/widgets/native_ui.dart';
+import 'package:noun_update_student_app/widgets/glass_dock.dart';
 import 'package:noun_update_student_app/screens/student_workspace.dart';
 import 'package:noun_update_student_app/app/noun_update_app.dart';
 import 'package:noun_update_student_app/screens/appearance_settings.dart';
@@ -198,6 +199,108 @@ void main() {
     await tester.pumpAndSettle();
     await capture(tester,key,'green-glass-study-hub-dark');
     expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Green Glass dock navigates and respects reduced motion', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+
+    final key = GlobalKey();
+    final portal = LivePortal(
+      apiClient: GlassVisualApi(services),
+      serviceBundle: ServiceBundle(jsonEncode(services)),
+      preview: true,
+      previewData: const {
+        'profile': {'id': '12', 'name': 'Preview Student'},
+        'courses': ['CIT411'],
+      },
+    );
+    Future<void> render({bool reduced = false, bool dark = false}) async {
+      await tester.pumpWidget(RepaintBoundary(
+        key: key,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildGreenGlass(brightness: dark ? Brightness.dark : Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: reduced,
+              textScaler: TextScaler.linear(reduced ? 1.65 : 1),
+            ),
+            child: child!,
+          ),
+          home: portal,
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Finder tab(String label) => find.descendant(
+      of: find.byType(GlassDock),
+      matching: find.bySemanticsLabel(label),
+    );
+    bool isSelected(String label) => tester.getSemantics(tab(label))
+        .hasFlag(ui.SemanticsFlag.isSelected);
+    final studyIcon = find.descendant(
+      of: find.byType(GlassDock),
+      matching: find.byIcon(Icons.school_rounded),
+    );
+
+    await render();
+    expect(isSelected('Home'), isTrue);
+    await capture(tester, key, 'green-glass-dock-home-light');
+    final initialWidth = tester.getRect(studyIcon).width;
+    final press = await tester.startGesture(tester.getCenter(studyIcon));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getRect(studyIcon).width, lessThan(initialWidth));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Study smarter'), findsOneWidget);
+    expect(isSelected('Study'), isTrue);
+    await capture(tester, key, 'green-glass-dock-study-light');
+
+    await tester.tap(tab('Courses'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'My Courses'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(isSelected('Study'), isTrue);
+
+    await tester.tap(tab('Timetable'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NativeTimetable), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await render(dark: true);
+    await capture(tester, key, 'green-glass-dock-study-dark');
+    tester.view.physicalSize = const Size(320, 690);
+    await render(dark: true, reduced: true);
+    final staticWidth = tester.getRect(studyIcon).width;
+    final reducedPress = await tester.startGesture(tester.getCenter(studyIcon));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getRect(studyIcon).width, closeTo(staticWidth, .01));
+    await reducedPress.up();
+    await tester.pumpAndSettle();
+
+    await tester.tap(tab('Account'));
+    await tester.pumpAndSettle();
+    expect(isSelected('Account'), isTrue);
+    expect(find.widgetWithText(AppBar, 'My Account'), findsOneWidget);
+    await tester.tap(tab('Home'));
+    await tester.pumpAndSettle();
+    expect(isSelected('Home'), isTrue);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('Green Glass welcome completes once and persists on relaunch',(tester)async{

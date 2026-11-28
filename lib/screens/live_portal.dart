@@ -1,4 +1,5 @@
 import '../widgets/glass_components.dart';
+import '../widgets/glass_dock.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -576,22 +577,21 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      Text(switch(tab){1=>'Study',2=>'Tools',3=>'Updates',_=>'My Account'}),
    actions:[IconButton(tooltip:'Notifications',onPressed:()=>pushNu(context,NuPage(title:'Notifications',child:_notifications())),icon:const Icon(Icons.notifications_none_rounded))]):_tech?TechTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',scale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:()=>pushNu(context,NuPage(title:'Notifications',child:_notifications())),onSettings:()=>pushNu(context,AppearanceSettings(api:api))):_bold?BoldTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',textScale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:()=>pushNu(context,NuPage(title:'Notifications',child:_notifications())),onSettings:()=>pushNu(context,AppearanceSettings(api:api))):SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialTopBar(page:tab,textScale:MediaQuery.textScalerOf(context).scale(14)/14,greeting:_editorialGreeting,onNotifications:()=>pushNu(context,NuPage(title:'Notifications',child:_notifications())),onSettings:()=>pushNu(context,AppearanceSettings(api:api))):premium?PremiumTopBar(onTools:()=>setState(()=>tab=2),onRefresh:()=>_run(()async{await _loadAccount();await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),onNotifications:()=>pushNu(context,NuPage(title:'Notifications',child:_notifications()))):AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:38),const SizedBox(width:10),Expanded(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('Your academic companion',style:TextStyle(fontSize:9,color:const Color(0xffc9e9dc)))])))]),actions:[IconButton(tooltip:'Search tools',onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.search)),IconButton(tooltip:'Refresh',onPressed:()=>_run(()async{await _loadAccount();await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),icon:const Icon(Icons.refresh,size:21)),IconButton(tooltip:'Notifications',onPressed:()=>pushNu(context,NuPage(title:'Notifications',child:_notifications())),icon:const Icon(Icons.notifications_none_rounded))]);
   if(_glass){
-   final index=switch(tab){0=>0,1=>2,4=>4,_=>0};
    return Scaffold(key:_scaffoldKey,drawer:_glassDrawer(),appBar:appBar,body:SkinBackdrop(child:SafeArea(top:false,child:Column(children:[
     if(busy)const LinearProgressIndicator(minHeight:2),
     Expanded(child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),_=>_profile()}),
-   ]))),bottomNavigationBar:DecoratedBox(decoration:BoxDecoration(border:Border(top:BorderSide(color:Theme.of(context).colorScheme.outlineVariant))),
-    child:NavigationBar(height:56,indicatorColor:Colors.transparent,selectedIndex:index,onDestinationSelected:(value){
-    if(value==1){_courses();return;}
-    if(value==3){_service({'id':'personalized-timetable','label':'Personalised Timetable'});return;}
-    setState(()=>tab=value==2?1:value);
-   },destinations:const [
-    NavigationDestination(icon:Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded),label:'Home'),
-    NavigationDestination(icon:Icon(Icons.menu_book_outlined),selectedIcon:Icon(Icons.menu_book_rounded),label:'Courses'),
-    NavigationDestination(icon:Icon(Icons.school_outlined),label:'Study'),
-    NavigationDestination(icon:Icon(Icons.calendar_month_outlined),label:'Timetable'),
-    NavigationDestination(icon:Icon(Icons.person_outline),label:'Account'),
-   ])));
+   ]))),bottomNavigationBar:GlassDock(
+    selected:switch(tab){1=>GlassDockTab.study,4=>GlassDockTab.account,_=>GlassDockTab.home},
+    onSelected:(destination){
+     switch(destination){
+      case GlassDockTab.home:setState(()=>tab=0);
+      case GlassDockTab.courses:_courses();
+      case GlassDockTab.study:setState(()=>tab=1);
+      case GlassDockTab.timetable:_service({'id':'personalized-timetable','label':'Personalised Timetable'});
+      case GlassDockTab.account:setState(()=>tab=4);
+     }
+    },
+   ));
   }
   return Scaffold(backgroundColor:SkinTokens.of(context).skin==AppSkin.elegantEditorial?const Color(0xff003c29):premium?SkinTokens.of(context).background:nuDeep,appBar:appBar,
    body:ClipRRect(borderRadius:BorderRadius.vertical(top:Radius.circular((_bold||_tech)?0:premium?SkinTokens.of(context).radius:25)),child:SkinBackdrop(child:Column(children:[if(busy)const LinearProgressIndicator(minHeight:2),Expanded(child:SafeArea(top:false,child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),5=>_bold?_boldWallet():_profile(),_=>_profile()}))]))),
