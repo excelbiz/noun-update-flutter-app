@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once dirname(__DIR__).'/academic/course-code.php';
+
 /**
  * Read-only published POP papers. Configure the private export made from
  * approved website content. This endpoint does not write to the website's
@@ -33,12 +35,12 @@ final class NuPublishedPopPapers
         foreach ($data['papers'] as $row) {
             if (!is_array($row) || ($row['published'] ?? null) !== true || ($row['exam_mode'] ?? null) !== 'pop') continue;
             $level = $row['level'] ?? null;
-            if (!is_int($level) || $level < 300 || $level > 900 || $level % 100 !== 0) continue;
+            if (!is_int($level) || $level < 100 || $level > 900 || $level % 100 !== 0) continue;
             $id = $this->field($row, 'id', 80);
-            $code = $this->field($row, 'course_code', 8);
+            $code = $this->field($row, 'course_code', 32);
             $difficulty = $this->field($row, 'difficulty', 8);
             if (!preg_match('/^[a-z0-9][a-z0-9-]{1,79}$/D', $id) || isset($papers[$id])
-                || !preg_match('/^[A-Z]{2,5}[0-9]{3}$/D', $code)
+                || nu_exact_course_code($code)!==$code
                 || !in_array($difficulty, ['easy','moderate','hard'], true)) {
                 throw new RuntimeException('Invalid POP paper metadata.');
             }
@@ -75,8 +77,8 @@ final class NuPublishedPopPapers
 
     public function catalogue(string $code, string $difficulty): array
     {
-        $code = strtoupper(trim($code));
-        if ($code !== '' && !preg_match('/^[A-Z]{2,5}[0-9]{3}$/D', $code)) {
+        $code = trim($code)==='' ? '' : nu_exact_course_code($code);
+        if ($code === null) {
             throw new NuFailure(422,'INVALID_COURSE','Enter a course code such as MTH301.');
         }
         if ($difficulty !== '' && !in_array($difficulty,['easy','moderate','hard'],true)) {

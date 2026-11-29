@@ -13,6 +13,8 @@ import '../core/api_client.dart';
 import '../core/appearance.dart';
 import '../core/archive_catalogue.dart';
 import '../core/notification_service.dart';
+import '../core/notification_destination.dart';
+import '../core/mobile_content.dart';
 import '../core/premium_service.dart';
 import '../core/profile_photo.dart';
 import '../core/published_updates.dart';
@@ -74,7 +76,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  bool timetableLoading=false;
  int _timetableLoad=0;
  Future<void> _workspace(String scope,{Map<String,dynamic>? bootstrapRemote})async{final request=++_workspaceLoad,generation=api.sessionGeneration;final next=StudentWorkspace(scope,api:api);await next.load(bootstrapRemote:bootstrapRemote);if(mounted&&request==_workspaceLoad&&generation==api.sessionGeneration){setState(()=>workspace=next);await _refreshTimetable();}}
- void _courses()=>pushNu(context,MyCoursesPage(workspace:workspace,openResource:(id,label)=>_service({'id':id,'label':label}))).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
+ void _courses()=>pushNu(context,MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label}))).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
  void _setup()=>pushNu(context,StudentSetup(workspace:workspace)).then((_) {if(mounted)setState((){});});
  void _saved()=>pushNu(context,NativeSavedResourcesPage(api:api,userId:profile?['id']?.toString(),onOpen:(item){
   final code='${item['course_code']??''}'.replaceAll(' ','').toUpperCase();
@@ -155,9 +157,34 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  void _refreshNotifications()=>unawaited(_published.refresh());
  bool _handleNotificationTap(){
-  if(!mounted||!NotificationService.takeInboxOpen())return false;
-  unawaited(_openNotifications());
+  if(!mounted)return false;
+  final destination=NotificationService.takeDestination();
+  if(destination==null)return false;
+  unawaited(_openPushDestination(destination));
   return true;
+ }
+ Future<void> _openPushDestination(NotificationDestination destination)async{
+  switch(destination.page){
+   case NotificationPage.inbox:
+    await _openNotifications();
+   case NotificationPage.article:
+    try{
+     final source=destination.source;
+     final article=unpack(await api.getJson('/posts/$source/${destination.articleId}'));
+     if(!mounted)return;
+     _openArticle({...article,'category':source});
+    }catch(_){
+     if(mounted)await _openNotifications();
+    }
+   case NotificationPage.calendar:
+    _service({'id':'calendar','label':'Academic Calendar'});
+   case NotificationPage.timetable:
+    _service({'id':'personalized-timetable','label':'Personalised Timetable'});
+   case NotificationPage.tmaArchive:
+    _service({'id':'tma-archive','label':'TMA Archive'});
+   case NotificationPage.studyHub:
+    _service({'id':'study-hub','label':'Study Hub'});
+  }
  }
  @override void dispose(){
   WidgetsBinding.instance.removeObserver(this);
@@ -184,7 +211,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final request=++_timetableLoad,targetWorkspace=workspace;
   if(workspace.courses.isEmpty){if(mounted)setState((){timetable=null;timetableError=null;timetableLoading=false;});return;}
   if(mounted)setState(()=>timetableLoading=true);
-  try{final value=await TimetableSnapshot.fetch(api,List<String>.from(targetWorkspace.courses),faculty:targetWorkspace.details['Faculty']);if(mounted&&request==_timetableLoad&&identical(workspace,targetWorkspace))setState((){timetable=value;timetableError=null;});}
+  try{final value=await TimetableSnapshot.fetch(api,List<String>.from(targetWorkspace.courses),faculty:targetWorkspace.details['Faculty'],programme:targetWorkspace.details['Programme']);if(mounted&&request==_timetableLoad&&identical(workspace,targetWorkspace))setState((){timetable=value;timetableError=null;});}
   catch(e){if(mounted&&request==_timetableLoad&&identical(workspace,targetWorkspace))setState(()=>timetableError=e);}
   finally{if(mounted&&request==_timetableLoad&&identical(workspace,targetWorkspace))setState(()=>timetableLoading=false);}
  }
@@ -199,7 +226,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final rows=records(jsonDecode(await (widget.serviceBundle??rootBundle).loadString('assets/data/services.json')));
   List<Map<String,dynamic>> appDirectory(List<Map<String,dynamic>> entries)=>[
    for(final service in entries)
-    if(!const {'quizly','pas-status'}.contains(service['id']))
+    if(service['id']!='quizly'&&!isPasService(service['id']))
      service['id']=='course-summary'?{...service,'label':'Smart Course Summary'}:service,
   ];
   if(mounted)setState(()=>services=appDirectory(rows));
@@ -313,7 +340,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      if(!_glass)Navigator.pop(context);
      _openWallet();
    }),
-   StudentRoute.timetable=>NativeTimetable(api:api,scope:workspace.scope,faculty:workspace.details['Faculty'],matric:profile?['matric_number'] as String?,courses:List<String>.from(workspace.courses),onManageCourses:(){Navigator.of(context).pop();_courses();}),
+   StudentRoute.timetable=>NativeTimetable(api:api,scope:workspace.scope,faculty:workspace.details['Faculty'],programme:workspace.details['Programme'],matric:profile?['matric_number'] as String?,courses:List<String>.from(workspace.courses),onManageCourses:(){Navigator.of(context).pop();_courses();}),
    StudentRoute.calendar=>NativeCalendar(api),StudentRoute.fees=>NativeFees(api),
    StudentRoute.pastQuestions=>NativePastQuestions(api:api,courses:List<String>.from(workspace.courses)),
    StudentRoute.tmaArchive=>NativePastQuestions(api:api,kind:ArchiveKind.tma,
@@ -493,9 +520,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
       if(enabled.containsKey(item.$1)||studentRoute(item.$1)!=null)
         {...?enabled[item.$1],'id':item.$1,'label':item.$2}],compact:true),
     const SizedBox(height:12),
-    GlassRow(icon:Icons.edit_note_rounded,title:popTitle,subtitle:'Pen-on-Paper · 300 level and above',
+    GlassRow(icon:Icons.edit_note_rounded,title:popTitle,subtitle:'Written practice for POP courses',
       onTap:()=>_service({'id':'pop-practice','label':popTitle})),
-    GlassRow(icon:Icons.event_outlined,title:'Next examination',subtitle:_nextExamSubtitle,
+    GlassRow(icon:Icons.event_outlined,title:'Next timetable entry',subtitle:_nextExamSubtitle,
       onTap:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'})),
     GlassRow(icon:Icons.school_outlined,title:'My Courses',subtitle:'${workspace.courses.length} registered courses',onTap:_courses),
     if(workspace.details.isEmpty)NuPanel(padding:0,child:_row('Set up your student details','Programme, level and study centre',Icons.badge_outlined,_setup)),

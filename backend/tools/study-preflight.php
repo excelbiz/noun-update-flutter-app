@@ -29,7 +29,6 @@ function probe(string $label, Closure $check): void {
 require_once $root.'/nu-mobile/core.php';
 require_once $root.'/nu-mobile/pop-practice/cache.php';
 probe('POP '.$course, static function() use ($root,$course): string {
-    if (!NuWebsitePopBank::eligible($course)) return 'classified as e-exam by the website';
     $bank=NuWebsitePopBank::connect($root);
     $ready=[];
     foreach (['easy','moderate','hard'] as $difficulty) {

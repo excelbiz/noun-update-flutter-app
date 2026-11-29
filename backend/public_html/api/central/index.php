@@ -93,7 +93,7 @@ try {
     header_remove('Set-Cookie');
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
-    if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9-]{2,80}))?$#D',$route,$paper)) {
+    if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper)) {
         require_once $root.'/nu-mobile/core.php';
         require_once $root.'/nu-mobile/pop-practice/cache.php';
         try {
@@ -108,7 +108,7 @@ try {
             failure(503,'POP_BANK_SETUP','The website POP question bank is temporarily unavailable.');
         }
     }
-    if ($method==='POST' && preg_match('#^/pop-bank/([a-z0-9-]{2,80})/grade$#D',$route,$paper)) {
+    if ($method==='POST' && preg_match('#^/pop-bank/([a-z0-9_-]{2,80})/grade$#D',$route,$paper)) {
         require_once $root.'/nu-mobile/core.php';
         require_once $root.'/nu-mobile/pop-practice/grading.php';
         try {

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/academic_period.dart';
+import '../core/assessments.dart';
+import '../core/mobile_content.dart';
 import '../core/api_client.dart';
 import '../core/saved_resource_store.dart';
 import '../widgets/native_ui.dart';
@@ -10,6 +12,8 @@ import '../core/green_glass.dart';
 import '../core/study_state_store.dart';
 import 'native_tools.dart';
 import 'native_past_questions.dart';
+import 'native_mock.dart';
+import 'native_pop_practice.dart';
 
 class StudentWorkspace extends ChangeNotifier {
   StudentWorkspace(this.scope,{ApiClient? api}):api=api??ApiClient();
@@ -67,7 +71,7 @@ class StudentWorkspace extends ChangeNotifier {
     conflict=null;
     details=Map<String,String>.from(remote['details'] as Map? ?? const {});
     courses=List<String>.from(remote['courses'] as List? ?? const []);
-    pins=Set<String>.from(remote['pins'] as List? ?? const []);
+    pins=Set<String>.from(remote['pins'] as List? ?? const []).where((id)=>!isPasService(id)).toSet();
     revision=(remote['revision'] as num?)?.toInt()??0;
     dirty=false;
   }
@@ -133,7 +137,7 @@ class StudentWorkspace extends ChangeNotifier {
         final d=jsonDecode(raw) as Map;
         details=Map<String,String>.from(d['details'] as Map? ?? const {});
         courses=List<String>.from(d['courses'] as List? ?? const []);
-        pins=Set<String>.from(d['pins'] as List? ?? const []);
+        pins=Set<String>.from(d['pins'] as List? ?? const []).where((id)=>!isPasService(id)).toSet();
         revision=(d['revision'] as num?)?.toInt()??0;
         dirty=d['dirty'] is bool?d['dirty'] as bool:canSync;
       }
@@ -193,9 +197,10 @@ class _StudentSetupState extends State<StudentSetup> {
 }
 
 class MyCoursesPage extends StatefulWidget {
-  const MyCoursesPage({super.key,required this.workspace,required this.openResource});
+  const MyCoursesPage({super.key,required this.workspace,required this.openResource,this.onSignIn});
   final StudentWorkspace workspace;
   final void Function(String id,String label) openResource;
+  final Future<String?> Function()? onSignIn;
   @override State<MyCoursesPage> createState()=>_MyCoursesPageState();
 }
 class _MyCoursesPageState extends State<MyCoursesPage>{
@@ -211,6 +216,28 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
  final _checked=<String>{};
  final _titles=<String,String>{};
  final _titleRequested=<String>{};
+ AssessmentSnapshot? _assessments;
+ bool _assessmentsLoading=false;
+ int _assessmentRequest=0;
+
+ Future<void> _loadAssessments() async {
+  final request=++_assessmentRequest;
+  final list=List<String>.of(widget.workspace.courses);
+  setState((){_assessments=null;_assessmentsLoading=list.isNotEmpty;});
+  if(list.isEmpty)return;
+  try{
+   final data=await AssessmentSnapshot.fetch(widget.workspace.api,list,
+     programme:widget.workspace.details['Programme'],faculty:widget.workspace.details['Faculty']);
+   if(mounted&&request==_assessmentRequest)setState(()=>_assessments=data);
+  }catch(_){/* The workspace is still usable while academic data is unavailable. */}
+  finally{if(mounted&&request==_assessmentRequest)setState(()=>_assessmentsLoading=false);}
+ }
+
+ String _courseSubtitle(String course){
+  final components=_assessments?.forCourse(course)??const <AssessmentComponent>[];
+  return [_titles[course]??'Course materials and study tools',
+    ...components.map((component)=>component.label)].join(' · ');
+ }
  Future<void> _loadTitles() async {
   final codes=widget.workspace.courses.take(12).where(_titleRequested.add).toList();
   for(var i=0;i<codes.length;i+=3) {
@@ -218,7 +245,7 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
    await Future.wait(codes.skip(i).take(3).map((c)async{
     try{
      final result=unpack(await widget.workspace.api.getJson('/materials?q=${Uri.encodeQueryComponent(c)}'));
-     final match=records(result['items']).where((r)=>'${r['course_code']}'.trim().toUpperCase()==c).firstOrNull;
+     final match=records(result['items']).where((r)=>exactCourseCode(r['course_code'])==c).firstOrNull;
      final title='${match?['title']??''}'.trim();
      if(mounted&&title.isNotEmpty)setState(()=>_titles[c]=title);
     }catch(_){/* The registered list also works offline. */}
@@ -246,8 +273,8 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   finally{if(mounted){setState(()=>libraryLoading=false);if(query!=search&&section=='All Courses')searchLibrary();}}
  }
  void addCourse(){
-  final c=code.text.replaceAll(' ','').toUpperCase();
-  if(!RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(c)){setState(()=>error='Enter a course code such as CIT411.');return;}
+  final c=exactCourseCode(code.text);
+  if(c==null){setState(()=>error='Enter a course code such as CIT411.');return;}
   if(widget.workspace.courses.contains(c)){setState(()=>error='This course is already saved.');return;}
   update([...widget.workspace.courses,c]);
  }
@@ -260,7 +287,8 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
  }
  void glassHub(String course)=>pushNu(context,GlassCourseOverview(api:widget.workspace.api,code:course,userId:studentId,
     programme:widget.workspace.details['Programme'],faculty:widget.workspace.details['Faculty'],
-    openResource:widget.openResource)).then((_){if(mounted)loadProgress(refresh:true);});
+    assessments:_assessments?.forCourse(course)??const [],onSignIn:widget.onSignIn,
+    openResource:widget.openResource)).then((_){if(mounted){loadProgress(refresh:true);_loadAssessments();}});
  Widget glassCourses(BuildContext context){
   final items=widget.workspace.courses.where((c)=>'$c ${_titles[c]??''}'.toLowerCase().contains(query.toLowerCase())&&
     (section!='Favourites'||saved.contains(bookmarkKey(c)))).toList();
@@ -285,7 +313,7 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
       if(items.isEmpty)NuPanel(child:Text(section=='Favourites'?'Use the bookmark beside a registered course to add it here.':
         query.isEmpty?'Add your registered courses to build your study list.':'No registered course matches this search.')),
       for(final c in items)GlassRow(icon:Icons.menu_book_rounded,title:c,
-        subtitle:_titles[c]??'Course materials and study tools',compact:true,progress:progress[c],
+        subtitle:_courseSubtitle(c),compact:true,progress:progress[c],
         onTap:()=>glassHub(c),end:Row(mainAxisSize:MainAxisSize.min,children:[
           if(progress[c]!=null&&MediaQuery.textScalerOf(context).scale(12)<=15)GlassProgress(value:progress[c]!),
           PopupMenuButton<String>(tooltip:'Options for $c',
@@ -296,6 +324,9 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
           ]),
         ])),
       if(section=='Registered')...[
+        if(_assessmentsLoading)const LinearProgressIndicator(),
+        if(items.isNotEmpty&&!_assessmentsLoading&&_assessments==null)
+          TextButton.icon(onPressed:_loadAssessments,icon:const Icon(Icons.refresh),label:const Text('Check assessment formats')),
         const NuTitle('Add a course'),
         TextField(controller:code,textCapitalization:TextCapitalization.characters,onSubmitted:(_){if(!saving)addCourse();},
           decoration:InputDecoration(labelText:'Course code',hintText:'For example, CIT411',errorText:error)),
@@ -306,7 +337,7 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   ]);
  }
 
- @override void initState(){super.initState();saved=SavedResourceStore(api:widget.workspace.api,userId:widget.workspace.canSync?widget.workspace.scope:null);_loadBookmarks();}
+ @override void initState(){super.initState();saved=SavedResourceStore(api:widget.workspace.api,userId:widget.workspace.canSync?widget.workspace.scope:null);_loadBookmarks();_loadAssessments();}
  @override void dispose(){code.dispose();super.dispose();}
  String bookmarkKey(String course)=>'course:$course';
  Future<void> _loadBookmarks()async{await saved.load();if(mounted)setState(()=>bookmarksReady=true);}
@@ -326,38 +357,44 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
     nuMessage(context,!wasSaved?(pending?'Course saved on this device. Account sync is pending.':'Course saved to your resources.'):'Course removed from saved resources.');
   }
  }
- Future<void> update(List<String> next) async {if(saving)return;setState(()=>saving=true);final old=List<String>.from(widget.workspace.courses);widget.workspace.courses=next;try{await widget.workspace.save();code.clear();if(mounted){setState(()=>error=null);if(glass)loadProgress();}}catch(_){widget.workspace.courses=old;if(mounted)setState(()=>error='Could not save your courses. Try again.');}finally{if(mounted)setState(()=>saving=false);}}
+ Future<void> update(List<String> next) async {if(saving)return;setState(()=>saving=true);final old=List<String>.from(widget.workspace.courses);widget.workspace.courses=next;try{await widget.workspace.save();code.clear();if(mounted){setState(()=>error=null);if(glass){loadProgress();_loadTitles();}_loadAssessments();}}catch(_){widget.workspace.courses=old;if(mounted)setState(()=>error='Could not save your courses. Try again.');}finally{if(mounted)setState(()=>saving=false);}}
  void hub(String course)=>pushNu(context,NuPage(title:course,child:ListView(padding:const EdgeInsets.all(20),children:[
   NuTitle('$course Course Hub',subtitle:'Your resources, together.',trailing:IconButton(tooltip:saved.contains(bookmarkKey(course))?'Remove saved course':'Save course hub',onPressed:bookmarksReady?()=>toggleBookmark(course):null,icon:Icon(saved.contains(bookmarkKey(course))?Icons.bookmark_rounded:Icons.bookmark_border_rounded))),
-  const NuPanel(child:Text('Exam date and assessment classification are awaiting confirmation.')),
-  for(final item in [('courses','Course Material'),('course-summary','Smart Course Summary'),('exam-summary','Exam Summary'),('past-questions','Past Questions'),('mock','Mock Examination'),('study-hub','Study Hub')])NuPanel(padding:0,child:ListTile(title:Text(item.$2),subtitle:Text('Open the library and search $course'),leading:const Icon(Icons.menu_book_outlined),trailing:const Icon(Icons.chevron_right),onTap:()=>widget.openResource(item.$1,item.$2))),
+  AssessmentPreparation(api:widget.workspace.api,course:course,signedIn:studentId!=null,scope:widget.workspace.scope,
+    components:_assessments?.forCourse(course)??const [],onSignIn:widget.onSignIn),
+  for(final item in [('courses','Course Material'),('course-summary','Smart Course Summary'),('exam-summary','Exam Summary'),('past-questions','Past Questions'),('study-hub','Study Hub')])NuPanel(padding:0,child:ListTile(title:Text(item.$2),subtitle:Text('Open the library and search $course'),leading:const Icon(Icons.menu_book_outlined),trailing:const Icon(Icons.chevron_right),onTap:()=>widget.openResource(item.$1,item.$2))),
  ])));
  @override Widget build(BuildContext context)=>NuPage(title:'My Courses',child:ListenableBuilder(listenable:widget.workspace,builder:(context,_)=>glass?glassCourses(context):ListView(padding:const EdgeInsets.all(20),children:[
   const NuTitle('Your semester starts here',subtitle:'Keep your registered courses in one place.'),
   WorkspaceConflictNotice(workspace:widget.workspace),
   Text(widget.workspace.canSync?'Your courses work offline and synchronise with your account across devices.${widget.workspace.syncPending?' Changes are waiting to sync.':''}':'This course list is saved on this device. Sign in to synchronise it across devices.'),const SizedBox(height:16),
   TextField(controller:code,textCapitalization:TextCapitalization.characters,decoration:InputDecoration(labelText:'Course code',hintText:'For example, CIT411',errorText:error)),const SizedBox(height:10),
-  FilledButton.icon(onPressed:saving?null:(){final c=code.text.replaceAll(' ','').toUpperCase();if(!RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(c)){setState(()=>error='Enter a course code such as CIT411.');return;}if(widget.workspace.courses.contains(c)){setState(()=>error='This course is already saved.');return;}update([...widget.workspace.courses,c]);},icon:const Icon(Icons.add),label:const Text('Add course')),
+  FilledButton.icon(onPressed:saving?null:addCourse,icon:const Icon(Icons.add),label:const Text('Add course')),
   const SizedBox(height:20),if(widget.workspace.courses.isEmpty)const NuPanel(child:Text('No courses added yet. Add your first registered course above.')),
-  for(final c in widget.workspace.courses)NuPanel(padding:0,child:ListTile(title:Text(c),subtitle:Text(saved.contains(bookmarkKey(c))?'Saved course hub':'Open Course Hub'),onTap:()=>hub(c),leading:const Icon(Icons.school_outlined),trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:saved.contains(bookmarkKey(c))?'Remove saved course':'Save course hub',onPressed:bookmarksReady?()=>toggleBookmark(c):null,icon:Icon(saved.contains(bookmarkKey(c))?Icons.bookmark_rounded:Icons.bookmark_border_rounded)),IconButton(tooltip:'Remove $c',onPressed:saving?null:() async {final yes=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:Text('Remove $c?'),content:const Text('This removes it from your saved course list on synchronised devices too.'),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Remove'))]));if(yes==true)await update(widget.workspace.courses.where((v)=>v!=c).toList());},icon:const Icon(Icons.close))]))),
+  for(final c in widget.workspace.courses)NuPanel(padding:0,child:ListTile(title:Text(c),onTap:()=>hub(c),subtitle:Text(_courseSubtitle(c)),leading:const Icon(Icons.school_outlined),trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:saved.contains(bookmarkKey(c))?'Remove saved course':'Save course hub',onPressed:bookmarksReady?()=>toggleBookmark(c):null,icon:Icon(saved.contains(bookmarkKey(c))?Icons.bookmark_rounded:Icons.bookmark_border_rounded)),IconButton(tooltip:'Remove $c',onPressed:saving?null:() async {final yes=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:Text('Remove $c?'),content:const Text('This removes it from your saved course list on synchronised devices too.'),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Remove'))]));if(yes==true)await update(widget.workspace.courses.where((v)=>v!=c).toList());},icon:const Icon(Icons.close))]))),
  ])));
 }
 
 class GlassCourseOverview extends StatefulWidget {
-  const GlassCourseOverview({super.key,required this.api,required this.code,required this.openResource,this.userId,this.programme,this.faculty});
+  const GlassCourseOverview({super.key,required this.api,required this.code,required this.openResource,this.userId,this.programme,this.faculty,this.assessments=const [],this.onSignIn});
   final ApiClient api;
   final String code;
   final String? userId,programme,faculty;
+  final List<AssessmentComponent> assessments;
+  final Future<String?> Function()? onSignIn;
   final void Function(String id,String label) openResource;
   @override State<GlassCourseOverview> createState()=>_GlassCourseOverviewState();
 }
 class _GlassCourseOverviewState extends State<GlassCourseOverview>{
   String tab='Overview';
+  String get scope=>widget.userId??'guest';
+  bool get supportsLegacyStudy=>RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(widget.code);
   late Future<Map<String,dynamic>?> material=fetch();
   Future<Map<String,dynamic>?> fetch()async{
     final data=unpack(await widget.api.getJson('/materials?q=${Uri.encodeQueryComponent(widget.code)}'));
+    final requested=exactCourseCode(widget.code);
     for(final row in records(data['items'])){
-      if('${row['course_code']}'.replaceAll(' ','').toUpperCase()==widget.code.toUpperCase())return row;
+      if(requested!=null&&exactCourseCode(row['course_code'])==requested)return row;
     }
     return null;
   }
@@ -382,25 +419,60 @@ class _GlassCourseOverviewState extends State<GlassCourseOverview>{
           if(row?['units']!=null)GlassRow(icon:Icons.format_list_numbered_rounded,title:'Units',subtitle:'${row!['units']}',compact:true),
           if(widget.programme?.trim().isNotEmpty==true)GlassRow(icon:Icons.school_outlined,title:'Programme',subtitle:widget.programme,compact:true),
           if(widget.faculty?.trim().isNotEmpty==true)GlassRow(icon:Icons.account_balance_outlined,title:'Faculty',subtitle:widget.faculty,compact:true),
+          if(widget.assessments.isNotEmpty)
+            AssessmentPreparation(api:widget.api,course:widget.code,signedIn:widget.userId!=null,
+              scope:scope,components:widget.assessments,onSignIn:widget.onSignIn),
           const SizedBox(height:8),GlassAction(label:'View Course Materials',icon:Icons.menu_book_outlined,onPressed:()=>setState(()=>tab='Materials')),
         ]else if(tab=='Materials')...[
           if(row!=null&&int.tryParse('${row['id']}')!=null)...[
             GlassRow(icon:Icons.picture_as_pdf_outlined,title:'Main course material',subtitle:'PDF · open in native reader',
               tone:nuRed,compact:true,onTap:()=>openPdf(row)),
-            GlassRow(icon:Icons.edit_note_rounded,title:'Study units and notes',onTap:()=>pushNu(context,
+            if(supportsLegacyStudy)GlassRow(icon:Icons.edit_note_rounded,title:'Study units and notes',onTap:()=>pushNu(context,
               NativeStudy(api:widget.api,row:row,userId:widget.userId))),
             GlassAction(label:'Open in Reader',icon:Icons.menu_book_rounded,onPressed:()=>openPdf(row)),
           ]else if(result.connectionState==ConnectionState.done&&!result.hasError)
             const NuPanel(child:Text('There is no matched PDF in the course library yet.')),
         ]else if(tab=='Summary')...[
-          GlassRow(icon:Icons.auto_stories_outlined,title:'Smart Course Summary',subtitle:'Review key concepts by unit',
+          if(supportsLegacyStudy)GlassRow(icon:Icons.auto_stories_outlined,title:'Smart Course Summary',subtitle:'Review key concepts by unit',
             onTap:()=>pushNu(context,NativeSummary(api:widget.api,code:widget.code,signedIn:widget.userId!=null,userId:widget.userId))),
+          if(!supportsLegacyStudy)
+            const NuPanel(child:Text('A Smart Course Summary for this exact variant is not available yet.')),
           GlassRow(icon:Icons.description_outlined,title:'Exam Summary',subtitle:'Open the exam revision catalogue',
             onTap:()=>widget.openResource('exam-summary','Exam Summary')),
         ]else
           GlassRow(icon:Icons.assignment_outlined,title:'Past Questions',onTap:()=>pushNu(context,NativePastQuestions(api:widget.api,course:widget.code))),
       ]);
     }));
+}
+
+class AssessmentPreparation extends StatelessWidget {
+ const AssessmentPreparation({super.key,required this.api,required this.course,required this.signedIn,
+   required this.scope,required this.components,this.onSignIn});
+ final ApiClient api;
+ final String course,scope;
+ final bool signedIn;
+ final List<AssessmentComponent> components;
+ final Future<String?> Function()? onSignIn;
+
+ @override Widget build(BuildContext context)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+  const NuTitle('Assessment preparation'),
+  if(components.isEmpty)const NuPanel(child:Text('Assessment classifications are unavailable right now.')),
+  for(final component in components)
+    GlassRow(
+      icon:component.format=='e_exam'?Icons.computer_outlined:
+        component.format=='pop'?Icons.edit_note_rounded:Icons.assignment_outlined,
+      title:component.label,subtitle:component.statusLabel,compact:true,
+      onTap:component.offersPractice?()=>_openPractice(context,component.format):null),
+ ]);
+
+ void _openPractice(BuildContext context,String format){
+  if(format=='e_exam'){
+   pushNu(context,NativeMockSetup(api:api,signedIn:signedIn,initialCourse:course,
+     onLogin:()async=>await onSignIn?.call()!=null));
+  }else if(format=='pop'){
+   pushNu(context,NativePopPractice(api:api,scope:scope,initialCourse:course,onSignIn:onSignIn));
+  }
+ }
 }
 
 class WorkspaceConflictNotice extends StatelessWidget {

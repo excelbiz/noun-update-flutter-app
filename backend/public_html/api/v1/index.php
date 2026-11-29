@@ -79,14 +79,61 @@ try {
             nu_send(nu_posts($content,$nuConfig,$m[1],(int)($_GET['page']??1),isset($m[2])?(int)$m[2]:null));
         }
     }
+    if($method==='GET'&&$path==='/academic/assessments'){
+        if(($nuConfig['academic_classification_enabled']??false)!==true)
+            throw new NuFailure(503,'ACADEMIC_CLASSIFICATION_SETUP','Assessment classifications are not available yet.');
+        try{
+            $raw=$_GET['courses']??'';
+            if(!is_string($raw)||strlen($raw)>2200)throw new InvalidArgumentException('Send up to 60 exact course codes.');
+            $codes=[];
+            foreach(explode(',',$raw) as $value){
+                $code=nu_exact_course_code($value);
+                if($code===null)throw new InvalidArgumentException('Use valid course codes such as CIT411.');
+                $codes[$code]=true;
+            }
+            if(count($codes)>60)throw new InvalidArgumentException('Check at most 60 courses at a time.');
+            $semester=NuAssessmentClassifier::semester($_GET['semester']??$nuConfig['academic_timetable_semester']??'');
+            $programme=NuAssessmentClassifier::context($_GET['programme']??'');
+            $faculty=NuAssessmentClassifier::context($_GET['faculty']??'');
+        }catch(InvalidArgumentException $e){
+            throw new NuFailure(422,'INVALID_ACADEMIC_CONTEXT',$e->getMessage());
+        }
+        try{
+            $rules=new NuAcademicRulebook(nu_connect($nuConfig['content_db']));
+            nu_send($rules->lookup(array_keys($codes),$semester,$programme,$faculty));
+        }catch(Throwable $e){
+            error_log('[MOBILE ACADEMICS] Lookup unavailable: '.get_class($e));
+            throw new NuFailure(503,'ACADEMIC_CLASSIFICATION_SETUP','Assessment classifications are temporarily unavailable.');
+        }
+    }
     if (($method==='GET'&&in_array($path,['/fees/options','/timetable','/timetable/general'],true))
         ||($method==='POST'&&$path==='/fees/calculate')) {
         $content=nu_connect($nuConfig['content_db']);
         if($path==='/fees/options')nu_send(nu_fee_options($content));
         if($path==='/fees/calculate')nu_send(nu_fees($content,nu_body()));
+        $rules=null;
+        if(($nuConfig['academic_classification_enabled']??false)===true){
+            try{
+                $rules=new NuAcademicRulebook($content);
+                $rules->active();
+            }catch(Throwable $e){
+                $rules=null;
+                error_log('[MOBILE ACADEMICS] Timetable labels unavailable: '.get_class($e));
+            }
+        }
+        try{
+            $semester=NuAssessmentClassifier::semester($nuConfig['academic_timetable_semester']??'');
+            $faculty=NuAssessmentClassifier::context($_GET['faculty']??'');
+            $programme=NuAssessmentClassifier::context($_GET['programme']??'');
+        }catch(InvalidArgumentException $e){
+            throw new NuFailure(422,'INVALID_ACADEMIC_CONTEXT',$e->getMessage());
+        }
         $query=is_string($_GET['q']??null)?$_GET['q']:'';
-        if($path==='/timetable/general')nu_send(nu_general_timetable($content,$query,(int)($_GET['page']??1)));
-        nu_send(nu_timetable($content,(string)($_GET['courses']??''),is_string($_GET['faculty']??null)?$_GET['faculty']:''));
+        if($path==='/timetable/general')nu_send(nu_general_timetable($content,$query,(int)($_GET['page']??1),$rules,$semester));
+        $raw=$_GET['courses']??'';
+        if(!is_string($raw)||strlen($raw)>2200)throw new NuFailure(422,'INVALID_COURSE','Send up to 60 exact course codes.');
+        nu_send(nu_timetable($content,$raw,$faculty,null,$rules,$programme,$semester,
+            ($nuConfig['academic_timetable_legacy_batch_aliases']??true)===true));
     }
     if($method==='GET'&&preg_match('#^/study/([A-Z]{2,5}[0-9]{3})$#D',$path,$m)){
         $source=nu_connect($nuConfig['summary_db']??$nuConfig['wallet_db']);

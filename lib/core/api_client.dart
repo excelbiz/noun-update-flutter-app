@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'app_config.dart';
 import 'archive_catalogue.dart';
+import 'mobile_content.dart';
 import 'website_statuses.dart';
 
 class ApiException implements Exception {
@@ -140,7 +141,7 @@ class ApiClient {
     // where URL rewriting is disabled.
     if(route.path=='/project-writer'||route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
       ||route.path=='/past-questions'||route.path=='/past-questions/pdf'
-      ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')){
+      ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')||route.path=='/academic/assessments'){
       return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
     }
     return Uri.parse('${AppConfig.apiBaseUrl}$path');
@@ -169,7 +170,21 @@ class ApiClient {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       response = await _client.get(_uri(path), headers: await _headers(path)).timeout(const Duration(seconds: 20));
     }
-    return _decode(response);
+    final result = _decode(response);
+    if (!path.startsWith('/posts/')) return result;
+    final data = result['data'];
+    if (data is! Map) return result;
+    final items = data['items'];
+    if (items is List) {
+      return {...result, 'data': {...data, 'items': [
+        for (final item in items)
+          if (item is Map && !isPasAnnouncement(item['title'])) item,
+      ]}};
+    }
+    if (isPasAnnouncement(data['title'])) {
+      throw const ApiException('This article is unavailable.', statusCode: 404);
+    }
+    return result;
   }
 
   Future<Map<String, dynamic>> postJson(
@@ -375,14 +390,14 @@ class ApiClient {
   }
 
   Future<Map<String, String>> _headers(String path) async {
-    final token = await _sessionStore.readAccessToken();
+    final token = _central(path) ? await _sessionStore.readAccessToken() : null;
     return {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.12',
-      if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      'X-App-Version': '0.10.13',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }
 

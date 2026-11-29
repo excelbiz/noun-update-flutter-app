@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
+import '../core/assessments.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/glass_components.dart';
 import '../core/green_glass.dart';
@@ -17,6 +18,9 @@ class TimetableEntry {
     required this.examType,
     required this.examDateTime,
     required this.isPast,
+    this.format,
+    this.classificationStatus,
+    this.registeredCourseCode,
   });
 
   final String courseCode;
@@ -27,6 +31,19 @@ class TimetableEntry {
   final String examType;
   final DateTime? examDateTime;
   final bool isPast;
+  final String? format, classificationStatus;
+  final String? registeredCourseCode;
+
+  String get formatLabel => classificationStatus=='conflict' ? 'Format under review'
+      : format!=null ? assessmentLabel(format!) : 'Format pending verification';
+
+  TimetableFormat? get category => switch(format) {
+    'e_exam' => TimetableFormat.eExam,
+    'pop' => TimetableFormat.pop,
+    'laboratory_practical' || 'computer_practical' || 'field_practical' || 'clinical_practical' => TimetableFormat.practical,
+    null || 'pending' => null,
+    _ => TimetableFormat.other,
+  };
 
   factory TimetableEntry.fromJson(Map<String,dynamic> row)=>TimetableEntry(
     courseCode:'${row['course_code']??''}',
@@ -37,7 +54,21 @@ class TimetableEntry {
     examType:'${row['exam_type']??''}',
     examDateTime:DateTime.tryParse('${row['exam_datetime']??''}'),
     isPast:row['is_past']==true,
+    format:row['assessment_format'] as String?,
+    classificationStatus:row['classification_status'] as String?,
+    registeredCourseCode:row['registered_course_code'] as String?,
   );
+}
+
+enum TimetableFormat {
+  all('All assessments'),
+  eExam('E-Examinations'),
+  pop('POP examinations'),
+  practical('Practicals'),
+  other('Other assessments');
+
+  const TimetableFormat(this.label);
+  final String label;
 }
 
 class TimetableSnapshot {
@@ -61,18 +92,31 @@ class TimetableSnapshot {
   final String? facultyId,batch;
   final List<String> batchUnresolved;
 
+  List<Set<String>> get sameStartCourses {
+    final times=<DateTime,Set<String>>{};
+    for(final item in items){
+      final start=item.examDateTime;
+      if(start==null||item.isPast)continue;
+      (times[start.toUtc()]??=<String>{}).add(item.registeredCourseCode??item.courseCode);
+    }
+    return times.values.where((courses)=>courses.length>1).toList(growable:false);
+  }
+
   Map<String,dynamic> toJson()=> {
     'current_period':currentPeriod,'source_period':sourcePeriod,'period_mismatch':periodMismatch,
     'items':items.map((item)=>{'course_code':item.courseCode,'course_title':item.courseTitle,'day':item.day,
       'date':item.date,'time':item.time,'exam_type':item.examType,
-      'exam_datetime':item.examDateTime?.toIso8601String(),'is_past':item.isPast}).toList(),
+      'exam_datetime':item.examDateTime?.toIso8601String(),'is_past':item.isPast,
+      'assessment_format':item.format,'classification_status':item.classificationStatus,
+      'registered_course_code':item.registeredCourseCode}).toList(),
     'missing_courses':missingCourses,'faculty_options':facultyOptions,'faculty_id':facultyId,
     'exam_batch':batch,'batch_unresolved_courses':batchUnresolved,
   };
 
-  static Future<TimetableSnapshot> fetch(ApiClient api,List<String> courses,{String? faculty})async{
+  static Future<TimetableSnapshot> fetch(ApiClient api,List<String> courses,{String? faculty,String? programme})async{
     if(courses.isEmpty)return const TimetableSnapshot(currentPeriod:'',sourcePeriod:null,periodMismatch:false,items:[],missingCourses:[],nextExam:null);
-    final query=Uri(queryParameters:{'courses':courses.join(','),if(faculty!=null&&faculty.trim().isNotEmpty)'faculty':faculty}).query;
+    final query=Uri(queryParameters:{'courses':courses.join(','),if(faculty!=null&&faculty.trim().isNotEmpty)'faculty':faculty,
+      if(programme!=null&&programme.trim().isNotEmpty)'programme':programme}).query;
     final response=await api.getJson('/timetable?$query');
     return fromJson(unpack(response));
   }
@@ -99,23 +143,24 @@ class TimetableSnapshot {
       if(items.isEmpty)return 'No verified timetable record is available for your registered courses yet.';
       return 'No upcoming exam remains in the currently imported timetable.';
     }
-    return '${exam.courseCode} · ${exam.date} · ${exam.time}';
+    return '${exam.courseCode} · ${exam.date} · ${exam.time} · general timetable';
   }
 }
 
 class NativeTimetable extends StatefulWidget {
-  const NativeTimetable({super.key,required this.api,required this.courses,required this.onManageCourses,this.scope='guest',this.faculty,this.matric});
+  const NativeTimetable({super.key,required this.api,required this.courses,required this.onManageCourses,this.scope='guest',this.faculty,this.matric,this.programme});
   final ApiClient api;
   final List<String> courses;
   final VoidCallback onManageCourses;
   final String scope;
-  final String? faculty,matric;
+  final String? faculty,matric,programme;
   @override State<NativeTimetable> createState()=>_NativeTimetableState();
 }
 
 class _NativeTimetableState extends State<NativeTimetable>{
   late Future<(TimetableSnapshot,DateTime?)> future;
   bool saving=false,pastOnly=false,general=false;
+  TimetableFormat format=TimetableFormat.all;
   late String? faculty=widget.faculty;
   String get _cacheKey=>'nu-timetable-v1-${widget.scope}';
   String get _courseKey=>([...widget.courses]..sort()).join(',');
@@ -125,7 +170,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
       final saved=(await SharedPreferences.getInstance()).getString(_cacheKey);
       if(saved!=null){
         final stored=jsonDecode(saved) as Map;
-        if(stored['courses']==_courseKey&&stored['profile_faculty']==widget.faculty&&stored['faculty'] is String){
+        if(stored['courses']==_courseKey&&stored['profile_faculty']==widget.faculty&&stored['programme']==widget.programme&&stored['faculty'] is String){
           faculty=stored['faculty'] as String;
         }
       }
@@ -134,13 +179,13 @@ class _NativeTimetableState extends State<NativeTimetable>{
   }
   void reload()=>setState((){future=_fetch();});
   Future<(TimetableSnapshot,DateTime?)> _fetch()async{
-    try{return (await TimetableSnapshot.fetch(widget.api,widget.courses,faculty:faculty),null);}
+    try{return (await TimetableSnapshot.fetch(widget.api,widget.courses,faculty:faculty,programme:widget.programme),null);}
     catch(_){
       final raw=(await SharedPreferences.getInstance()).getString(_cacheKey);
       if(raw==null)rethrow;
       final cache=jsonDecode(raw) as Map;
       final saved=DateTime.tryParse('${cache['saved_at']}');
-      if(saved==null||cache['courses']!=_courseKey||cache['faculty']!=faculty)rethrow;
+      if(saved==null||cache['courses']!=_courseKey||cache['faculty']!=faculty||cache['programme']!=widget.programme)rethrow;
       return (TimetableSnapshot.fromJson(Map<String,dynamic>.from(cache['data'] as Map)),saved);
     }
   }
@@ -149,7 +194,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
     setState(()=>saving=true);
     try{
       final ok=await (await SharedPreferences.getInstance()).setString(_cacheKey,jsonEncode({
-        'courses':_courseKey,'faculty':faculty,'profile_faculty':widget.faculty,'saved_at':DateTime.now().toIso8601String(),'data':timetable.toJson(),
+        'courses':_courseKey,'faculty':faculty,'profile_faculty':widget.faculty,'programme':widget.programme,'saved_at':DateTime.now().toIso8601String(),'data':timetable.toJson(),
       }));
       if(!ok)throw StateError('Save failed');
       if(mounted)nuMessage(context,'Timetable saved on this device.');
@@ -178,6 +223,10 @@ class _NativeTimetableState extends State<NativeTimetable>{
       if(s.hasError)return Center(child:Padding(padding:const EdgeInsets.all(20),child:AsyncError('Your timetable could not be loaded. Please retry.',reload)));
       if(!s.hasData)return const Center(child:CircularProgressIndicator());
       final (t,savedAt)=s.data!;
+      final categories=t.items.map((row)=>row.category).nonNulls.toSet();
+      final selected=categories.contains(format)?format:TimetableFormat.all;
+      final visible=t.items.where((row)=>(selected==TimetableFormat.all||row.category==selected)
+          &&(savedAt!=null||GreenGlass.of(context)==null||row.isPast==pastOnly)).toList();
       return RefreshIndicator(onRefresh:()async{reload();try{await future;}catch(_){/* The builder shows the retry state. */}},child:ListView(padding:GreenGlass.of(context)!=null?const EdgeInsets.fromLTRB(13,8,13,27):const EdgeInsets.fromLTRB(18,18,18,30),children:[
         if(GreenGlass.of(context)!=null)...[
           GlassRow(icon:Icons.calendar_month_rounded,title:'Personalised Timetable',compact:true,highlight:true,
@@ -199,7 +248,7 @@ class _NativeTimetableState extends State<NativeTimetable>{
         if(savedAt!=null)NuPanel(child:Text('Saved ${MaterialLocalizations.of(context).formatMediumDate(savedAt)}. Reconnect to check for changes before relying on this timetable.'))
         else ...[
           if(GreenGlass.of(context)==null)...[
-            const NuTitle('Next examination'),
+            const NuTitle('Next timetable entry',subtitle:'General timetable. Check your assigned E-Examination time with NOUN.'),
             if(t.nextExam==null)NuPanel(child:Text(t.nextExamSummary)) else _examCard(t.nextExam!,featured:true),
           ],
         ],
@@ -207,11 +256,21 @@ class _NativeTimetableState extends State<NativeTimetable>{
           savedAt!=null?'Offline exam schedule':'Upcoming Exams',
           trailing:GreenGlass.of(context)!=null&&savedAt==null&&t.items.any((row)=>row.isPast)?
             TextButton(onPressed:()=>setState(()=>pastOnly=!pastOnly),child:Text(pastOnly?'Upcoming':'Past exams')):null),
+        if(categories.length>1)
+          Wrap(spacing:6,children:[
+            for(final option in TimetableFormat.values)
+              if(option==TimetableFormat.all||categories.contains(option))
+                ChoiceChip(label:Text(option.label),selected:option==selected,
+                  onSelected:(_)=>setState(()=>format=option)),
+          ]),
         if(t.items.isEmpty)const NuPanel(child:Text('None of your registered courses has a timetable record yet.')),
-        for(final exam in t.items.where((row)=>savedAt!=null||GreenGlass.of(context)==null||row.isPast==pastOnly))
+        for(final exam in visible)
           _examCard(exam,showStatus:savedAt==null),
-        if(t.items.isNotEmpty&&savedAt==null&&!t.items.any((row)=>row.isPast==pastOnly))
-          NuPanel(child:Text(pastOnly?'No past exams in these records.':t.nextExamSummary)),
+        if(t.items.isNotEmpty&&visible.isEmpty)
+          const NuPanel(child:Text('No timetable entries match this view.')),
+        if(savedAt==null&&!t.periodMismatch)
+          for(final clash in t.sameStartCourses)
+            NuPanel(child:Text('Possible timetable clash for ${clash.join(' and ')}. Verify the assigned times with NOUN.')),
         if(t.missingCourses.isNotEmpty)...[
           const NuTitle('Courses not found'),
           NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('These saved courses are not in the currently imported timetable:'),const SizedBox(height:10),Wrap(spacing:7,runSpacing:7,children:[for(final code in t.missingCourses)Chip(label:Text(code))]),const SizedBox(height:8),const Text('Keep them in My Courses. They will appear here automatically when matching timetable records are imported.',style:TextStyle(fontSize:12))])),
@@ -225,20 +284,22 @@ class _NativeTimetableState extends State<NativeTimetable>{
   Widget _examCard(TimetableEntry exam,{bool featured=false,bool showStatus=true}){
     if(GreenGlass.of(context)!=null)return GlassRow(
       icon:Icons.calendar_month_outlined,title:exam.courseCode,compact:true,highlight:featured,
-      subtitle:[exam.date,exam.time,if(showStatus&&exam.isPast)'Past date'].join(' · '),
+      subtitle:[exam.date,if(exam.time.isNotEmpty)exam.time,exam.formatLabel,if(showStatus&&exam.isPast)'Past date'].join(' · '),
       onTap:()=>pushNu(context,NuPage(title:exam.courseCode,child:ListView(padding:const EdgeInsets.all(16),children:[
         GlassHero(title:exam.courseCode,subtitle:exam.courseTitle,icon:Icons.event_note_rounded),
         const SizedBox(height:12),
         GlassRow(icon:Icons.event_outlined,title:'Exam date',subtitle:exam.date),
-        GlassRow(icon:Icons.schedule_rounded,title:'Time',subtitle:exam.time),
-        GlassRow(icon:Icons.assignment_outlined,title:'Exam type',subtitle:exam.examType),
+        GlassRow(icon:Icons.schedule_rounded,title:'General timetable time',subtitle:exam.time.isEmpty?'Awaiting confirmation':exam.time),
+        GlassRow(icon:Icons.assignment_outlined,title:'Exam type',subtitle:exam.formatLabel),
       ]))));
     final tone=_tone(exam.examType);
     final fill=featured?Color.lerp(Theme.of(context).colorScheme.surface,tone,.10)!:Theme.of(context).colorScheme.surface;
     return Padding(padding:const EdgeInsets.only(bottom:10),child:NuPanel(color:fill,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Row(children:[GlossIcon(Icons.event_note_rounded,color:tone,size:featured?48:42),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(exam.courseCode,style:TextStyle(fontSize:featured?20:17,fontWeight:FontWeight.w900)),Text(exam.courseTitle,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12))])),Container(padding:const EdgeInsets.symmetric(horizontal:9,vertical:5),decoration:BoxDecoration(color:tone.withValues(alpha:.12),borderRadius:BorderRadius.circular(999)),child:Text(exam.examType,style:TextStyle(color:tone,fontSize:10,fontWeight:FontWeight.w900)))]),
+      Row(children:[GlossIcon(Icons.event_note_rounded,color:tone,size:featured?48:42),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(exam.courseCode,style:TextStyle(fontSize:featured?20:17,fontWeight:FontWeight.w900)),Text(exam.courseTitle,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)),
+        Text(exam.formatLabel,style:TextStyle(color:tone,fontSize:11,fontWeight:FontWeight.w800)),
+      ]))]),
       const SizedBox(height:12),Wrap(spacing:14,runSpacing:8,children:[_detail(Icons.calendar_today_outlined,exam.date),_detail(Icons.schedule_outlined,exam.time),if(exam.day.isNotEmpty)_detail(Icons.today_outlined,exam.day)]),
-      if(showStatus&&exam.isPast)const Padding(padding:EdgeInsets.only(top:8),child:Text('Completed / past date',style:TextStyle(fontSize:11,fontWeight:FontWeight.w700))),
+      if(showStatus&&exam.isPast)const Padding(padding:EdgeInsets.only(top:8),child:Text('Past date',style:TextStyle(fontSize:11,fontWeight:FontWeight.w700))),
     ])));
   }
   Widget _detail(IconData icon,String text)=>Row(mainAxisSize:MainAxisSize.min,children:[Icon(icon,size:15),const SizedBox(width:5),Text(text,style:const TextStyle(fontSize:11,fontWeight:FontWeight.w600))]);

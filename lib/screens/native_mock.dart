@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
+import '../core/assessments.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -15,9 +16,11 @@ class NativeMockSetup extends StatefulWidget {
       {super.key,
       required this.api,
       required this.signedIn,
-      required this.onLogin});
+      required this.onLogin,
+      this.initialCourse});
   final ApiClient api;
   final bool signedIn;
+  final String? initialCourse;
   final Future<bool> Function() onLogin;
   @override
   State<NativeMockSetup> createState() => _NativeMockSetupState();
@@ -30,6 +33,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
   Object? _error;
   bool _busy = false;
   bool _storageBlocked = false;
+  bool _checkedInitialCourse = false;
   bool get _short => ((_course?['units'] as num?) ?? 2) <= 2;
   String get _courseTitle => _course == null
       ? 'Choose a course'
@@ -55,6 +59,23 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
           _error = null;
           _storageBlocked = false;
         });
+      if (mounted && !_checkedInitialCourse && widget.initialCourse != null && _course == null) {
+        final requested = exactCourseCode(widget.initialCourse);
+        if (requested == null) return;
+        final query = Uri(queryParameters: {'q': requested}).query;
+        final catalogue = unpack(await widget.api.getJson('/mock/courses?$query'));
+        if (!mounted) return;
+        final match = records(catalogue['items']).where(
+          (row) => exactCourseCode(row['code']) == requested,
+        ).firstOrNull;
+        setState(() {
+          _checkedInitialCourse = true;
+          _course ??= match;
+          if (match == null && _course == null) {
+            _error = ApiException('No Mock E-Examination is available for $requested.');
+          }
+        });
+      }
     } catch (e) {
       if (mounted) setState(() {
         _error = e;
@@ -99,7 +120,17 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
     try {
       final attempt = unpack(await widget.api.postJson(
           '/mock/start', {'course_id': _course!['id'], 'mode': _mode}));
-      if (mounted) await _open(attempt);
+      if (!mounted) return;
+      final expected = exactCourseCode(_course?['code']);
+      final actual = exactCourseCode(attempt['course_code']);
+      if (expected != null && actual != expected) {
+        setState(() {
+          _active = attempt;
+          _error = ApiException("Finish your active ${attempt['course_code']} attempt first.");
+        });
+        return;
+      }
+      await _open(attempt);
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {

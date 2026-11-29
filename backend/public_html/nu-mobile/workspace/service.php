@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once dirname(__DIR__).'/academic/course-code.php';
+
 final class NuStudentWorkspace {
     private const DETAIL_KEYS = ['Name','Programme','Faculty','Level','Study centre','Session','Semester'];
 
@@ -22,9 +24,8 @@ final class NuStudentWorkspace {
         if (!is_array($value)) return [];
         $out=[];
         foreach ($value as $raw) {
-            if (!is_string($raw)) throw new InvalidArgumentException('Send a valid course list.');
-            $course=strtoupper(str_replace(' ','',trim($raw)));
-            if (!preg_match('/^[A-Z]{2,5}[0-9]{3}$/D',$course)) throw new InvalidArgumentException('One of the course codes is invalid.');
+            $course=nu_exact_course_code($raw);
+            if ($course===null) throw new InvalidArgumentException('One of the course codes is invalid.');
             $out[$course]=true;
             if (count($out)>60) throw new InvalidArgumentException('A maximum of 60 courses can be saved.');
         }
@@ -38,10 +39,15 @@ final class NuStudentWorkspace {
             if (!is_string($raw)) throw new InvalidArgumentException('Send a valid pinned-tool list.');
             $id=trim($raw);
             if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,79}$/D',$id)) throw new InvalidArgumentException('One of the pinned tools is invalid.');
+            if (self::isPasPin($id)) continue;
             $out[$id]=true;
             if (count($out)>50) throw new InvalidArgumentException('Too many pinned tools were supplied.');
         }
         return array_keys($out);
+    }
+
+    private static function isPasPin(mixed $value): bool {
+        return is_string($value) && (bool)preg_match('/^pas(?:$|[-_])/iD',$value);
     }
 
     private function decoded(?string $json): array {
@@ -59,7 +65,8 @@ final class NuStudentWorkspace {
             'account_id'=>(string)$accountId,'exists'=>true,
             'details'=>(object)$this->decoded($row['details_json']??null),
             'courses'=>$this->decoded($row['courses_json']??null),
-            'pins'=>$this->decoded($row['pins_json']??null),
+            'pins'=>array_values(array_filter($this->decoded($row['pins_json']??null),
+                static fn($id)=>!self::isPasPin($id))),
             'revision'=>(int)$row['revision'],
             'updated_at'=>isset($row['updated_at'])?str_replace(' ','T',$row['updated_at']).'Z':null,
         ];

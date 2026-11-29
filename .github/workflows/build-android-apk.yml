@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - codex/green-glass-lite
+      - codex/scholar-academic-foundation
 
 permissions:
   contents: read

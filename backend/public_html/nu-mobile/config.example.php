@@ -4,6 +4,12 @@
 // Never point the wallet connection at a new/empty database.
 return [
     'site_url' => 'https://nounupdate.com',
+    // Import sql/academic-classification.sql into content_db before enabling.
+    // 'academic_classification_enabled' => true,
+    // Set only if the site's active academic semester differs from the civil half-year.
+    // 'academic_timetable_semester' => '2026_2',
+    // Set false if a new 2026_2 import uses the legacy markers as true variant codes.
+    // 'academic_timetable_legacy_batch_aliases' => false,
     // Private, reviewed export of publishable Pen-on-Paper practice questions.
     // 'pop_papers_file' => '/home/your-account/nounupdate-private/mobile-pop-papers.json',
     // Optional operator-approved JSON outside the public web root.

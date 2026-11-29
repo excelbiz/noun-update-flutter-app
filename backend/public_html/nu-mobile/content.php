@@ -1,13 +1,15 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/academic/classification.php';
+
 function nu_services(array $config): array {
     $items=json_decode((string)file_get_contents(__DIR__.'/services.json'),true,512,JSON_THROW_ON_ERROR);
     $enabled=[];$seen=[];
     foreach($items as $item){
         if(($item['enabled']??true)!==true)continue;
         $id=(string)($item['id']??'');
-        if($id===''||isset($seen[$id]))continue;
+        if($id===''||isset($seen[$id])||preg_match('/^pas(?:$|[-_])/iD',$id))continue;
         $seen[$id]=true;
         $item['url']=$config['site_url'].$item['path'];
         $enabled[]=$item;
@@ -125,7 +127,9 @@ function nu_posts(PDO $db,array $config,string $category,int $page=1,?int $id=nu
     if(!isset($map[$category]))throw new NuFailure(404,'NOT_FOUND','Content category not found.');
     $m=$map[$category]; $table=$m['table'];
     $columns=$db->query('SHOW COLUMNS FROM `'.$table.'`')->fetchAll(PDO::FETCH_COLUMN);
-    $where=['1=1'];$args=[];
+    // Suppress announcements titled as PAS updates in the mobile feeds and detail route.
+    $where=["LOWER(COALESCE(title,'')) NOT REGEXP '(^|[^[:alnum:]])pas([^[:alnum:]]|$)'"];
+    $args=[];
     // Legacy Power Space inserts publish immediately. If a publication control
     // exists, honour it; NEVER expose a draft merely because it has a row ID.
     if(in_array('status',$columns,true))$where[]="LOWER(status) IN ('published','publish','active','1')";
@@ -165,36 +169,43 @@ function nu_academic_period(?DateTimeInterface $date=null): string {
 function nu_timetable_code(string $value): string {
     return strtoupper(str_replace(' ','',trim($value)));
 }
-function nu_timetable_type(string $courseCode): string {
-    static $practical=['CHM192','ESM222','BIO211','CHM292','PHY192','ESM234','CIT104','MTH101','PHY191','EMT409','BIO201','CIT191','ESM103','BIO191','EMT411','PHY291','CHM291','CHM191','BIO192'];
-    static $pop=['CLL203','CLL231','CLL232','CLL233','CLL234','JIL100','JIL111','JIL112','JIL211'];
-    static $cbt=['GST302','NOU807','NOU707'];
-    $code=preg_replace('/^NOUN-|-([AB])$/D','',nu_timetable_code($courseCode))??$courseCode;
-    if(in_array($code,$practical,true))return 'Practical';
-    if(in_array($code,$pop,true))return 'POP';
-    if(in_array($code,$cbt,true))return 'CBT';
-    if(preg_match('/^[A-Z]{3}(\d)/D',$code,$m))return in_array((int)$m[1],[1,2],true)?'CBT':'POP';
-    return 'CBT';
+function nu_timetable_assessment(array $components): array {
+    $resolved=array_values(array_filter($components,static fn($c)=>$c['format']!=='pending'));
+    // The legacy register does not identify the component for a course with
+    // several assessments. A row must not be labelled as one of them by guess.
+    $component=count($components)===1?($resolved[0]??null):null;
+    $format=$component['format']??'pending';
+    return ['exam_type'=>match($format){
+        'e_exam'=>'CBT','pop'=>'POP','laboratory_practical','computer_practical','field_practical','clinical_practical'=>'Practical',
+        default=>'Pending verification',
+    },'assessment_format'=>$format,
+        'classification_status'=>$component['status']??(
+            in_array('conflict',array_column($components,'status'),true)?'conflict':'pending'),
+        'schedule_scope'=>'general'];
 }
 function nu_timetable_datetime(string $rawDate,string $rawTime): ?DateTimeImmutable {
-    try {
-        $tz=new DateTimeZone('Africa/Lagos');
-        $date=trim(preg_replace('/(\d+)(st|nd|rd|th)/i','$1',$rawDate)??$rawDate);
-        $date=trim(preg_replace('/,\s*(?=\d{4})/',' ',$date)??$date);
-        $time=strtolower(trim($rawTime));
-        $time=str_replace('.',':',$time);
-        $time=preg_replace('/\s+/','',$time)??$time;
-        $time=preg_replace('/^(\d{1,2})(am|pm)$/i','$1:00 $2',$time)??$time;
-        $time=preg_replace('/^(\d{1,2}:\d{2})(am|pm)$/i','$1 $2',$time)??$time;
-        $full=trim($date.' '.$time);
-        foreach(['l, j F Y g:i a','l j F Y g:i a','j F Y g:i a','Y-m-d H:i:s','Y-m-d H:i','Y-m-d g:i a'] as $format){
-            $dt=DateTimeImmutable::createFromFormat($format,$full,$tz);
-            if($dt instanceof DateTimeImmutable)return $dt;
-        }
-        return new DateTimeImmutable($full,$tz);
-    } catch(Throwable $e) {
-        return null;
+    if(trim($rawDate)===''||trim($rawTime)==='')return null;
+    $zone=new DateTimeZone('Africa/Lagos');
+    $date=trim(preg_replace('/(\d+)(st|nd|rd|th)\b/i','$1',$rawDate)??$rawDate);
+    $date=preg_replace('/,\s*(?=\d{4})/',' ',$date)??$date;
+    $weekday=null;
+    if(preg_match('/^([a-z]+),?\s+(?=\d)/i',$date,$match)){
+        $weekday=strtolower($match[1]);$date=substr($date,strlen($match[0]));
     }
+    $time=strtolower(str_replace('.',':',trim($rawTime)));
+    $time=preg_replace('/\s+/','',$time)??$time;
+    $time=preg_replace('/^(\d{1,2})(am|pm)$/D','$1:00 $2',$time)??$time;
+    $time=preg_replace('/^(\d{1,2}:\d{2})(am|pm)$/D','$1 $2',$time)??$time;
+    foreach(['Y-m-d','j F Y','j M Y'] as $dateFormat){
+        foreach(['g:i a','H:i:s','H:i'] as $timeFormat){
+            $dt=DateTimeImmutable::createFromFormat('!'.$dateFormat.' '.$timeFormat,$date.' '.$time,$zone);
+            $errors=DateTimeImmutable::getLastErrors();
+            if(!$dt||$errors!==false)continue;
+            if($weekday!==null&&!in_array($weekday,[strtolower($dt->format('l')),strtolower($dt->format('D'))],true))return null;
+            return $dt;
+        }
+    }
+    return null;
 }
 function nu_timetable_faculties(string $period): array {
     // Source: NOUN Update's approved 2026_2 faculty batch timetable package.
@@ -213,10 +224,15 @@ function nu_timetable_faculties(string $period): array {
     ];
 }
 
-function nu_timetable(PDO $db,string $rawCourses,string $faculty='',?DateTimeImmutable $now=null): array {
+function nu_timetable(PDO $db,string $rawCourses,string $faculty='',?DateTimeImmutable $now=null,
+    ?NuAcademicRulebook $rulebook=null,string $programme='',string $semester='',
+    bool $legacyBatchAliases=true): array {
     $now=$now??new DateTimeImmutable('now',new DateTimeZone('Africa/Lagos'));
-    $currentPeriod=nu_academic_period($now);
-    $faculties=nu_timetable_faculties($currentPeriod);
+    $currentPeriod=$semester!==''?$semester:nu_academic_period($now);
+    // Only rows explicitly labelled Batch A or Batch B in this old import
+    // can match a registered code without the timetable's batch suffix.
+    $legacyBatchAliases=$legacyBatchAliases&&$currentPeriod==='2026_2';
+    $faculties=$legacyBatchAliases?nu_timetable_faculties($currentPeriod):[];
     $faculty=strtolower(trim($faculty));
     $facultyId=null;
     foreach($faculties as $id=>$option){
@@ -228,17 +244,26 @@ function nu_timetable(PDO $db,string $rawCourses,string $faculty='',?DateTimeImm
     $pieces=preg_split('/[,\s]+/',strtoupper($rawCourses),-1,PREG_SPLIT_NO_EMPTY)?:[];
     $codes=[];
     foreach($pieces as $piece){
-        $code=nu_timetable_code($piece);
-        if(!preg_match('/^(?:NOUN-)?[A-Z]{2,6}[0-9]{3}(?:-[AB])?$/D',$code))throw new NuFailure(422,'INVALID_COURSE','Use valid course codes such as CIT411.');
+        $code=nu_exact_course_code($piece);
+        if($code===null)throw new NuFailure(422,'INVALID_COURSE','Use valid course codes such as CIT411.');
         if(!in_array($code,$codes,true))$codes[]=$code;
-        if(count($codes)>30)throw new NuFailure(422,'TOO_MANY_COURSES','A maximum of 30 registered courses can be checked at once.');
+        if(count($codes)>60)throw new NuFailure(422,'TOO_MANY_COURSES','A maximum of 60 registered courses can be checked at once.');
     }
     if(!$codes)throw new NuFailure(422,'COURSES_REQUIRED','Add at least one registered course to generate your timetable.');
 
-    $candidates=[];
-    foreach($codes as $code){
-        $base=preg_replace('/^NOUN-|-([AB])$/D','',$code);
-        foreach(['','NOUN-'] as $prefix)foreach(['','-A','-B'] as $suffix)$candidates[$prefix.$base.$suffix]=true;
+    $candidates=array_fill_keys($codes,true);
+    if($legacyBatchAliases){
+        foreach($codes as $code){
+            if(preg_match('/-[AB]$/D',$code))continue;
+            $candidates[$code.'-A']=true;
+            $candidates[$code.'-B']=true;
+        }
+    }
+    $components=[];
+    if($rulebook!==null){
+        $lookup=$rulebook->lookup(array_keys($candidates),$currentPeriod,$programme,$facultyId===null?$faculty:
+            NuAssessmentClassifier::context($faculties[$facultyId]['label']));
+        foreach($lookup['items'] as $item)$components[$item['course_code']]=$item['components'];
     }
     $placeholders=implode(',',array_fill(0,count($candidates),'?'));
     $sql="SELECT `day`,`course_code`,`course_title`,`date`,`time`,
@@ -255,33 +280,35 @@ function nu_timetable(PDO $db,string $rawCourses,string $faculty='',?DateTimeImm
     $items=[];$sourcePeriods=[];$next=null;$matched=[];$batchRequired=[];$seen=[];
     foreach($rows as $row){
         $stored=nu_timetable_code((string)$row['course_code']);
-        $key=preg_replace('/^NOUN-/','',$stored);
-        $suffix=preg_match('/-([AB])$/D',$stored,$match)?$match[1]:null;
-        $base=preg_replace('/-[AB]$/D','',$key);
         $dt=nu_timetable_datetime((string)($row['date']??''),(string)($row['time']??''));
         $period=$dt?nu_academic_period($dt):null;
-        $matches=[];
+        $title=trim((string)$row['course_title']);
+        $isBatch=$legacyBatchAliases&&preg_match('/^(.+)-([AB])$/D',$stored,$batchCode)
+            &&preg_match('/\bBatch\s+'.$batchCode[2].'\s*$/iD',$title);
+        $registered=null;
         foreach($codes as $code){
-            $requested=preg_replace('/^NOUN-/','',$code);
-            if($requested!==$key&&$requested!==$base)continue;
-            if($suffix!==null&&($batch===null||$period!==$currentPeriod)){
-                $batchRequired[$code]=true;continue;
+            if($stored!==$code&&(!$isBatch||$batchCode[1]!==$code))continue;
+            if($isBatch){
+                if($batch===null||$period!==$currentPeriod){$batchRequired[$code]=true;continue;}
+                if($batchCode[2]!==$batch)continue;
             }
-            if($suffix!==null&&$suffix!==$batch)continue;
-            $matched[$code]=true;$matches[]=$code;
+            if($code===$stored||$registered===null)$registered=$code;
+            $matched[$code]=true;
         }
-        if(!$matches)continue;
-        $rowKey=json_encode([$key,$row['date'],$row['time'],$row['day']]);
+        if($registered===null)continue;
+        $matched[$registered]=true;
+        $rowKey=json_encode([$stored,$row['date'],$row['time'],$row['day']]);
         if(isset($seen[$rowKey]))continue;
         $seen[$rowKey]=true;
         if($period!==null)$sourcePeriods[$period]=($sourcePeriods[$period]??0)+1;
         $item=[
             'course_code'=>$stored,
-            'course_title'=>trim((string)($row['course_title']??'')),
+            'registered_course_code'=>$registered,
+            'course_title'=>$title,
             'day'=>trim((string)($row['day']??'')),
             'date'=>trim((string)($row['date']??'')),
             'time'=>trim((string)($row['time']??'')),
-            'exam_type'=>nu_timetable_type($stored),
+            ...nu_timetable_assessment($period===$currentPeriod?($components[$isBatch?$stored:$registered]??[]):[]),
             'exam_datetime'=>$dt? $dt->format(DATE_ATOM):null,
             'is_past'=>$dt? $dt<$now:false,
         ];
@@ -318,28 +345,35 @@ function nu_timetable(PDO $db,string $rawCourses,string $faculty='',?DateTimeImm
 
 
 /** General register of imported dates. Unlike the personalised view, no batch is inferred. */
-function nu_general_timetable(PDO $db, string $query, int $page): array {
+function nu_general_timetable(PDO $db, string $query, int $page,
+    ?NuAcademicRulebook $rulebook=null,string $semester=''): array {
     $page=max(1,min(100,$page));
     $query=strtoupper(trim($query));
-    if($query!==''&&!preg_match('/^[A-Z0-9-]{1,25}$/D',$query))
+    if($query!==''&&!preg_match('/^[A-Z0-9_-]{1,32}$/D',$query))
         throw new NuFailure(422,'INVALID_COURSE','Search by course code.');
     $stmt=$db->prepare("SELECT day,course_code,course_title,date,time FROM personalized_timetable
-        WHERE UPPER(REPLACE(course_code,' ','')) LIKE ?
+        WHERE UPPER(REPLACE(course_code,' ','')) LIKE ? ESCAPE '!'
         ORDER BY CASE WHEN day REGEXP '^Day[[:space:]]+[0-9]+$' THEN CAST(SUBSTRING_INDEX(day,' ', -1) AS UNSIGNED)
             WHEN day REGEXP '^[0-9]+$' THEN CAST(day AS UNSIGNED) ELSE 9999 END,course_code,date,time
         LIMIT 51 OFFSET ".(($page-1)*50));
-    $stmt->execute(['%'.$query.'%']);
+    $stmt->execute(['%'.str_replace('_','!_',$query).'%']);
     $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
     $now=new DateTimeImmutable('now',new DateTimeZone('Africa/Lagos'));
-    $items=[];
+    $items=[];$components=[];
+    $activeSemester=$semester!==''?$semester:nu_academic_period($now);
+    if($rulebook!==null){
+        $codes=array_values(array_unique(array_map('nu_timetable_code',array_column($rows,'course_code'))));
+        foreach($rulebook->lookup($codes,$activeSemester,'','')['items'] as $item)$components[$item['course_code']]=$item['components'];
+    }
     foreach(array_slice($rows,0,50) as $row){
         $code=nu_timetable_code((string)$row['course_code']);
         $date=nu_timetable_datetime((string)$row['date'],(string)$row['time']);
         $items[]=['course_code'=>$code,'course_title'=>(string)$row['course_title'],
             'day'=>(string)$row['day'],'date'=>(string)$row['date'],'time'=>(string)$row['time'],
-            'exam_type'=>nu_timetable_type($code),'exam_datetime'=>$date?$date->format(DATE_ATOM):null,
+            ...nu_timetable_assessment($date&&nu_academic_period($date)===$activeSemester?($components[$code]??[]):[]),
+            'exam_datetime'=>$date?$date->format(DATE_ATOM):null,
             'is_past'=>$date!==null&&$date<$now];
     }
     return ['items'=>$items,'page'=>$page,'has_more'=>count($rows)>50&&$page<100,
-        'note'=>'General imported timetable. Where A and B differ, use My Timetable with your verified faculty.'];
+        'note'=>'Imported general timetable. Confirm your individual E-Examination assignment with NOUN.'];
 }

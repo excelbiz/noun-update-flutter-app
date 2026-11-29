@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'content_links.dart';
+import 'mobile_content.dart';
 
 enum StatusMedia { text, image, video, audio }
 
@@ -45,6 +46,7 @@ WebsiteStatus? _status(Map row, Uri source) {
     row['text'],
   ]);
   final title = _value([row['title'], row['author']]);
+  if (isPasAnnouncement(title) || isPasAnnouncement(text)) return null;
   final postedAt = _value([row['created_at'], row['created'], row['time']]);
   final path = _value([row['file_path'], row['path'], row['src']]);
   final media =

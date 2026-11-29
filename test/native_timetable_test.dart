@@ -23,19 +23,19 @@ class _TimetableApi extends ApiClient {
       'items':[
         {
           'course_code':'CIT411','course_title':'Internet Programming','day':'Day 2',
-          'date':'2026-10-20','time':'9:00 am','exam_type':'POP',
+          'date':'2026-10-20','time':'9:00 am','exam_type':'POP','assessment_format':'pop','classification_status':'verified',
           'exam_datetime':'2026-10-20T09:00:00+01:00','is_past':false,
         },
         {
           'course_code':'GST302','course_title':'Business Creation and Growth','day':'Day 5',
-          'date':'2026-10-23','time':'8:00 am','exam_type':'CBT',
+          'date':'2026-10-23','time':'8:00 am','exam_type':'CBT','assessment_format':'e_exam','classification_status':'verified',
           'exam_datetime':'2026-10-23T08:00:00+01:00','is_past':false,
         },
       ],
       'missing_courses':['CIT999'],
       'next_exam':{
         'course_code':'CIT411','course_title':'Internet Programming','day':'Day 2',
-        'date':'2026-10-20','time':'9:00 am','exam_type':'POP',
+        'date':'2026-10-20','time':'9:00 am','exam_type':'POP','assessment_format':'pop','classification_status':'verified',
         'exam_datetime':'2026-10-20T09:00:00+01:00','is_past':false,
       },
     }};
@@ -45,14 +45,14 @@ class _TimetableApi extends ApiClient {
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(()=>SharedPreferences.setMockInitialValues({}));
-  test('timetable snapshot exposes verified next exam summary',()async{
+  test('timetable snapshot identifies the next general timetable entry',()async{
     final snapshot=await TimetableSnapshot.fetch(_TimetableApi(),['CIT411','GST302','CIT999']);
     expect(snapshot.currentPeriod,'2026_2');
     expect(snapshot.periodMismatch,isFalse);
     expect(snapshot.items,hasLength(2));
     expect(snapshot.missingCourses,['CIT999']);
     expect(snapshot.nextExam?.courseCode,'CIT411');
-    expect(snapshot.nextExamSummary,'CIT411 · 2026-10-20 · 9:00 am');
+    expect(snapshot.nextExamSummary,'CIT411 · 2026-10-20 · 9:00 am · general timetable');
   });
 
   test('uses the server faculty and batch result rather than inferring one in Flutter',()async{
@@ -77,9 +77,9 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('2026_2 Exam Timetable'),findsOneWidget);
     expect(find.text('CIT411'),findsWidgets);
-    expect(find.text('GST302'),findsOneWidget);
-    expect(find.text('POP'),findsWidgets);
-    expect(find.text('CBT'),findsOneWidget);
+    expect(find.text('POP examination'),findsWidgets);
+    await tester.scrollUntilVisible(find.text('GST302'),150,scrollable:find.byType(Scrollable).first);
+    expect(find.text('E-Examination'),findsOneWidget);
     await tester.scrollUntilVisible(find.text('Courses not found'),300,scrollable:find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(find.text('CIT999'),findsOneWidget);
@@ -111,7 +111,7 @@ void main(){
     await tester.pumpWidget(app(offline:true,scope:'student-1'));
     await tester.pumpAndSettle();
     expect(find.text('Saved timetable · offline copy'),findsOneWidget);
-    expect(find.text('Next examination'),findsNothing);
+    expect(find.text('Next timetable entry'),findsNothing);
     await tester.pumpWidget(app(offline:true,scope:'student-2'));
     await tester.pumpAndSettle();
     expect(find.text('Your timetable could not be loaded. Please retry.'),findsOneWidget);

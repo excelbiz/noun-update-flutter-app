@@ -4,6 +4,7 @@ Flutter student app with live Power Space feeds, a shared Course Summary wallet,
 separate Exam Summary checkout, and native student screens.
 Quizly is excluded from this release.
 
+See [the 0.10.13 review setup](backend/INSTALL-MOBILE-0.10.13.md) for the classification API, Power Space and push configuration.
 See **backend/DEPLOY.md** for the website upload and SQL installation steps.
 See **docs/mobile_api_v1.md** for the original API and **docs/NATIVE-APP.md** for the native revision, added routes and remaining backend requirements.
 

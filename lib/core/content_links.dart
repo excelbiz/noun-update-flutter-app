@@ -1,6 +1,7 @@
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_config.dart';
+import 'mobile_content.dart';
 
 /// Article anchors can be relative to their original web page.
 Uri? contentLink(Object? value, {Uri? relativeTo}) {
@@ -22,6 +23,11 @@ Uri? contentLink(Object? value, {Uri? relativeTo}) {
       url.host.isEmpty ||
       url.authority.contains('@') ||
       RegExp(r'[\s/%]').hasMatch(url.host)) {
+    return null;
+  }
+  final siteHost = Uri.parse(AppConfig.apiBaseUrl).host.replaceFirst('www.', '');
+  if ((url.host == siteHost || url.host == 'www.$siteHost') &&
+      url.pathSegments.any((segment) => isPasService(segment.split('.').first))) {
     return null;
   }
   return url;

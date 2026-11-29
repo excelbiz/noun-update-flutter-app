@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
+import '../core/assessments.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -12,14 +13,14 @@ import 'pop_written_exam.dart';
 
 const popTitle = 'POP Exam Practice';
 const _difficulties = {'': 'Any difficulty', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
-final _paperId = RegExp(r'^[a-z0-9][a-z0-9-]{1,79}$');
-final _courseCode = RegExp(r'^[A-Z]{2,5}[0-9]{3}$');
+final _paperId = RegExp(r'^[a-z0-9][a-z0-9_-]{1,79}$');
 
 class NativePopPractice extends StatefulWidget {
-  const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const [], this.onSignIn});
+  const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const [], this.onSignIn, this.initialCourse});
   final ApiClient api;
   final String scope;
   final List<String> courses;
+  final String? initialCourse;
   final Future<String?> Function()? onSignIn;
 
   @override
@@ -38,7 +39,8 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   void initState() {
     super.initState();
     scope = widget.scope;
-    papers = _load('', '');
+    course.text = exactCourseCode(widget.initialCourse) ?? '';
+    papers = _load(course.text, '');
   }
 
   Future<List<Map<String, dynamic>>> _load(String code, String level) async {
@@ -47,25 +49,31 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       if (level.isNotEmpty) 'difficulty': level,
     }).query;
     final suffix = query.isEmpty ? '' : '?$query';
+    bool matches(Map<String, dynamic> row) => _paperId.hasMatch(
+        row['id']?.toString() ?? '') && (code.isEmpty || exactCourseCode(row['course_code']) == code);
+    ApiException? bankFailure;
     if (signedIn) {
       try {
         final bank = unpack(await widget.api.getJson('/pop-bank$suffix'));
-        final rows = records(bank['items']).where((row) => _paperId.hasMatch('${row['id']}')).toList();
+        final rows = records(bank['items']).where(matches).toList();
         if (rows.isNotEmpty) {
           return [for (final row in rows) {...row, 'from_bank': true}];
         }
       } on ApiException catch (error) {
-        if (error.statusCode != 404 && error.code != 'NOT_AVAILABLE') rethrow;
+        if (error.statusCode == 503) { bankFailure = error; }
+        else if (error.statusCode != 404 && error.code != 'NOT_AVAILABLE') { rethrow; }
       }
     }
     try {
       final body = unpack(await widget.api.getJson('/pop-practice$suffix'));
-      return records(body['items']).where((row) {
-        final level = row['level'];
-        return _paperId.hasMatch('${row['id']}') && level is int && level >= 300;
-      }).toList();
+      final rows = records(body['items']).where(matches).toList();
+      if (rows.isEmpty && bankFailure != null) throw bankFailure;
+      return rows;
     } on ApiException catch (error) {
-      if (error.statusCode == 404 || error.code == 'POP_NOT_PUBLISHED') return [];
+      if (error.statusCode == 404 || error.code == 'POP_NOT_PUBLISHED') {
+        if (bankFailure != null) throw bankFailure;
+        return [];
+      }
       rethrow;
     }
   }
@@ -87,8 +95,8 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   }
 
   void search() {
-    final code = course.text.replaceAll(' ', '').toUpperCase();
-    if (code.isNotEmpty && !_courseCode.hasMatch(code)) {
+    final code = course.text.trim().isEmpty ? '' : exactCourseCode(course.text);
+    if (code == null) {
       nuMessage(context, 'Enter a course code such as MTH301.');
       return;
     }
@@ -115,7 +123,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
             ActionChip(label: Text(code), onPressed: () { course.text = code; search(); }),
         ]),
       TextField(controller: course, textCapitalization: TextCapitalization.characters,
-        maxLength: 9, textInputAction: TextInputAction.search, onSubmitted: (_) => search(),
+        maxLength: 32, textInputAction: TextInputAction.search, onSubmitted: (_) => search(),
         decoration: const InputDecoration(labelText: 'Course code', hintText: 'e.g. MTH301',
           counterText: '', prefixIcon: Icon(Icons.search_rounded))),
       const SizedBox(height: 9),
