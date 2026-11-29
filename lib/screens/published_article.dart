@@ -120,7 +120,9 @@ class _ArticlePageState extends State<ArticlePage> {
                 if (snapshot.hasError)
                   AsyncError(
                     'The full story could not load.',
-                    () => setState(() => _article = _load()),
+                    () => setState(() {
+                      _article = _load();
+                    }),
                   )
                 else if (!ready)
                   const LinearProgressIndicator(minHeight: 2),

@@ -99,7 +99,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final next=api.getWebsiteStatuses();
   // Attach a handler even while Home is offscreen.
   final settled=next.then<void>((_) {},onError:(Object _,StackTrace __) {});
-  if(rebuild){setState(()=>_statusFeed=next);}
+  if(rebuild){setState((){_statusFeed=next;});}
   else {_statusFeed=next;}
   await settled;
  }
@@ -573,21 +573,26 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    ),
   );
  });
+ Future<void> _refreshHome() async {
+  await Future.wait([_loadAccount(),_refreshStatusUpdates()]);
+  await _refreshTimetable();
+  if(mounted)setState((){feed=_feed();});
+ }
  Widget _home({double dockInset=0}){
   if(_glass)return _glassHome(dockInset);
-  if(_tech)return RefreshIndicator(onRefresh:()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());},child:TechHomeLayout(
+  if(_tech)return RefreshIndicator(onRefresh:_refreshHome,child:TechHomeLayout(
    services:services,api:api,courses:List<String>.from(workspace.courses),balance:_walletLabel,feed:feed,examSummary:_nextExamSubtitle,
    exam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,centre:workspace.details['Study centre'],userId:profile?['id']?.toString(),preview:widget.preview,
    onOpen:_service,onCourses:_courses,onSearch:()=>setState(()=>tab=2),onFund:profile==null?_login:_fundDialog,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
    onArticle:(r)=>pushNu(context,ArticlePage(api:api,item:r)),extra:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),if(workspace.details.isEmpty)NuPanel(child:TextButton(onPressed:_setup,child:const Text('Set up your student details'))),MotivationCard(api:api,preview:widget.preview)]));
   if(SkinTokens.of(context).skin.isPremium){
-    return RefreshIndicator(onRefresh:()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());},child:PremiumHomeLayout(
+    return RefreshIndicator(onRefresh:_refreshHome,child:PremiumHomeLayout(
       greeting:_greeting,meta:_meta,onTopUp:profile==null?_login:_fundDialog,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>pushNu(context,ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:()=>setState(()=>tab=2),nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,walletBalance:_walletLabel,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
       birthday:BirthdayBanner(name:'${profile?['name']??'Student'}'),motivation:MotivationCard(api:api,preview:widget.preview),latestUpdates:_news(compact:true),
       onSetup:_setup,onCourses:_courses,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),onStudy:()=>setState(()=>tab=1),onWallet:_openWallet,onOpen:_service,
     ));
   }
-  return RefreshIndicator(onRefresh:()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());},child:ListView(key:const PageStorageKey('home'),padding:const EdgeInsets.fromLTRB(20,20,20,28),children:[
+  return RefreshIndicator(onRefresh:_refreshHome,child:ListView(key:const PageStorageKey('home'),padding:const EdgeInsets.fromLTRB(20,20,20,28),children:[
    Text('YOUR STUDENT DASHBOARD',style:TextStyle(fontSize:11,letterSpacing:1.5,fontWeight:FontWeight.w700,color:Theme.of(context).colorScheme.primary)),
    NuTitle(_greeting,subtitle:_meta),_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),MotivationCard(api:api,preview:widget.preview),
    if(workspace.details.isEmpty)NuPanel(padding:0,child:_row('Make it your semester','Set up your student details',Icons.person_outline,_setup)),
