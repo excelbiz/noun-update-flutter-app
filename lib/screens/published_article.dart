@@ -1,0 +1,300 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+
+import '../core/api_client.dart';
+import '../core/content_links.dart';
+import '../core/published_updates.dart';
+import '../widgets/native_ui.dart';
+import '../widgets/published_story.dart';
+
+class ArticlePage extends StatefulWidget {
+  const ArticlePage({required this.api, required this.item, super.key});
+
+  final ApiClient api;
+  final Map<String, dynamic> item;
+
+  @override
+  State<ArticlePage> createState() => _ArticlePageState();
+}
+
+class _ArticlePageState extends State<ArticlePage> {
+  late Future<Map<String, dynamic>> _article = _load();
+
+  Future<Map<String, dynamic>> _load() => widget.api
+      .getJson('/posts/${widget.item['category']}/${widget.item['id']}')
+      .then(unpack);
+
+  Future<void> _open(Uri url) async {
+    if (!await openContentLink(url) && mounted) {
+      nuMessage(context, 'This link could not be opened.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => NuPage(
+    title: 'NOUN Update',
+    child: FutureBuilder<Map<String, dynamic>>(
+      future: _article,
+      builder: (context, snapshot) {
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final data = snapshot.data ?? widget.item;
+        final siteLink = contentLink(
+          data['url'],
+          relativeTo: articleBase(null),
+        );
+        final base = articleBase(siteLink?.toString());
+        final cover =
+            publishedImageUrl(data['image_url']) ??
+            publishedImageUrl(widget.item['image_url']);
+        final date = publishedDate(
+          context,
+          DateTime.tryParse('${data['published_at'] ?? ''}'),
+        );
+        final category = PostSource.values
+            .where((source) => source.name == data['category'])
+            .firstOrNull;
+        final metadata = [
+          if (category != null) category.storyLabel,
+          if (date.isNotEmpty) date,
+        ].join(' · ');
+        final body = '${data['content_text'] ?? ''}'.trim();
+        final blocks = records(data['body_blocks']);
+        final ready =
+            snapshot.connectionState == ConnectionState.done &&
+            !snapshot.hasError;
+        final bodyStyle = (theme.textTheme.bodyLarge ?? const TextStyle())
+            .copyWith(fontSize: 17, height: 1.6, color: scheme.onSurface);
+        final lead = '${data['excerpt'] ?? ''}'.trim();
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 710),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 19, 20, 44),
+              children: [
+                if (metadata.isNotEmpty)
+                  Text(
+                    metadata,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    '${data['title'] ?? widget.item['title'] ?? 'Article'}',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontFamily: 'NUReading',
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.35,
+                      height: 1.14,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                if (cover != null) ...[
+                  const SizedBox(height: 18),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: AspectRatio(
+                      aspectRatio: 1.65,
+                      child: StoryArtwork(url: cover, cacheWidth: 1200),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 15),
+                const Divider(),
+                const SizedBox(height: 12),
+                if (ready && blocks.isNotEmpty)
+                  for (final block in blocks)
+                    _block(context, block, base, cover, bodyStyle)
+                else if (ready && body.isNotEmpty)
+                  for (final paragraph in body.split(RegExp(r'\n[ \t]*\n')))
+                    _block(context, {'text': paragraph}, base, cover, bodyStyle)
+                else if (lead.isNotEmpty)
+                  _block(context, {'text': lead}, base, cover, bodyStyle),
+                if (snapshot.hasError)
+                  AsyncError(
+                    'The full story could not load.',
+                    () => setState(() => _article = _load()),
+                  )
+                else if (!ready)
+                  const LinearProgressIndicator(minHeight: 2),
+                if (siteLink != null && ready) ...[
+                  const Divider(),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: () => _open(siteLink),
+                      icon: const Icon(Icons.open_in_new, size: 17),
+                      label: const Text('Open on NOUN Update'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
+  Widget _block(
+    BuildContext context,
+    Map<String, dynamic> block,
+    Uri base,
+    String? cover,
+    TextStyle bodyStyle,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final type = block['type'];
+    if (type == 'image') {
+      final image = publishedImageUrl(block['url']);
+      final link = contentLink(block['href'], relativeTo: base);
+      if (image == null || (cover == image && link == null)) {
+        return const SizedBox.shrink();
+      }
+      final description = '${block['text'] ?? ''}'.trim();
+      final picture = ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.network(
+          image,
+          width: double.infinity,
+          fit: BoxFit.contain,
+          semanticLabel: description.isEmpty ? null : description,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        ),
+      );
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: link == null
+            ? picture
+            : Semantics(
+                link: true,
+                label: description.isEmpty ? 'Open image link' : description,
+                child: InkWell(onTap: () => _open(link), child: picture),
+              ),
+      );
+    }
+
+    final heading = type == 'heading';
+    final caption = type == 'caption';
+    final style = heading
+        ? bodyStyle.copyWith(
+            fontSize: 22,
+            height: 1.25,
+            fontWeight: FontWeight.w700,
+          )
+        : caption
+        ? bodyStyle.copyWith(fontSize: 14, color: scheme.onSurfaceVariant)
+        : bodyStyle;
+    Widget paragraph = _ArticleParagraph(
+      runs: articleRuns(block, base),
+      style: style,
+      onLink: _open,
+    );
+    if (heading) paragraph = Semantics(header: true, child: paragraph);
+    if (type == 'bullet') {
+      paragraph = Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 12),
+            child: Text('•', style: bodyStyle.copyWith(color: scheme.primary)),
+          ),
+          Expanded(child: paragraph),
+        ],
+      );
+    }
+    if (type == 'quote') {
+      paragraph = DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          border: BorderDirectional(
+            start: BorderSide(color: scheme.primary, width: 3),
+          ),
+        ),
+        child: Padding(padding: const EdgeInsets.all(13), child: paragraph),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(
+        top: heading ? 8 : 0,
+        bottom: type == 'bullet' ? 8 : 16,
+      ),
+      child: paragraph,
+    );
+  }
+}
+
+class _ArticleParagraph extends StatefulWidget {
+  const _ArticleParagraph({
+    required this.runs,
+    required this.style,
+    required this.onLink,
+  });
+
+  final List<ArticleRun> runs;
+  final TextStyle style;
+  final Future<void> Function(Uri) onLink;
+
+  @override
+  State<_ArticleParagraph> createState() => _ArticleParagraphState();
+}
+
+class _ArticleParagraphState extends State<_ArticleParagraph> {
+  final _recognizers = <Uri, TapGestureRecognizer>{};
+
+  @override
+  void didUpdateWidget(covariant _ArticleParagraph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final used = widget.runs.map((run) => run.url).toSet();
+    for (final url in _recognizers.keys.toList()) {
+      if (!used.contains(url)) _recognizers.remove(url)?.dispose();
+    }
+  }
+
+  TapGestureRecognizer _recognizer(Uri url) => _recognizers.putIfAbsent(
+    url,
+    () => TapGestureRecognizer()..onTap = () => unawaited(widget.onLink(url)),
+  );
+
+  @override
+  void dispose() {
+    for (final recognizer in _recognizers.values) {
+      recognizer.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final linkColor = Theme.of(context).colorScheme.primary;
+    return SelectableText.rich(
+      TextSpan(
+        children: [
+          for (final run in widget.runs)
+            TextSpan(
+              text: run.text,
+              recognizer: run.url == null ? null : _recognizer(run.url!),
+              style: TextStyle(
+                fontWeight: run.bold || run.url != null
+                    ? FontWeight.w700
+                    : null,
+                fontStyle: run.italic ? FontStyle.italic : null,
+                color: run.url == null ? null : linkColor,
+                decoration: run.url == null ? null : TextDecoration.underline,
+                decorationColor: run.url == null ? null : linkColor,
+              ),
+            ),
+        ],
+      ),
+      style: widget.style,
+    );
+  }
+}

@@ -25,7 +25,8 @@ void main() {
     for (final file in files.where((f)=>f.path.endsWith('.dart'))) {
       final source=file.readAsStringSync();
       expect(source, isNot(contains('NativeSiteService')), reason:file.path);
-      if(!file.path.endsWith('/core/project_contact.dart')) {
+      if(!file.path.endsWith('/core/project_contact.dart') &&
+          !file.path.endsWith('/core/content_links.dart')) {
         expect(source, isNot(contains('launchUrl(')), reason:file.path);
       }
       // Authorisation UI, not student service content, is provider-hosted.

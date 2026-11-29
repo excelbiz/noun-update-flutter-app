@@ -43,6 +43,16 @@ function nu_post_image(string $source,string $site): ?string {
     return 'https://'.$host.($url['path']??'/').(isset($url['query'])?'?'.$url['query']:'');
 }
 
+function nu_post_href(string $value): ?string {
+    $value=trim($value);
+    if($value===''||strlen($value)>4096||preg_match('/[\x00-\x1F\x7F\\\\]/',$value))return null;
+    $url=parse_url($value);
+    if(!is_array($url)||isset($url['user'])||isset($url['pass']))return null;
+    if(isset($url['scheme'])
+        && (!in_array(strtolower($url['scheme']),['http','https'],true)||empty($url['host'])))return null;
+    return $value;
+}
+
 function nu_post_blocks(string $html,string $site): array {
     if($html===''||strlen($html)>400000||!class_exists(DOMDocument::class))return [];
     $doc=new DOMDocument();
@@ -50,34 +60,64 @@ function nu_post_blocks(string $html,string $site): array {
     $root=$doc->getElementsByTagName('body')->item(0);
     if(!$root)return [];
     $blocks=[];
-    $text='';
-    $flush=static function(string $type='paragraph')use(&$blocks,&$text):void{
-        $normalized=trim(preg_replace('/[\x{00a0} \t]+/u',' ',$text)??$text);
-        if($normalized!=='')$blocks[]=['type'=>$type,'text'=>$normalized];
-        $text='';
+    $runs=[];
+    $append=static function(string $text,array $format)use(&$runs):void{
+        $text=preg_replace('/[\x{00a0}\t\r\n ]+/u',' ',$text)??$text;
+        if($text==='')return;
+        $last=array_key_last($runs);
+        if($last!==null&&str_ends_with($runs[$last]['text'],' '))$text=ltrim($text,' ');
+        if($text==='')return;
+        if($last!==null&&array_diff_key($runs[$last],['text'=>true])===$format){
+            $runs[$last]['text'].=$text;
+        }else{
+            $runs[]=['text'=>$text]+$format;
+        }
     };
-    $walk=static function(DOMNode $node)use(&$walk,&$blocks,&$text,$site,$flush):void{
+    $flush=static function(string $type='paragraph')use(&$blocks,&$runs):void{
+        while($runs&&trim($runs[0]['text'])==='')array_shift($runs);
+        while($runs&&trim($runs[array_key_last($runs)]['text'])==='')array_pop($runs);
+        if($runs&&count($blocks)<120){
+            $runs[0]['text']=ltrim($runs[0]['text']);
+            $last=array_key_last($runs);
+            $runs[$last]['text']=rtrim($runs[$last]['text']);
+            $legacyText=($type==='bullet'?'• ':'').implode('',array_column($runs,'text'));
+            $blocks[]=['type'=>$type,'text'=>$legacyText,'runs'=>$runs];
+        }
+        $runs=[];
+    };
+    $walk=static function(DOMNode $node,array $format=[],string $block='paragraph')
+        use(&$walk,&$blocks,&$runs,$site,$append,$flush):void{
         if(count($blocks)>=120)return;
-        if($node instanceof DOMText){$text.=$node->wholeText;return;}
+        if($node instanceof DOMText){$append($node->nodeValue??'',$format);return;}
         if(!$node instanceof DOMElement)return;
         $tag=strtolower($node->tagName);
-        if(in_array($tag,['script','style','iframe','object','noscript'],true))return;
-        if($tag==='br'){$text.="\n";return;}
+        if(in_array($tag,['script','style','iframe','object','noscript','template'],true))return;
+        if($tag==='br'){$runs[]=['text'=>"\n"]+$format;return;}
         if($tag==='img'){
             $image=nu_post_image($node->getAttribute('src')?:$node->getAttribute('data-src'),$site);
-            if($image!==null){$flush();$blocks[]=['type'=>'image','url'=>$image,'text'=>trim($node->getAttribute('alt'))];}
+            if($image!==null){
+                $flush($block);
+                if(count($blocks)<120)$blocks[]=['type'=>'image','url'=>$image,
+                    'text'=>trim($node->getAttribute('alt'))]+array_intersect_key($format,['href'=>true]);
+            }
             return;
         }
-        $heading=(bool)preg_match('/^h[1-6]$/D',$tag);
-        $section=$heading||in_array($tag,['p','li','blockquote','figcaption','div','article','section'],true);
-        if($section)$flush();
-        if($tag==='li')$text.='• ';
-        foreach($node->childNodes as $child)$walk($child);
-        if($section)$flush($heading?'heading':'paragraph');
+        if($tag==='a'&&($href=nu_post_href($node->getAttribute('href')))!==null)$format['href']=$href;
+        if(in_array($tag,['strong','b'],true))$format['bold']=true;
+        if(in_array($tag,['em','i'],true))$format['italic']=true;
+        $type=match($tag){
+            'h1','h2','h3','h4','h5','h6'=>'heading',
+            'li'=>'bullet','blockquote'=>'quote','figcaption'=>'caption',
+            'p','div','article','section','figure','ol','ul'=>$block,
+            default=>null,
+        };
+        if($type!==null)$flush($block);
+        foreach($node->childNodes as $child)$walk($child,$format,$type??$block);
+        if($type!==null)$flush($type);
     };
     foreach($root->childNodes as $child)$walk($child);
     $flush();
-    return array_slice($blocks,0,120);
+    return $blocks;
 }
 
 function nu_posts(PDO $db,array $config,string $category,int $page=1,?int $id=null): array {

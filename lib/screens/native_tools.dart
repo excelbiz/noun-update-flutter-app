@@ -4,9 +4,10 @@ import 'package:file_saver/file_saver.dart';
 import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:pdfx/pdfx.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../core/api_client.dart';
+import '../core/content_links.dart';
 import '../core/offline_materials.dart';
 import '../core/study_state_store.dart';
 import '../widgets/resource_bookmark.dart';
@@ -22,7 +23,12 @@ class NativePdf extends StatefulWidget {
  @override State<NativePdf> createState()=>_NativePdfState();
 }
 class _NativePdfState extends State<NativePdf>{
- PdfControllerPinch? controller;
+ final controller=PdfViewerController();
+ Uint8List? _documentBytes;
+ String? _documentPath;
+ int _documentLoad=0;
+ int _initialPage=1;
+ bool get _loaded=>_documentPath!=null||_documentBytes!=null;
  Uint8List? purchasedBytes;
  int? pdfSession;
  bool exporting=false;
@@ -45,17 +51,68 @@ class _NativePdfState extends State<NativePdf>{
    }
    final session=widget.api.sessionGeneration;
    final bytes=cached==null?await widget.api.getPdf(widget.path):null;
-   final doc=cached!=null?await PdfDocument.openFile(cached.path):await PdfDocument.openData(bytes!);
-   if(!mounted){await doc.close();return;}
-   final initial=(_preferences?.getInt('$_readerKey-position')??1).clamp(1,doc.pagesCount);
-   final storedMark=_preferences?.getInt('$_readerKey-bookmark');
+   if(!mounted)return;
+   if(purchased&&session!=widget.api.sessionGeneration){
+    throw const ApiException('Your session changed. Reopen this document.');
+   }
    setState((){
-     saved=cached!=null;controller=PdfControllerPinch(document:Future.value(doc),initialPage:initial);
-     count=doc.pagesCount;page=initial;
-     if(purchased){purchasedBytes=bytes;pdfSession=session;}
-     bookmark=storedMark!=null&&storedMark<=count?storedMark:null;
+    saved=cached!=null;
+    _documentPath=cached?.path;
+    _documentBytes=bytes;
+    _initialPage=_preferences?.getInt('$_readerKey-position')??1;
+    if(purchased){purchasedBytes=bytes;pdfSession=session;}
    });
   }catch(e){if(mounted)setState(()=>error=e);}
+ }
+ void _retry(){
+  setState((){
+   error=null;
+   _documentBytes=null;
+   _documentPath=null;
+   purchasedBytes=null;
+   count=0;
+   page=0;
+   _documentLoad++;
+  });
+  unawaited(load());
+ }
+ void _viewerReady(PdfDocument document,PdfViewerController viewer){
+  if(!mounted)return;
+  final total=document.pages.length;
+  final storedMark=_preferences?.getInt('$_readerKey-bookmark');
+  setState((){
+   count=total;
+   page=viewer.pageNumber??_initialPage.clamp(1,total);
+   bookmark=storedMark!=null&&storedMark>0&&storedMark<=total?storedMark:null;
+  });
+ }
+ Future<void> _openPdfLink(PdfLink link)async{
+  final destination=link.dest;
+  if(destination!=null&&controller.isReady){
+   await controller.goToDest(destination);
+   return;
+  }
+  final url=contentLink(link.url?.toString());
+  if(url!=null&&!await openContentLink(url)&&mounted){
+   nuMessage(context,'This PDF link could not be opened.');
+  }
+ }
+ Widget _pdfViewer(BuildContext context){
+  final scheme=Theme.of(context).colorScheme;
+  final params=PdfViewerParams(
+   backgroundColor:scheme.surfaceContainer,
+   onViewerReady:_viewerReady,
+   onPageChanged:_pageChanged,
+   errorBannerBuilder:(_,_,_,_)=>Center(child:AsyncError('This PDF could not be read.',_retry)),
+   linkHandlerParams:PdfLinkHandlerParams(
+    onLinkTap:(link)=>unawaited(_openPdfLink(link)),
+    linkColor:scheme.primary.withValues(alpha:.19),
+   ),
+  );
+  final path=_documentPath;
+  return path!=null
+   ?PdfViewer.file(path,key:ValueKey(_documentLoad),controller:controller,params:params,initialPageNumber:_initialPage)
+   :PdfViewer.data(_documentBytes!,sourceName:widget.path,key:ValueKey(_documentLoad),controller:controller,params:params,initialPageNumber:_initialPage);
  }
  Future<void> save()async{
   if(saving||saved||!canDownload)return;
@@ -87,8 +144,8 @@ class _NativePdfState extends State<NativePdf>{
   final prefs=_preferences;
   if(prefs!=null&&page>0)unawaited(prefs.setInt('$_readerKey-position',page).then<void>((_){}).catchError((Object _){}));
  }
- void _pageChanged(int value){
-  if(!mounted||value<1||value==page)return;
+ void _pageChanged(int? value){
+  if(!mounted||value==null||value<1||value==page)return;
   setState(()=>page=value);
   _positionTimer?.cancel();
   _positionTimer=Timer(const Duration(milliseconds:450),_persistPosition);
@@ -120,15 +177,15 @@ class _NativePdfState extends State<NativePdf>{
    turn(chosen);
   }
  }
- @override void dispose(){_positionTimer?.cancel();_persistPosition();controller?.dispose();super.dispose();}
+ @override void dispose(){_positionTimer?.cancel();_persistPosition();super.dispose();}
  @override Widget build(BuildContext context){
-  final body=controller!=null?Column(children:[
+  final body=_loaded?Column(children:[
   if(saving)const LinearProgressIndicator(),
   Expanded(child:Padding(padding:EdgeInsets.all(GreenGlass.of(context)==null?0:7),
    child:ClipRRect(borderRadius:BorderRadius.circular(9),child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainer,
-    child:PdfViewPinch(controller:controller!,onPageChanged:_pageChanged))))),
+    child:_pdfViewer(context))))),
 
-  if(!fullScreen)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DecoratedBox(
+  if(!fullScreen&&count>0)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DecoratedBox(
    decoration:BoxDecoration(color:Theme.of(context).colorScheme.surfaceContainer,
     borderRadius:BorderRadius.circular(24),border:Border.all(color:Theme.of(context).colorScheme.outlineVariant)),
    child:Row(mainAxisSize:MainAxisSize.min,mainAxisAlignment:MainAxisAlignment.center,children:[
@@ -144,10 +201,10 @@ class _NativePdfState extends State<NativePdf>{
     onChangeEnd:(value){setState(()=>scrubPage=null);turn(value.round());}),
   if(fullScreen)Align(alignment:Alignment.centerRight,child:IconButton(tooltip:'Exit full-screen reading',
     onPressed:()=>setState(()=>fullScreen=false),icon:const Icon(Icons.fullscreen_exit))),
- ]):error!=null?Center(child:AsyncError(error!,(){setState(()=>error=null);load();})):const Center(child:CircularProgressIndicator());
+ ]):error!=null?Center(child:AsyncError(error!,_retry)):const Center(child:CircularProgressIndicator());
   // Retain the same viewer element and position when showing/hiding the toolbar.
   return Scaffold(appBar:fullScreen?null:AppBar(title:Text(widget.title,maxLines:2,overflow:TextOverflow.ellipsis),
-   actions:controller==null?null:[
+   actions:count==0?null:[
     IconButton(tooltip:'Find a page',onPressed:_jump,icon:const Icon(Icons.search,size:20)),
     PopupMenuButton<String>(onSelected:(value){
      switch(value){
@@ -171,7 +228,9 @@ class _NativePdfState extends State<NativePdf>{
     ]),
    ]),body:SafeArea(top:fullScreen,child:body));
  }
- void turn(int target)=>controller!.jumpToPage(target);
+ void turn(int target){
+  if(controller.isReady)unawaited(controller.goToPage(pageNumber:target));
+ }
 }
 
 class NativeDownloads extends StatefulWidget {

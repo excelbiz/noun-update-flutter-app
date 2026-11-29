@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'app_config.dart';
 import 'archive_catalogue.dart';
+import 'website_statuses.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode, this.code});
@@ -143,6 +144,20 @@ class ApiClient {
       return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
     }
     return Uri.parse('${AppConfig.apiBaseUrl}$path');
+  }
+
+  Future<List<WebsiteStatus>> getWebsiteStatuses() async {
+    // The website home page reads this same public feed.
+    final source = Uri.parse(AppConfig.apiBaseUrl).resolve('/fetch_statuses.php');
+    final response = await _client.get(source, headers: {
+      'Accept': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      'Cache-Control': 'no-cache',
+    }).timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200 || response.bodyBytes.length > 1000000) {
+      throw const ApiException('Status updates could not load.');
+    }
+    return decodeWebsiteStatuses(utf8.decode(response.bodyBytes), source);
   }
 
   Future<Map<String, dynamic>> getJson(String path) async {
@@ -366,7 +381,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.11',
+      'X-App-Version': '0.10.12',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }
