@@ -31,6 +31,14 @@ function optionalWalletSnapshot(PDO $pdo,int $accountId): array {
     }
     return ['wallet_id'=>$walletId,'wallet'=>['balance_kobo'=>(int)$wallet['balance_minor'],'currency'=>$wallet['currency'],'status'=>$wallet['status'],'transactions'=>$transactions]];
 }
+function verifiedAccountEmail(PDO $pdo,int $accountId): ?string {
+    $stmt=$pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
+    $stmt->execute([$accountId]);
+    $found=$stmt->fetchColumn();
+    if(!is_string($found))return null;
+    $email=strtolower(trim($found));
+    return filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null;
+}
 try {
     $root = dirname(__DIR__, 2);
     require_once $root.'/includes/central-auth.php';
@@ -104,10 +112,7 @@ try {
         require_once $root.'/nu-mobile/core.php';
         require_once $root.'/nu-mobile/pop-practice/grading.php';
         try {
-            $email=$pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
-            $email->execute([$accountId]);
-            $verified=$email->fetchColumn();
-            $verified=is_string($verified)&&filter_var($verified,FILTER_VALIDATE_EMAIL)?strtolower(trim($verified)):null;
+            $verified=verifiedAccountEmail($pdo,$accountId);
             $grader=new NuPopGrading(NuWebsitePopBank::connect($root));
             response(['data'=>$grader->submit($accountId,$verified,$paper[1],$body)]);
         } catch (NuFailure $e) {
@@ -151,16 +156,14 @@ try {
             $mockDb=null;
         }
         if (!$mockDb) failure(503, 'MOCK_UNAVAILABLE', 'The Mock e-Exam question bank is not connected on this server.');
-        $email = $pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
-        $email->execute([$accountId]);
-        $verified = $email->fetchColumn();
+        $verified=verifiedAccountEmail($pdo,$accountId);
         try {
             $attempts=isset($nuConfig['mock_attempt_db'])?nu_connect($nuConfig['mock_attempt_db']):null;
         } catch (Throwable $e) {
             error_log('[CENTRAL MOBILE API] Mock attempt connection failed: '.get_class($e).' '.$e->getCode());
             failure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open saved attempts. Try again shortly.');
         }
-        $mock = new NuMobileMock($mockDb, $accountId, is_string($verified) ? $verified : null, $attempts);
+        $mock = new NuMobileMock($mockDb, $accountId, $verified, $attempts);
         try {
             if ($method==='GET' && $route==='/mock/status') response(['data'=>$mock->status()]);
             if ($method==='GET' && $route==='/mock/courses') response(['data'=>['items'=>$mock->courses((string)($_GET['q']??''))]]);
@@ -336,11 +339,18 @@ try {
             if(empty($entitlement['active']) || empty($entitlement['features'][$feature])) {
                 failure(403,'PREMIUM_FEATURE_REQUIRED','Active NOUN Update Premium is required for this analytics view. Your exam practice remains available without this analytics layer.');
             }
-            $email=trim((string)($account['email']??''));
-            if(!filter_var($email,FILTER_VALIDATE_EMAIL))failure(409,'ACCOUNT_EMAIL_REQUIRED','Add a valid email to your central account before loading analytics.');
+            $email=verifiedAccountEmail($pdo,$accountId);
+            if($email===null)failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify your account email before loading analytics.');
             require_once $root.'/nu-mobile/companion/analytics.php';
-            $analytics=new NuPremiumAnalytics($pdo,NuPremiumAnalytics::mockPdoFromEnvironment());
-            response(['data'=>$feature==='mock_analytics'?$analytics->mock($email):$analytics->pop($email)]);
+            if($feature==='pop_analytics'){
+                require_once $root.'/nu-mobile/pop-practice/cache.php';
+                $analytics=new NuPremiumAnalytics($pdo,null,
+                    static fn(string $email):array=>NuWebsitePopBank::connect($root)->history($email));
+                response(['data'=>$analytics->pop($email)]);
+            }
+            require_once $root.'/nu-mobile/bootstrap.php';
+            $mock=isset($nuConfig['mock_db'])?nu_connect($nuConfig['mock_db']):NuPremiumAnalytics::mockPdoFromEnvironment();
+            response(['data'=>(new NuPremiumAnalytics($pdo,$mock))->mock($email)]);
         }
     }
     if ($method==='GET' && $route==='/app/bootstrap') {

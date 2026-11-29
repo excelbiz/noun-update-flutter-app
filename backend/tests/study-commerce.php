@@ -56,7 +56,7 @@ $cached->execute(['JIL100','easy','Broken','Bad answer','invalid JSON']);
 $content->exec(file_get_contents($base.'/sql/pop-mobile-grading.sql'));
 $content->exec('CREATE TABLE user_exam_history (
   id INT AUTO_INCREMENT PRIMARY KEY,user_email VARCHAR(191),course_code VARCHAR(20),score SMALLINT,
-  total_marks SMALLINT,difficulty VARCHAR(10),exam_details JSON) ENGINE=InnoDB');
+  total_marks SMALLINT,difficulty VARCHAR(10),exam_details JSON,exam_date DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
 $content->exec('CREATE TABLE course_summaries_v2 (
     course_code VARCHAR(20),source_hash CHAR(64),prompt_version VARCHAR(50),section_index INT,
     module_title VARCHAR(255),unit_title VARCHAR(255),summary_json JSON,model VARCHAR(50),
@@ -190,9 +190,11 @@ try{
     $body=['request_key'=>str_repeat('9',32),'revision'=>$paper['revision'],
         'answers'=>['Written answer','Second answer','Third answer','Fourth answer','','']];
     $result=$grade->submit(12,'verified@example.test',$paper['id'],$body);
-    check($result['score']===66&&$result['percentage']===94&&$result['history_saved']===true
-        &&$grade->submit(12,'verified@example.test',$paper['id'],$body)===$result&&$submissions===1,
-        'Website POP score and history are recorded once and survive a mobile retry');
+    check($result['score']===66&&$result['percentage']===94&&$result['history_saved']===true,
+        'Website POP scores use the grading service and shared history');
+    // MySQL JSON objects may be read back in a different key order.
+    check($grade->submit(12,'verified@example.test',$paper['id'],$body)==$result&&$submissions===1,
+        'The same POP submission returns its existing result and does not grade again');
     $saved=$content->query('SELECT user_email,exam_details FROM user_exam_history')->fetch();
     check($saved['user_email']==='verified@example.test'&&
         json_decode($saved['exam_details'],true)['userAnswers'][0]['answer']==='Written answer',
@@ -289,6 +291,9 @@ try{
         'Retrying a Premium purchase preserves its original receipt across databases');
     [$status,$json]=request('/premium/status');
     check($status===200&&$json['data']['active']===true,'Premium entitlement reads the subscription saved in the wallet database');
+    [$status,$json]=request('/premium/analytics/pop');
+    check($status===200&&$json['data']['recent'][0]['score']===66,
+        'Premium POP analytics reads the same history as the website grader');
 
 } catch(Throwable $e){
     echo file_get_contents($temp.'/server.log');

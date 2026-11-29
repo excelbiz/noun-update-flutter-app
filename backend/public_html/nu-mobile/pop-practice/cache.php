@@ -71,6 +71,12 @@ final class NuWebsitePopBank
         return $statement->get_result()->fetch_all(MYSQLI_ASSOC);
     }
 
+    public function history(string $email): array
+    {
+        return $this->rows('SELECT id,course_code,score,total_marks,difficulty,exam_details,exam_date
+            FROM user_exam_history WHERE LOWER(user_email)=LOWER(?) ORDER BY exam_date DESC,id DESC LIMIT 500',$email);
+    }
+
     private function metadata(string $code, string $difficulty, string $title): array
     {
         return ['id'=>'cache-'.strtolower($code).'-'.$difficulty,'course_code'=>$code,
