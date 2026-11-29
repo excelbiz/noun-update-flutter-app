@@ -71,7 +71,13 @@ class _StudyConnectionsState extends State<StudyConnections> {
       if (signedIn) ...[
         (
           'Mock e-Exam',
-          () => count('/mock/courses', 'The Mock bank returned no courses.')
+          () async {
+            final status = unpack(await widget.api.getJson('/mock/status'));
+            if (status['question_bank'] != true || status['attempt_storage'] != true) {
+              throw const ApiException('The Mock question bank or attempt storage is unavailable.');
+            }
+            return 'Connected to the question bank and saved attempts';
+          }
         ),
         (
           'Summary checkout',
@@ -84,6 +90,16 @@ class _StudyConnectionsState extends State<StudyConnections> {
                   'The Central Wallet checkout for one or both summary services is not ready.');
             }
             return 'Connected to the Central Wallet. No purchase was made.';
+          }
+        ),
+        (
+          'Premium wallet checkout',
+          () async {
+            final config = unpack(await widget.api.getJson('/premium/config'));
+            if (config['new_subscriptions_enabled'] != true || config['wallet_checkout_ready'] == false) {
+              throw const ApiException('Premium sales or wallet storage need to be enabled on the server.');
+            }
+            return 'Subscriptions can be paid from the Central Wallet';
           }
         ),
         (

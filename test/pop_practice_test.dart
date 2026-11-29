@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
 import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/screens/native_pop_practice.dart';
+import 'package:noun_update_student_app/screens/pop_written_exam.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _PopApi extends ApiClient {
@@ -24,6 +25,19 @@ class _PopApi extends ApiClient {
         {'prompt':'Explain the limits of your chosen test.', 'marks':5},
       ]}};
     return {'data': {'items': [paper]}};
+  }
+}
+
+class _GradingApi extends ApiClient {
+  Map<String,dynamic>? submission;
+  @override
+  Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey})async{
+    expect(path,'/pop-bank/cache-mth301-moderate/grade');
+    submission=body;
+    return {'data':{'score':66,'total_marks':70,'percentage':94,'history_saved':true,'questions':[
+      for(final (index,score) in [25,14,14,13,0,0].indexed)
+        {'score':score,'marks':index==0?25:15,'counted':index<4,'feedback':'Practise explaining the next step.'},
+    ]}};
   }
 }
 
@@ -95,4 +109,41 @@ void main() {
       expect(tester.takeException(),isNull);
     });
   }
+  testWidgets('POP typed submission uses the server result and shows the marks', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390,844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _GradingApi();
+    final boundary = GlobalKey();
+    final paper = <String,dynamic>{
+      'id':'cache-mth301-moderate','course_code':'MTH301','revision':'mth301-moderate-123456789dea',
+      'instructions':'Answer Question 1 and any other three questions.',
+      'duration_minutes':90,'questions':[for(var i=0;i<6;i++)
+        {'prompt':'Show the reasoning in question ${i+1}.','model_answer':'Model answer ${i+1}','marks':i==0?25:15}],
+    };
+    await tester.pumpWidget(RepaintBoundary(key:boundary,child:MaterialApp(
+      theme:buildGreenGlass(brightness:Brightness.light),debugShowCheckedModeBanner:false,
+      home:PopWrittenExam(api:api,scope:'101',paper:paper),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start examination'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField),'Written answer');
+    final submit=find.text('Submit examination');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(api.submission,isNull);
+    await tester.tap(find.widgetWithText(FilledButton,'Submit examination').last);
+    await tester.pumpAndSettle();
+    expect(api.submission?['answers'],['Written answer','','','','','']);
+    expect(find.text('Examination Submitted'),findsOneWidget);
+    expect(find.text('94%'),findsOneWidget);
+    expect(find.text('66 / 70 Marks'),findsOneWidget);
+    await _capture(tester,boundary,'graded-result');
+    expect(tester.takeException(),isNull);
+  });
+
 }

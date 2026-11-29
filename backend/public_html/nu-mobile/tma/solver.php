@@ -26,7 +26,7 @@ final class NuTmaRelay {
 
     public function __invoke(string $intent,?array $body=null,string $csrf='',int $price=0): array {
         $result=$this->request($intent,$body,$csrf,$price);
-        if ($intent==='quote'&&$result[0]===405&&$this->controller==='/api/premium-tma/answer.php') {
+        if ($intent==='quote'&&in_array($result[0],[404,405],true)&&$this->controller==='/api/premium-tma/answer.php') {
             $this->controller='/api/premium-tma/mobile.php';
             return $this->request('quote',null,'',0);
         }
@@ -68,15 +68,24 @@ final class NuTmaRelay {
 }
 
 final class NuMobileTmaSolver {
-    public function __construct(private Closure $relay) {}
+    public function __construct(private Closure $relay, private ?int $requiredPrice=null) {}
 
     public function configuration(): array {
         [$status,$raw]=($this->relay)('quote');
         $data=json_decode($raw,true,16);
+        if ($status===401) {
+            throw new NuFailure(503,'TMA_SESSION_SETUP','The website solver could not verify the mobile sign-in.');
+        }
+        if ($status===503 && ($data['code']??null)==='controller_needs_price_hook') {
+            throw new NuFailure(503,'TMA_PRICE_HOOK','The live TMA controller needs the mobile price hook.');
+        }
         if ($status!==200||!is_array($data)||($data['ok']??null)!==true||($data['mobile_price_guard']??null)!==1
             ||!is_int($data['amount_minor']??null)||$data['amount_minor']<1||$data['amount_minor']>1000000
             ||($data['currency']??null)!=='NGN') {
             throw new NuFailure(503,'TMA_SOLVER_SETUP','The website solver is not accepting mobile requests yet. The archive remains free.');
+        }
+        if ($this->requiredPrice!==null && $data['amount_minor']!==$this->requiredPrice) {
+            throw new NuFailure(503,'TMA_PRICE_SETUP','The website solver price needs to be confirmed by NOUN Update.');
         }
         return ['enabled'=>true,'amount_minor'=>$data['amount_minor'],'currency'=>'NGN'];
     }

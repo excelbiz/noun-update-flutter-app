@@ -43,6 +43,14 @@ probe('POP '.$course, static function() use ($root,$course): string {
     return $ready ? 'complete saved papers for '.implode(', ',$ready) : 'no complete saved paper for this course';
 });
 
+probe('POP grading storage',static function() use($root): string {
+    $db=NuWebsitePopBank::connect($root)->connection();
+    if (!$db->query('SELECT account_id,request_key,result_json FROM nu_mobile_pop_submissions LIMIT 0')
+        || !$db->query('SELECT user_email,score,total_marks,exam_details FROM user_exam_history LIMIT 0'))
+        throw new RuntimeException('POP history storage is unavailable.');
+    return 'website POP history and submission storage are readable';
+});
+
 require_once $root.'/nu-mobile/bootstrap.php';
 require_once $root.'/nu-mobile/companion/analytics.php';
 require_once $root.'/nu-mobile/past-questions/service.php';
@@ -81,13 +89,15 @@ if ($fileId!=='') {
         $statement->execute([$fileId]);
         $stored=$statement->fetchColumn();
         if (!is_string($stored)) return 'catalogue entry is missing';
+        require_once $nuConfig['root'].'/nu-mobile/study-commerce/pdfs.php';
         try {
-            $pdf=nu_local_purchase_file($nuConfig,(string)($nuConfig['exam_summary_local_files'][(int)$fileId]??$stored));
-        } catch (NuFailure) {
-            return 'no usable local mapping';
+            $pdfs=new NuExamPdfs($nuConfig);
+            $pdf=$pdfs->open((string)($nuConfig['exam_summary_local_files'][(int)$fileId]??$stored),true);
+            fclose($pdf['stream']);
+            return 'catalogue PDF is accessible to the mobile API';
+        } catch (NuFailure $error) {
+            return 'could not verify PDF ('.$error->reason.')';
         }
-        return filesize($pdf)<=50000000&&file_get_contents($pdf,false,null,0,5)==='%PDF-'
-            ? 'local PDF is readable' : 'local file is not a valid supported PDF';
     });
 }
 

@@ -28,6 +28,58 @@ function nu_text(string $html): string {
     $html=preg_replace('#</(?:p|div|h[1-6]|li)>|<br\s*/?>#i',"\n\n",$html)??'';
     return trim(html_entity_decode(strip_tags($html),ENT_QUOTES|ENT_HTML5,'UTF-8'));
 }
+function nu_post_image(string $source,string $site): ?string {
+    $source=trim($source);
+    if($source===''||str_starts_with($source,'//'))return null;
+    if(!preg_match('#^https?://#i',$source)){
+        if(str_contains($source,':'))return null;
+        $source=$site.'/'.ltrim($source,'./');
+    }
+    $url=parse_url($source);
+    $host=strtolower((string)($url['host']??''));
+    $main=strtolower((string)parse_url($site,PHP_URL_HOST));
+    if(!is_array($url)||$main===''||!in_array($host,[$main,'www.'.$main],true)
+        ||isset($url['port'])||isset($url['user'])||isset($url['pass']))return null;
+    return 'https://'.$host.($url['path']??'/').(isset($url['query'])?'?'.$url['query']:'');
+}
+
+function nu_post_blocks(string $html,string $site): array {
+    if($html===''||strlen($html)>400000||!class_exists(DOMDocument::class))return [];
+    $doc=new DOMDocument();
+    if(!@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING))return [];
+    $root=$doc->getElementsByTagName('body')->item(0);
+    if(!$root)return [];
+    $blocks=[];
+    $text='';
+    $flush=static function(string $type='paragraph')use(&$blocks,&$text):void{
+        $normalized=trim(preg_replace('/[\x{00a0} \t]+/u',' ',$text)??$text);
+        if($normalized!=='')$blocks[]=['type'=>$type,'text'=>$normalized];
+        $text='';
+    };
+    $walk=static function(DOMNode $node)use(&$walk,&$blocks,&$text,$site,$flush):void{
+        if(count($blocks)>=120)return;
+        if($node instanceof DOMText){$text.=$node->wholeText;return;}
+        if(!$node instanceof DOMElement)return;
+        $tag=strtolower($node->tagName);
+        if(in_array($tag,['script','style','iframe','object','noscript'],true))return;
+        if($tag==='br'){$text.="\n";return;}
+        if($tag==='img'){
+            $image=nu_post_image($node->getAttribute('src')?:$node->getAttribute('data-src'),$site);
+            if($image!==null){$flush();$blocks[]=['type'=>'image','url'=>$image,'text'=>trim($node->getAttribute('alt'))];}
+            return;
+        }
+        $heading=(bool)preg_match('/^h[1-6]$/D',$tag);
+        $section=$heading||in_array($tag,['p','li','blockquote','figcaption','div','article','section'],true);
+        if($section)$flush();
+        if($tag==='li')$text.='• ';
+        foreach($node->childNodes as $child)$walk($child);
+        if($section)$flush($heading?'heading':'paragraph');
+    };
+    foreach($root->childNodes as $child)$walk($child);
+    $flush();
+    return array_slice($blocks,0,120);
+}
+
 function nu_posts(PDO $db,array $config,string $category,int $page=1,?int $id=null): array {
     $map=nu_content_map();
     if(!isset($map[$category]))throw new NuFailure(404,'NOT_FOUND','Content category not found.');
@@ -45,12 +97,13 @@ function nu_posts(PDO $db,array $config,string $category,int $page=1,?int $id=nu
     $s=$db->prepare('SELECT * FROM `'.$table.'` WHERE '.implode(' AND ',$where).' ORDER BY id DESC LIMIT '.$limit.' OFFSET '.$offset);
     $s->execute($args);$rows=$s->fetchAll();$more=count($rows)>20;$items=[];
     foreach(array_slice($rows,0,20) as $r){
-        $text=nu_text((string)($r['message']??''));$image=null;
+        $html=(string)($r['message']??'');$text=nu_text($html);$image=null;
         if($m['images']!==''&&!empty($r['imagepath']))$image=$config['site_url'].$m['images'].rawurlencode(basename($r['imagepath']));
         $items[]=['id'=>(int)$r['id'],'category'=>$category,'title'=>nu_text((string)$r['title']),
             'excerpt'=>mb_substr($text,0,220),'content_text'=>$id===null?null:$text,'image_url'=>$image,
             'published_at'=>(string)($r['published_at']??$r['upload_date']??''),
             'url'=>$config['site_url'].$m['url'].rawurlencode((string)$r[$m['id']])];
+        if($id!==null)$items[array_key_last($items)]['body_blocks']=nu_post_blocks($html,$config['site_url']);
     }
     if($id!==null){if(!$items)throw new NuFailure(404,'NOT_FOUND','This article is unavailable.');return $items[0];}
     return ['items'=>$items,'page'=>$page,'has_more'=>$more];

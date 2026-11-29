@@ -13,12 +13,12 @@ function failure(int $status, string $code, string $message): never {
     response(['error'=>['code'=>$code,'message'=>$message]], $status);
 }
 function optionalWalletSnapshot(PDO $pdo,int $accountId): array {
-    require_once dirname(__DIR__,2).'/includes/central-wallet-bootstrap.php';
-    $pdo=nu_cwallet_pdo();
     $link=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=?');
     $link->execute([$accountId]);
     $walletId=(int)$link->fetchColumn();
     if($walletId<1)return ['wallet_id'=>0,'wallet'=>null];
+    require_once dirname(__DIR__,2).'/includes/central-wallet-bootstrap.php';
+    $pdo=nu_cwallet_pdo();
     $stmt=$pdo->prepare("SELECT a.balance_minor,a.currency,a.status FROM nu_cwallet_accounts a JOIN nu_cwallet_users u ON u.id=a.wallet_user_id WHERE a.wallet_user_id=? AND a.currency='NGN' AND u.status='active'");
     $stmt->execute([$walletId]);
     $wallet=$stmt->fetch(PDO::FETCH_ASSOC);
@@ -41,8 +41,9 @@ try {
     unset($_COOKIE[NU_AUTH_COOKIE]);
     $body = [];
     if ($method === 'POST' && $route !== '/profile/photo') {
-        $raw = file_get_contents('php://input', false, null, 0, 65537);
-        if (strlen($raw ?: '') > 65536) failure(413, 'TOO_LARGE', 'Request is too large.');
+        $limit = str_starts_with($route,'/pop-bank/') ? 160000 : 65536;
+        $raw = file_get_contents('php://input', false, null, 0, $limit+1);
+        if (strlen($raw ?: '') > $limit) failure(413, 'TOO_LARGE', 'Request is too large.');
         try { $body = json_decode($raw ?: '{}', true, 32, JSON_THROW_ON_ERROR); }
         catch (Throwable $e) { failure(400, 'INVALID_JSON', 'Send a valid request.'); }
         if (!is_array($body)) failure(400, 'INVALID_JSON', 'Send a valid request.');
@@ -65,8 +66,16 @@ try {
     }
     if (str_starts_with($route,'/premium') || str_starts_with($route,'/motivation') || $route==='/profile/preferences') {
         require_once $root.'/nu-mobile/companion/service.php';
-        $companion=new NuCompanion($pdo);
-        if($method==='GET' && $route==='/premium/config') response(['data'=>$companion->configuration()]);
+        $companion=new NuCompanion($pdo,null,static function() use($root): PDO {
+            require_once $root.'/includes/central-wallet-bootstrap.php';
+            return nu_cwallet_pdo();
+        });
+        if($method==='GET' && $route==='/premium/config') {
+            $plans=$companion->configuration();
+            $plans['wallet_checkout_ready']=($plans['new_subscriptions_enabled']||$plans['renewals_enabled'])
+                && $companion->walletCheckoutReady();
+            response(['data'=>$plans]);
+        }
         if($method==='GET' && $route==='/motivation/today') response(['data'=>['quote'=>$companion->dailyQuote()]]);
     }
     $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
@@ -91,6 +100,23 @@ try {
             failure(503,'POP_BANK_SETUP','The website POP question bank is temporarily unavailable.');
         }
     }
+    if ($method==='POST' && preg_match('#^/pop-bank/([a-z0-9-]{2,80})/grade$#D',$route,$paper)) {
+        require_once $root.'/nu-mobile/core.php';
+        require_once $root.'/nu-mobile/pop-practice/grading.php';
+        try {
+            $email=$pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
+            $email->execute([$accountId]);
+            $verified=$email->fetchColumn();
+            $verified=is_string($verified)&&filter_var($verified,FILTER_VALIDATE_EMAIL)?strtolower(trim($verified)):null;
+            $grader=new NuPopGrading(NuWebsitePopBank::connect($root));
+            response(['data'=>$grader->submit($accountId,$verified,$paper[1],$body)]);
+        } catch (NuFailure $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] POP grading setup: '.get_class($e).' '.$e->getCode());
+            failure(503,'POP_GRADING_SETUP','POP grading could not connect to the website question or result storage.');
+        }
+    }
     if ($method === 'POST' && $route === '/auth/logout') {
         $stmt=$pdo->prepare('UPDATE nu_auth_sessions SET revoked_at=NOW() WHERE token_hash=? AND account_id=?');
         $stmt->execute([hash('sha256',$match[1]),$accountId]);
@@ -110,7 +136,7 @@ try {
         }
         require_once $root.'/nu-mobile/tma/solver.php';
         $relay=new NuTmaRelay(NU_AUTH_COOKIE,$match[1]);
-        $solver=new NuMobileTmaSolver(Closure::fromCallable($relay));
+        $solver=new NuMobileTmaSolver(Closure::fromCallable($relay),(int)($nuConfig['tma_expected_price_minor']??3000));
         response(['data'=>$method==='GET'?$solver->configuration():$solver->answer($body)]);
     }
     if (str_starts_with($route, '/mock/')) {
@@ -136,6 +162,7 @@ try {
         }
         $mock = new NuMobileMock($mockDb, $accountId, is_string($verified) ? $verified : null, $attempts);
         try {
+            if ($method==='GET' && $route==='/mock/status') response(['data'=>$mock->status()]);
             if ($method==='GET' && $route==='/mock/courses') response(['data'=>['items'=>$mock->courses((string)($_GET['q']??''))]]);
             if ($method==='GET' && $route==='/mock/active') response(['data'=>['attempt'=>$mock->active()]]);
             if ($method==='GET' && $route==='/mock/history') response(['data'=>['items'=>$mock->history()]]);
@@ -190,15 +217,18 @@ try {
             if($method==='GET'&&preg_match('#^/orders/([1-9][0-9]{0,17})$#D',$route,$m))response(['data'=>$exams->order((int)$m[1])]);
             if(preg_match('#^/downloads/([1-9][0-9]{0,17})(/pdf)?$#D',$route,$m)){
                 if($method==='POST'&&!isset($m[2])){
-                    $exams->document((int)$m[1]);
+                    $pdf=$exams->document((int)$m[1],true);
+                    fclose($pdf['stream']);
                     response(['data'=>['url'=>'/downloads/'.$m[1].'/pdf']]);
                 }
                 if($method==='GET'&&isset($m[2])){
-                    $file=$exams->document((int)$m[1]);
+                    $pdf=$exams->document((int)$m[1]);
                     header('Content-Type: application/pdf');
                     header('Content-Disposition: inline; filename="exam-summary.pdf"');
-                    header('Content-Length: '.filesize($file));
-                    readfile($file);exit;
+                    header('Content-Length: '.$pdf['size']);
+                    fpassthru($pdf['stream']);
+                    fclose($pdf['stream']);
+                    exit;
                 }
             }
         }

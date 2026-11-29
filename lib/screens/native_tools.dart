@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'package:file_saver/file_saver.dart';
+import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pdfx/pdfx.dart';
@@ -20,6 +23,10 @@ class NativePdf extends StatefulWidget {
 }
 class _NativePdfState extends State<NativePdf>{
  PdfControllerPinch? controller;
+ Uint8List? purchasedBytes;
+ int? pdfSession;
+ bool exporting=false;
+ bool get purchased=>RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(widget.path);
  Object? error;
  bool saved=false,saving=false,fullScreen=false;
  int? bookmark;
@@ -36,13 +43,16 @@ class _NativePdfState extends State<NativePdf>{
    if(canDownload){
     try{_preferences=await SharedPreferences.getInstance();}catch(_){/* Online reading still works. */}
    }
-   final doc=cached!=null?await PdfDocument.openFile(cached.path):await PdfDocument.openData(await widget.api.getPdf(widget.path));
+   final session=widget.api.sessionGeneration;
+   final bytes=cached==null?await widget.api.getPdf(widget.path):null;
+   final doc=cached!=null?await PdfDocument.openFile(cached.path):await PdfDocument.openData(bytes!);
    if(!mounted){await doc.close();return;}
    final initial=(_preferences?.getInt('$_readerKey-position')??1).clamp(1,doc.pagesCount);
    final storedMark=_preferences?.getInt('$_readerKey-bookmark');
    setState((){
      saved=cached!=null;controller=PdfControllerPinch(document:Future.value(doc),initialPage:initial);
      count=doc.pagesCount;page=initial;
+     if(purchased){purchasedBytes=bytes;pdfSession=session;}
      bookmark=storedMark!=null&&storedMark<=count?storedMark:null;
    });
   }catch(e){if(mounted)setState(()=>error=e);}
@@ -55,6 +65,23 @@ class _NativePdfState extends State<NativePdf>{
    if(mounted){setState(()=>saved=true);nuMessage(context,'Saved to Downloads on this device.');}
   }catch(e){if(mounted)nuMessage(context,e is ApiException?e.message:'Could not save this PDF. Check your connection and available storage.');}
   finally{if(mounted)setState(()=>saving=false);}
+ }
+ Future<void> exportPdf({required bool print})async{
+  final bytes=purchasedBytes;
+  if(exporting||bytes==null||pdfSession!=widget.api.sessionGeneration)return;
+  setState(()=>exporting=true);
+  final cleaned=widget.title.replaceAll(RegExp(r'[^A-Za-z0-9 _.-]'),'').trim();
+  final name=cleaned.isEmpty?'Exam Summary':cleaned;
+  try{
+   if(print){
+    await Printing.layoutPdf(name:'$name.pdf',onLayout:(_)async=>bytes);
+   }else{
+    final destination=await FileSaver.instance.saveAs(
+      name:name,bytes:bytes,fileExtension:'pdf',mimeType:MimeType.pdf);
+    if(mounted&&destination!=null&&destination.isNotEmpty)nuMessage(context,'PDF saved.');
+   }
+  }catch(_){if(mounted)nuMessage(context,print?'Printing could not start.':'The PDF could not be saved.');}
+  finally{if(mounted)setState(()=>exporting=false);}
  }
  void _persistPosition(){
   final prefs=_preferences;
@@ -128,11 +155,17 @@ class _NativePdfState extends State<NativePdf>{
       case 'goto':if(bookmark!=null)turn(bookmark!);
       case 'full':setState(()=>fullScreen=true);
       case 'offline':unawaited(save());
+      case 'download':unawaited(exportPdf(print:false));
+      case 'print':unawaited(exportPdf(print:true));
      }
     },itemBuilder:(_)=>[
      PopupMenuItem(value:'bookmark',child:Text(bookmark==page?'Remove page bookmark':'Bookmark this page')),
      if(bookmark!=null)PopupMenuItem(value:'goto',child:Text('Go to bookmarked page ($bookmark)')),
      const PopupMenuItem(value:'full',child:Text('Full-screen reading')),
+     if(purchased&&purchasedBytes!=null) ...[
+       PopupMenuItem(value:'download',enabled:!exporting,child:const Text('Download PDF')),
+       PopupMenuItem(value:'print',enabled:!exporting,child:const Text('Print PDF')),
+     ],
      if(canDownload)PopupMenuItem(value:'offline',enabled:!saving&&!saved,
        child:Text(saved?'Available offline':'Save for offline reading')),
     ]),
@@ -459,16 +492,39 @@ class _NativeSummaryState extends State<NativeSummary> {
     }
   }
 
+  String _summaryText(Object? value) {
+    if (value is List) {
+      return value.map(_summaryText).where((text) => text.isNotEmpty).toSet().join('\n\n');
+    }
+    if (value is Map) {
+      final lead = (value['term'] ?? value['title'] ?? value['question'])?.toString().trim();
+      final text = value.entries.where((entry) => !['term','title','question'].contains(entry.key))
+        .map((entry) => _summaryText(entry.value)).where((item) => item.isNotEmpty).toSet().toList();
+      if (text.length > 1) {
+        final first = text.first.toLowerCase().replaceFirst(RegExp(r'[.!?]$'), '');
+        if (text.skip(1).any((next) => next.toLowerCase().startsWith('$first.')
+          || next.toLowerCase().startsWith('$first '))) text.removeAt(0);
+      }
+      if (lead == null || lead.isEmpty) return text.join(' ');
+      return text.isEmpty ? lead : '$lead — ${text.join(' ')}';
+    }
+    return value?.toString().trim() ?? '';
+  }
+
   List<Widget> structured(dynamic value) {
-    if (value is Map) return [for (final item in value.entries) ...[
-      NuTitle('${item.key}'.replaceAll('_',' ')), ...structured(item.value),
-    ]];
-    if (value is List) return [for (final item in value) ...structured(item)];
-    if (value == null) return [];
-    return [Padding(padding: const EdgeInsets.only(bottom: 9), child: GlassSurface(
-      radius: 16, padding: const EdgeInsets.all(13),
-      child: SelectableText('$value', style: const TextStyle(fontSize: 15, height: 1.6)),
-    ))];
+    const headings = {'overview':'Unit overview','key_terms':'Key terms','key_points':'Key points',
+      'revision_questions':'Quick review','worked_examples':'Worked examples','exam_tips':'Exam tips'};
+    final sections = value is Map && !value.containsKey('term') ? value : {'Study notes':value};
+    return [
+      for (final section in sections.entries)
+        if (_summaryText(section.value) case final String text when text.isNotEmpty) ...[
+          NuTitle(headings[section.key] ?? '${section.key}'.replaceAll('_',' ')),
+          Padding(padding:const EdgeInsets.only(bottom:9),child:GlassSurface(
+            radius:16,padding:const EdgeInsets.all(13),
+            child:SelectableText(text,style:const TextStyle(fontSize:15,height:1.6)),
+          )),
+        ],
+    ];
   }
 
   @override

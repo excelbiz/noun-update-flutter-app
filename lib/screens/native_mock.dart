@@ -29,10 +29,14 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
   String _mode = 'timed';
   Object? _error;
   bool _busy = false;
+  bool _storageBlocked = false;
   bool get _short => ((_course?['units'] as num?) ?? 2) <= 2;
   String get _courseTitle => _course == null
       ? 'Choose a course'
-      : '${_course!['code']} · ${_course!['title']}';
+      : [
+          '${_course!['code']}',
+          if ('${_course!['title'] ?? ''}'.trim().isNotEmpty) '${_course!['title']}',
+        ].join(' · ');
 
   @override
   void initState() {
@@ -49,9 +53,13 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
               ? Map<String, dynamic>.from(data['attempt'] as Map)
               : null;
           _error = null;
+          _storageBlocked = false;
         });
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted) setState(() {
+        _error = e;
+        _storageBlocked = e is ApiException && e.code == 'MOCK_STORAGE_SETUP';
+      });
     }
   }
 
@@ -208,7 +216,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                 label: _busy ? 'Opening exam…' : 'Start Mock Exam',
                 icon: Icons.play_arrow_rounded,
                 onPressed:
-                    _busy || _course?['available'] != true ? null : _start),
+                    _busy || _storageBlocked || _course?['available'] != true ? null : _start),
             if (_course != null && _course!['available'] != true)
               const Padding(
                   padding: EdgeInsets.only(top: 8),

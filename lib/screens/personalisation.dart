@@ -15,8 +15,10 @@ import '../widgets/glass_components.dart';
 import 'profile_cosmetics.dart';
 
 class PremiumPage extends StatefulWidget {
-  const PremiumPage({super.key,required this.api});
+  const PremiumPage({super.key,required this.api,this.onSignIn,this.onWalletChanged});
   final ApiClient api;
+  final Future<bool> Function()? onSignIn;
+  final Future<void> Function()? onWalletChanged;
   @override State<PremiumPage> createState()=>_PremiumPageState();
 }
 class _PremiumPageState extends State<PremiumPage>{
@@ -33,15 +35,22 @@ class _PremiumPageState extends State<PremiumPage>{
   }
   Future<void> _clearPurchaseKey(String account,String plan)async=>(await SharedPreferences.getInstance()).remove(_purchaseStorageKey(account,plan));
   Future<void> _buy(Map<String,dynamic> plan)async{
-    final premium=PremiumService.instance;final account=premium.accountId;
-    if(account==null){nuMessage(context,'Sign in to your NOUN Update account before purchasing Premium.');return;}
+    final premium=PremiumService.instance;
     if(purchasing)return;
+    if(premium.accountId==null){
+      final signIn=widget.onSignIn;
+      if(signIn==null){nuMessage(context,'Sign in to purchase Premium.');return;}
+      if(!await signIn()||!mounted)return;
+    }
+    final account=premium.accountId;
+    if(account==null)return;
+    final session=widget.api.sessionGeneration;
     final amount=_money(plan);
     final confirmed=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
       title:Text('${plan['name']} Premium'),content:Text('Confirm $amount for ${plan['billing_period']}. The server will recheck the current plan price and your central wallet before any debit. Your free academic tools stay free.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Pay $amount'))],
     ));
-    if(confirmed!=true||!mounted)return;
+    if(confirmed!=true||!mounted||session!=widget.api.sessionGeneration)return;
     setState(()=>purchasing=true);
     final planId='${plan['id']}';
     try{
@@ -51,13 +60,14 @@ class _PremiumPageState extends State<PremiumPage>{
       },idempotencyKey:key));
       await _clearPurchaseKey(account,planId);
       await premium.refresh(widget.api,account);
+      await widget.onWalletChanged?.call();
       if(!mounted)return;
       final expires=DateTime.tryParse('${result['expires_at']}');
       final expiry=expires==null?'': ' Access now runs until ${expires.toLocal().day}/${expires.toLocal().month}/${expires.toLocal().year}.';
       nuMessage(context,'Premium activated successfully.$expiry');
       setState(()=>config=widget.api.getJson('/premium/config').then(unpack));
     }on ApiException catch(e){
-      const definitelyNoDebit={'INVALID_PLAN','INVALID_PRICE','INVALID_REQUEST_KEY','PREMIUM_DISABLED','PLAN_UNAVAILABLE','PRICE_CHANGED','RENEWALS_DISABLED','SUBSCRIPTIONS_DISABLED','WALLET_UNAVAILABLE','INSUFFICIENT_BALANCE','WALLET_LINK_REQUIRED'};
+      const definitelyNoDebit={'INVALID_PLAN','INVALID_PRICE','INVALID_REQUEST_KEY','PREMIUM_DISABLED','PLAN_UNAVAILABLE','PRICE_CHANGED','RENEWALS_DISABLED','SUBSCRIPTIONS_DISABLED','WALLET_UNAVAILABLE','PREMIUM_WALLET_SETUP','INSUFFICIENT_BALANCE','WALLET_LINK_REQUIRED'};
       if(definitelyNoDebit.contains(e.code))await _clearPurchaseKey(account,planId);
       if(e.code=='PRICE_CHANGED'&&mounted)setState(()=>config=widget.api.getJson('/premium/config').then(unpack));
       if(mounted)nuMessage(context,e.message);
@@ -74,7 +84,9 @@ class _PremiumPageState extends State<PremiumPage>{
       if(c['premium_enabled']!=true)return const NuPanel(child:Text('Premium is currently unavailable. Your study tools remain available.'));
       final features=Map<String,dynamic>.from(c['premium_features'] as Map? ?? {});
       const labels={'ad_free':'Completely ad-free','premium_skins':'10 Premium skins','mock_analytics':'Advanced Mock analytics','pop_analytics':'Advanced POP analytics','reports':'Downloadable analytics reports','custom_icons':'Custom app icons','profile_frames':'Premium profile styles','seasonal_skins':'Seasonal skins','milestone_celebrations':'Enhanced milestone celebrations'};
-      final premium=PremiumService.instance;final saleOpen=premium.isPremium?c['renewals_enabled']==true:c['new_subscriptions_enabled']==true;
+      final premium=PremiumService.instance;
+      final checkoutReady=c['wallet_checkout_ready']!=false;
+      final saleOpen=premium.isPremium?c['renewals_enabled']==true:c['new_subscriptions_enabled']==true;
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         const NuTitle('Your Premium experience'),for(final entry in labels.entries)if(features[entry.key]==true&&(GreenGlass.of(context)==null||!['premium_skins','seasonal_skins','custom_icons'].contains(entry.key)))ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.check_circle_outline),title:Text(entry.value)),
         const NuTitle('Choose your plan'),for(final p in records(c['plans']))NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -82,9 +94,10 @@ class _PremiumPageState extends State<PremiumPage>{
           if(p['promotion_active']==true)Text('${p['currency']} ${((p['regular_price_minor'] as num)/100).toStringAsFixed(0)}',style:const TextStyle(decoration:TextDecoration.lineThrough)),
           Text('${p['currency']} ${((p['price_minor'] as num)/100).toStringAsFixed(0)} / ${p['billing_period']}',style:const TextStyle(fontSize:26,fontWeight:FontWeight.w800)),
           if(p['promotion_active']==true&&p['promotion_text']!=null)Text('${p['promotion_text']}'),const SizedBox(height:12),
-          FilledButton.icon(onPressed:saleOpen&&!purchasing?()=>_buy(p):null,icon:const Icon(Icons.account_balance_wallet_outlined),label:Text(premium.isPremium?'Extend with central wallet':'Buy with central wallet')),
+          FilledButton.icon(onPressed:saleOpen&&checkoutReady&&!purchasing?()=>_buy(p):null,icon:const Icon(Icons.account_balance_wallet_outlined),label:Text(premium.isPremium?'Extend with central wallet':'Buy with central wallet')),
         ])),
-        if(!saleOpen)NuPanel(child:Text(premium.isPremium?'Premium renewals are not open yet. Your current access remains unchanged.':'Premium purchases are not open yet. All free study tools remain available.')),
+        if(!saleOpen)NuPanel(child:Text(premium.isPremium?'Premium renewals are currently closed.':'Premium subscriptions are currently closed.'))
+        else if(!checkoutReady)const NuPanel(child:Text('Premium checkout could not connect to the Central Wallet.')),
         const NuPanel(child:Text('Premium payments use your existing NOUN Update central wallet. The server rechecks the live price, entitlement and wallet balance before any debit.')),
       ]);
     }),

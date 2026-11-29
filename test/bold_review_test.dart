@@ -85,7 +85,7 @@ void main(){
    expect(api.writes,isEmpty);await tester.pump(const Duration(seconds:5));await tester.pumpAndSettle();
    await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();
    expect(find.text('Tools & Wallet'),findsOneWidget);expect(find.text('Explore'),findsOneWidget);expect(find.text('Active'),findsNothing);
-   for(final title in ['Fee Checker','PAS Status','Personalised Timetable','Mock e-Exam','Result Checker','CGPA Calculator']){expect(find.text(title),findsWidgets);}
+   for(final title in ['Fee Checker','Personalised Timetable','Mock e-Exam','Result Checker','CGPA Calculator']){expect(find.text(title),findsWidgets);}
    expect(tester.takeException(),isNull);
    if(screenshots)await capture(tester,key,'bold-tools-$suffix');
    await tester.tap(find.text('See All').first);await tester.pumpAndSettle();

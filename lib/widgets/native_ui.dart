@@ -29,7 +29,7 @@ IconData serviceIcon(String id)=>switch(id){
  'course-summary'||'study-hub'=>Icons.lightbulb_rounded,'exam-summary'=>Icons.description_rounded,'calendar'=>Icons.calendar_month_rounded,
  'mock'=>Icons.desktop_windows_rounded,'result'=>Icons.bar_chart_rounded,'cgpa-calculator'=>Icons.calculate_rounded,
  'personalized-timetable'=>Icons.more_time_rounded,'marketplace'=>Icons.shopping_cart_rounded,'news'=>Icons.campaign_rounded,
- 'pas-status'=>Icons.fact_check_rounded,'tma-archive'||'past-questions'=>Icons.inventory_2_rounded,
+ 'tma-archive'||'past-questions'=>Icons.inventory_2_rounded,
  'study-planner'=>Icons.event_note_rounded,'exam-practice.html'||'pop-practice'=>Icons.edit_note_rounded,'tma-service'=>Icons.quiz_rounded,
  'ai-course-tutor'||'student-advisor'=>Icons.forum_rounded,'ai-exam-coach'=>Icons.psychology_rounded,
  'ai-result-analytics'||'ai-result-analytics-auto'||'ai-result-analytics-dashboard'||'transcript-analyzer'||'gpa-rescue'=>Icons.insights_rounded,

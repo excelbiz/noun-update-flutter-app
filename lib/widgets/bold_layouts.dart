@@ -22,7 +22,7 @@ TextStyle boldText(BuildContext context, {double size = 13, Color? color,
     fontWeight: weight);
 
 Color boldToolTone(String id) => switch (id) {
-  'course-summary' || 'pas-status' => boldPurple,
+  'course-summary' => boldPurple,
   'exam-summary' || 'mock' => boldBlue,
   'past-questions' || 'personalized-timetable' => boldRed,
   'courses' => boldGold,
@@ -32,7 +32,7 @@ Color boldToolTone(String id) => switch (id) {
 
 IconData boldToolIcon(String id) => switch (id) {
   'fees' => Icons.account_balance_wallet_outlined,
-  'pas-status' || 'course-summary' => Icons.description_outlined,
+  'course-summary' => Icons.description_outlined,
   'personalized-timetable' => Icons.calendar_month_outlined,
   'mock' || 'exam-summary' => Icons.fact_check_outlined,
   'past-questions' => Icons.help_outline_rounded,
@@ -511,7 +511,7 @@ class _BoldToolsLayoutState extends State<BoldToolsLayout> {
   VoidCallback get onHistory => widget.onHistory;
   VoidCallback get onUpdates => widget.onUpdates;
   @override Widget build(BuildContext context) {
-    const ids = ['fees', 'pas-status', 'personalized-timetable', 'mock', 'result', 'cgpa-calculator'];
+    const ids = ['fees', 'personalized-timetable', 'mock', 'result', 'cgpa-calculator'];
     final essential = [for (final id in ids) ...services.where((s) => s['id'] == id).take(1)];
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
     final rest = services.where((s) => !ids.contains(s['id'])).toList();
@@ -527,7 +527,7 @@ class _BoldToolsLayoutState extends State<BoldToolsLayout> {
           final s = essential[i], id = '${s['id']}';
           final label = id == 'mock' ? 'Mock e-Exam' : serviceLabel(id, '${s['label']}');
           final caption = switch (id) {'fees' => 'Check school fees and payment info',
-            'pas-status' => 'Check your assessment status', 'personalized-timetable' => 'Create and manage your study schedule',
+            'personalized-timetable' => 'Create and manage your study schedule',
             'mock' => 'Practise with real exam experience', 'result' => 'Check your results instantly', _ => 'Calculate your CGPA easily'};
           return BoldPanel(padding: const EdgeInsets.all(11), onTap: () => onOpen(s), child: Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: [BoldGlyph(boldToolIcon(id), lineId: id, tone: boldToolTone(id), size: 32),

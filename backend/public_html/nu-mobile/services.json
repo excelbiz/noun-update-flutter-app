@@ -594,15 +594,6 @@
     "mode": "web"
   },
   {
-    "id": "pas-status",
-    "label": "PAS Status",
-    "path": "/pas-status",
-    "group": "Academics",
-    "icon": "shield",
-    "enabled": true,
-    "mode": "web"
-  },
-  {
     "id": "study-hub",
     "label": "Study Hub",
     "path": "/study-hub",

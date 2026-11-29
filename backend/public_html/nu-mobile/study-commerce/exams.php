@@ -2,30 +2,23 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/wallet.php';
+require_once __DIR__.'/pdfs.php';
 
 final class NuCentralExamSummaries
 {
     private ?PDO $content=null;
+    private readonly NuExamPdfs $pdfs;
 
     public function __construct(
         private readonly NuStudyWallet $buyer,
         private readonly array $config,
-    ) {}
+        ?NuExamPdfs $pdfs=null,
+    ) { $this->pdfs=$pdfs??new NuExamPdfs($config); }
 
     private function content(): PDO
     { return $this->content??=nu_connect($this->config['content_db']); }
 
-    private function pdf(string $stored): string
-    {
-        // Reading an already purchased local file does not need the catalogue database.
-        $path=nu_local_purchase_file($this->config,$stored);
-        $size=filesize($path);
-        if($size===false||$size<5||$size>50000000||file_get_contents($path,false,null,0,5)!=='%PDF-')
-            throw new NuFailure(422,'FILE_UNAVAILABLE','This Exam Summary PDF is not available.');
-        return $path;
-    }
-
-    private function items(array $ids): array
+    private function items(array $ids, bool $verify): array
     {
         $sql='SELECT id,name,price,file_path FROM files WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY id';
         $s=$this->content()->prepare($sql);
@@ -33,11 +26,14 @@ final class NuCentralExamSummaries
         $items=[];
         foreach($s->fetchAll(PDO::FETCH_ASSOC) as $row){
             $source=(string)($this->config['exam_summary_local_files'][(int)$row['id']]??$row['file_path']);
-            try {
-                $this->pdf($source);
-            } catch (NuFailure $e) {
-                if ($e->reason!=='FILE_UNAVAILABLE') throw $e;
-                throw new NuFailure(422,'FILE_UNAVAILABLE','Exam Summary #'.(int)$row['id'].' is missing a usable local PDF. Your wallet has not been charged.');
+            if ($verify) {
+                try {
+                    $pdf=$this->pdfs->open($source,true);
+                    fclose($pdf['stream']);
+                } catch (NuFailure $e) {
+                    if (!in_array($e->reason,['FILE_UNAVAILABLE','DRIVE_PDF_UNAVAILABLE'],true)) throw $e;
+                    throw new NuFailure(422,$e->reason,'Exam Summary #'.(int)$row['id'].' has no accessible PDF. Your wallet has not been charged.');
+                }
             }
             $items[]=['file_id'=>(int)$row['id'],'name'=>(string)$row['name'],
                 'price_kobo'=>nu_money_to_kobo($row['price']),'file_path'=>$source];
@@ -75,7 +71,7 @@ final class NuCentralExamSummaries
         $this->buyer->wallet();
         $this->buyer->rate('exam-quote',40);
         $this->checkOwned($ids);
-        $items=$this->items($ids);
+        $items=$this->items($ids,true);
         [$subtotal,$fee,$total]=$this->totals($items);
         $quote=bin2hex(random_bytes(16));
         $expires=gmdate('Y-m-d H:i:s',time()+600);
@@ -95,7 +91,13 @@ final class NuCentralExamSummaries
         if(!is_string($quote)||!preg_match('/^[a-f0-9]{32}$/D',$quote))
             throw new NuFailure(422,'INVALID_QUOTE','Review your order total before paying.');
         $key='study:exam:'.hash('sha256',$this->buyer->account.':'.$quote);
-        $orderId=$this->buyer->purchase(['nu_mobile_exam_quotes','nu_mobile_exam_items'],function(array $wallet)use($quote,$walletUser,$key){
+        $existing=$this->buyer->row("SELECT id FROM nu_cwallet_orders WHERE idempotency_key=? AND service_code='mobile_exam_summary'",[$key]);
+        if ($existing) return $this->order((int)$existing['id']);
+        $current=$this->buyer->row('SELECT items_json FROM nu_mobile_exam_quotes
+            WHERE id=? AND account_id=? AND wallet_user_id=? AND expires_at>UTC_TIMESTAMP()',[$quote,$this->buyer->account,$walletUser]);
+        if (!$current) throw new NuFailure(409,'QUOTE_EXPIRED','Review a fresh order total before paying.');
+        $validated=$this->items(array_column(json_decode($current['items_json'],true,32,JSON_THROW_ON_ERROR),'file_id'),true);
+        $orderId=$this->buyer->purchase(['nu_mobile_exam_quotes','nu_mobile_exam_items'],function(array $wallet)use($quote,$walletUser,$key,$validated){
             $old=$this->buyer->row("SELECT id FROM nu_cwallet_orders WHERE idempotency_key=? AND service_code='mobile_exam_summary'",[$key]);
             if($old)return (int)$old['id'];
             $q=$this->buyer->row('SELECT * FROM nu_mobile_exam_quotes WHERE id=? AND account_id=? AND wallet_user_id=? FOR UPDATE',
@@ -111,9 +113,9 @@ final class NuCentralExamSummaries
             $ids=array_column($quoted,'file_id');
             if(!$ids||count($ids)>30)throw new RuntimeException('Exam quote data is invalid.');
             $this->checkOwned($ids);
-            $items=$this->items($ids);
+            $items=$this->items($ids,false);
             [$subtotal,$fee,$total]=$this->totals($items);
-            if($items!==$quoted||$total!==(int)$q['total_minor']||$fee!==(int)$q['fee_minor'])
+            if($items!==$validated||$items!==$quoted||$total!==(int)$q['total_minor']||$fee!==(int)$q['fee_minor'])
                 throw new NuFailure(409,'PRICE_CHANGED','This order changed. Review a fresh total before paying.');
             $id=$this->buyer->debit($wallet,'mobile_exam_summary','exam-summaries',$total,$key,'Exam Summaries',
                 ['subtotal_kobo'=>$subtotal,'fee_kobo'=>$fee,'quote_id'=>$quote]);
@@ -152,18 +154,18 @@ final class NuCentralExamSummaries
         return $order;
     }
 
-    public function document(int $id): string
+    public function document(int $id, bool $probe = false): array
     {
         $row=$this->buyer->row("SELECT i.file_id,i.file_path FROM nu_mobile_exam_items i JOIN nu_cwallet_orders o ON o.id=i.order_id
             WHERE i.id=? AND i.account_id=? AND o.service_code='mobile_exam_summary' AND o.status='fulfilled'",
             [$id,$this->buyer->account]);
         if(!$row)throw new NuFailure(404,'FILE_NOT_OWNED','This PDF is not in your account.');
         try {
-            return $this->pdf($row['file_path']);
+            return $this->pdfs->open($row['file_path'],$probe);
         } catch (NuFailure $e) {
             $mapping=$this->config['exam_summary_local_files'][(int)$row['file_id']]??null;
-            if (!is_string($mapping)||$mapping===$row['file_path']||$e->reason!=='FILE_UNAVAILABLE') throw $e;
-            return $this->pdf($mapping);
+            if (!is_string($mapping)||$mapping===$row['file_path']||!in_array($e->reason,['FILE_UNAVAILABLE','DRIVE_PDF_UNAVAILABLE'],true)) throw $e;
+            return $this->pdfs->open($mapping,$probe);
         }
     }
 }

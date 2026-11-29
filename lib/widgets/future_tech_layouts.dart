@@ -10,11 +10,11 @@ TextStyle techText(BuildContext c,{double size=13,Color? color,FontWeight weight
  TextStyle(fontFamily:'NUSans',fontSize:size,height:1.22,fontWeight:weight,color:color??SkinTokens.of(c).ink);
 Color techTone(String id)=>switch(id){'my-courses'||'result'=>const Color(0xffd8273b),
  'course-summary'||'fees'=>const Color(0xff0aaf70),'exam-summary'||'cgpa-calculator'=>const Color(0xffe38717),
- 'pas-status'||'mock'=>const Color(0xff7137d7),'project-topic-generator'=>const Color(0xffe9b21c),
+ 'mock'=>const Color(0xff7137d7),'project-topic-generator'=>const Color(0xffe9b21c),
  _=>const Color(0xff367fde)};
 IconData techIcon(String id)=>switch(id){'my-courses'=>Icons.menu_book_rounded,'course-summary'=>Icons.article_rounded,
  'exam-summary'=>Icons.assignment_rounded,'past-questions'=>Icons.help_rounded,'courses'=>Icons.folder_rounded,
- 'study-hub'=>Icons.school_rounded,'fees'=>Icons.account_balance_wallet_outlined,'pas-status'=>Icons.description_outlined,'personalized-timetable'=>Icons.calendar_month_rounded,'result'=>Icons.bar_chart_rounded,'cgpa-calculator'=>Icons.calculate_outlined,'mock'=>Icons.desktop_windows_outlined,'project-topic-generator'=>Icons.lightbulb_outline,_=>serviceIcon(id)};
+ 'study-hub'=>Icons.school_rounded,'fees'=>Icons.account_balance_wallet_outlined,'personalized-timetable'=>Icons.calendar_month_rounded,'result'=>Icons.bar_chart_rounded,'cgpa-calculator'=>Icons.calculate_outlined,'mock'=>Icons.desktop_windows_outlined,'project-topic-generator'=>Icons.lightbulb_outline,_=>serviceIcon(id)};
 
 class TechGlyph extends StatelessWidget{
  const TechGlyph(this.icon,{super.key,this.color=const Color(0xff0aaf70),this.size=43});
@@ -82,9 +82,9 @@ class TechResourceLayout extends StatelessWidget{
  final List<Map<String,dynamic>> services;final bool study;final void Function(Map<String,dynamic>) onOpen,onTogglePin;
  final VoidCallback onCourses,onSearch,onUpdates;final ValueChanged<String> onSearchChanged;final String search;final Set<String> pinned;
  @override Widget build(BuildContext c){
-  final ids=study?['my-courses','course-summary','exam-summary','past-questions','courses','study-hub']:['fees','pas-status','personalized-timetable','result','cgpa-calculator','mock','project-topic-generator'];
+  final ids=study?['my-courses','course-summary','exam-summary','past-questions','courses','study-hub']:['fees','personalized-timetable','result','cgpa-calculator','mock','project-topic-generator'];
   const captions={'my-courses':'View and manage all your courses','course-summary':'Key points and simplified notes','exam-summary':'Likely questions and exam focus','past-questions':'Access past questions & answers','courses':'Download study materials','study-hub':'Smart resources for better learning',
-   'fees':'Check current school fees','pas-status':'Check your PAS clearance status','personalized-timetable':'Create and manage your study plan','result':'Check and track your results','cgpa-calculator':'Calculate your CGPA instantly','mock':'Practise with CBT-style questions','project-topic-generator':'Get research project topic ideas'};
+   'fees':'Check current school fees','personalized-timetable':'Create and manage your study plan','result':'Check and track your results','cgpa-calculator':'Calculate your CGPA instantly','mock':'Practise with CBT-style questions','project-topic-generator':'Get research project topic ideas'};
   final rows=<Widget>[];
   for(final id in ids){if(id=='my-courses'){rows.add(TechResourceRow(id:id,title:'My Courses',caption:captions[id]!,onTap:onCourses));continue;}
    final found=services.where((s)=>s['id']==id);if(found.isEmpty)continue;final s=found.first;

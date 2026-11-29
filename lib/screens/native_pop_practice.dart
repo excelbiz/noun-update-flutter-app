@@ -8,6 +8,7 @@ import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
 import 'native_past_questions.dart';
+import 'pop_written_exam.dart';
 
 const popTitle = 'POP Exam Practice';
 const _difficulties = {'': 'Any difficulty', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
@@ -54,7 +55,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
           return [for (final row in rows) {...row, 'from_bank': true}];
         }
       } on ApiException catch (error) {
-        if (error.statusCode != 404) rethrow;
+        if (error.statusCode != 404 && error.code != 'NOT_AVAILABLE') rethrow;
       }
     }
     try {
@@ -107,7 +108,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     child: ListView(padding: const EdgeInsets.fromLTRB(15, 10, 15, 28), children: [
       const GlassHero(title: 'Practise with pen and paper', subtitle: 'Written practice for POP courses',
         icon: Icons.edit_note_rounded),
-      const NuTitle('Find a practice paper', subtitle: 'Choose a POP course and write your answers in your notebook.'),
+      const NuTitle('Find a practice paper', subtitle: 'Choose a POP course and difficulty to open a written exam.'),
       if (widget.courses.isNotEmpty)
         Wrap(spacing: 5, children: [
           for (final code in widget.courses.take(8))
@@ -176,6 +177,7 @@ class _PopPaperState extends State<_PopPaper> {
   late Future<void> loading;
   late SharedPreferences storage;
   String title = '', instructions = '';
+  Map<String, dynamic>? gradedPaper;
   List<Map<String, dynamic>> questions = [];
   Set<int> attempted = {};
   int page = 0;
@@ -206,6 +208,8 @@ class _PopPaperState extends State<_PopPaper> {
     title = '${p['course_code']} · ${p['title']}';
     instructions = '${p['instructions'] ?? ''}';
     questions = items;
+    gradedPaper = widget.fromBank && items.length == 6 && p['duration_minutes'] is int
+        && version is String && _paperId.hasMatch(version) ? p : null;
     final oldPage = saved['page'];
     page = oldPage is int ? oldPage.clamp(0, items.length - 1).toInt() : 0;
     attempted = {for (final n in saved['attempted'] is List ? saved['attempted'] as List : [])
@@ -247,6 +251,12 @@ class _PopPaperState extends State<_PopPaper> {
           icon: review ? Icons.fact_check_outlined : Icons.edit_note_rounded),
         const SizedBox(height: 10),
         if (instructions.isNotEmpty && !review) NuPanel(child: Text(instructions)),
+        if (!review && gradedPaper != null)
+          GlassAction(label: 'Open graded practice', icon: Icons.edit_note_rounded, onPressed: () async {
+            final finished = await pushNu<bool>(context, PopWrittenExam(api: widget.api,
+              scope: widget.scope, paper: gradedPaper!));
+            if (mounted && finished == true) Navigator.pop(this.context);
+          }),
         if (saveFailed) const NuPanel(child: Text('Your progress could not be saved on this device.')),
         NuPanel(padding: 11, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Question ${page + 1} / ${questions.length} · ${attempted.length} attempted'),

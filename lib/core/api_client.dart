@@ -137,7 +137,7 @@ class ApiClient {
       queryParameters:{...route.queryParameters,'route':route.path});
     // Use the PHP entry point for study catalogues, including on shared hosts
     // where URL rewriting is disabled.
-    if(route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
+    if(route.path=='/project-writer'||route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
       ||route.path=='/past-questions'||route.path=='/past-questions/pdf'
       ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')){
       return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
@@ -173,13 +173,15 @@ class ApiClient {
           headers: headers,
           body: jsonEncode(body),
         )
-        .timeout(Duration(seconds: path.startsWith('/course-summary') ? 300 : 60));
+        .timeout(Duration(seconds: path.startsWith('/course-summary') ? 300
+          : path.startsWith('/pop-bank/') ? 100 : 60));
     if (response.statusCode == 401 && _central(path) && !path.startsWith('/auth/') && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       final retryHeaders = await _headers(path);
       if (idempotencyKey != null) retryHeaders['Idempotency-Key'] = idempotencyKey;
       response = await _client.post(_uri(path), headers: retryHeaders,
-        body: jsonEncode(body)).timeout(Duration(seconds: path.startsWith('/course-summary') ? 300 : 60));
+        body: jsonEncode(body)).timeout(Duration(seconds: path.startsWith('/course-summary') ? 300
+          : path.startsWith('/pop-bank/') ? 100 : 60));
     }
     return _decode(response);
   }
@@ -364,7 +366,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.10',
+      'X-App-Version': '0.10.11',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

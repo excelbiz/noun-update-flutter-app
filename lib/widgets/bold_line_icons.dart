@@ -8,7 +8,7 @@ class BoldLineIcon extends StatelessWidget {
   final Color color;
   static bool supports(String id) => const {'my-courses', 'fees', 'courses', 'past-questions',
     'exam-summary', 'personalized-timetable', 'study-hub', 'cgpa-calculator', 'result',
-    'tools', 'mock', 'course-summary', 'pas-status', 'past-paper'}.contains(id);
+    'tools', 'mock', 'course-summary', 'past-paper'}.contains(id);
   @override Widget build(BuildContext context) => ExcludeSemantics(child: SizedBox(
     width: size, height: size, child: CustomPaint(painter: _BoldLinePainter(id, color))));
 }

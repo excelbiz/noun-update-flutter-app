@@ -22,7 +22,10 @@ final class NuMobileMock
     private static function storageFailure(PDOException $error): NuMockFailure
     {
         error_log('[CENTRAL MOBILE API] Mock attempt SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));
-        return new NuMockFailure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open or save attempts. Try again shortly.');
+        $message=(int)($error->errorInfo[1]??0)===1146
+            ? 'Mock attempt storage needs to be set up on the server.'
+            : 'Mock e-Exam could not open or save attempts. Try again shortly.';
+        return new NuMockFailure(503,'MOCK_STORAGE_SETUP',$message);
     }
 
     private function attemptRows(string $sql, array $parameters): array
@@ -72,6 +75,14 @@ final class NuMobileMock
             'id'=>(int)$c['id'],'code'=>(string)$c['name'],'title'=>(string)$c['title'],'units'=>(int)$c['units'],
             'available'=>self::free($c)||isset($access[(int)$c['id']]),
         ], $source);
+    }
+
+    public function status(): array
+    {
+        $this->rows('SELECT id,course_id,question_type,options,answer FROM questions LIMIT 0');
+        $this->attemptRows('SELECT id,account_id,active_account_id,questions_json,answers_json,visited_json,deadline,
+            score,question_count,finished_at FROM nu_mobile_mock_runs LIMIT 0',[]);
+        return ['question_bank'=>true,'attempt_storage'=>true];
     }
 
     public function active(): ?array
