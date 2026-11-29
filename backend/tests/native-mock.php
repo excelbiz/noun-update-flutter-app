@@ -54,4 +54,14 @@ $expired=$me->change($long['id'],'finish',['index'=>0,'answer'=>$answer]);
 ok($expired['status']==='finished'&&$expired['score']===0,'The server deadline prevents late answers');
 $practice=$me->start(2,'practice');
 ok($practice['deadline']===null&&$practice['mode']==='practice','Practice mode has no clock deadline');
+$separate=new PDO('mysql:host=127.0.0.1;port=3306;dbname=information_schema','root','test-only-password',
+    [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$split=new NuMobileMock($pdo,72,null,$separate);
+ok($split->courses('GST101')[0]['available']===true,'Question bank works with a separate attempt connection');
+try {
+    $split->active();
+    throw new RuntimeException('Expected a storage error.');
+} catch(NuMockFailure $e) {
+    ok($e->reason==='MOCK_STORAGE_SETUP','Missing separate attempt table has a distinct error code');
+}
 echo "$checks native mock checks passed.\n";

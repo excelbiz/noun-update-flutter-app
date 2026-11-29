@@ -28,8 +28,7 @@ try {
     if ($method === 'GET' && ($path === '/past-questions' || $path === '/past-questions/pdf' || $path === '/tma-archive')) {
         require_once dirname(__DIR__,2).'/nu-mobile/past-questions/service.php';
         $code = nu_past_query($_GET['q']??'');
-        $source = $nuConfig['past_questions_file']??getenv('NU_PAST_QUESTIONS_FILE');
-        $source = is_string($source)&&trim($source)!==''?$source:null;
+        $source = $path === '/tma-archive' ? null : nu_past_source($nuConfig);
         if ($path === '/tma-archive' || ($path === '/past-questions' && $source===null)) {
             require_once dirname(__DIR__,2).'/nu-mobile/tma/archive.php';
             nu_send(['items'=>nu_archive_search($code,$path==='/tma-archive')]);

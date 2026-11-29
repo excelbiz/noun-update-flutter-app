@@ -15,10 +15,11 @@ final _paperId = RegExp(r'^[a-z0-9][a-z0-9-]{1,79}$');
 final _courseCode = RegExp(r'^[A-Z]{2,5}[0-9]{3}$');
 
 class NativePopPractice extends StatefulWidget {
-  const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const []});
+  const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const [], this.onSignIn});
   final ApiClient api;
   final String scope;
   final List<String> courses;
+  final Future<String?> Function()? onSignIn;
 
   @override
   State<NativePopPractice> createState() => _NativePopPracticeState();
@@ -27,11 +28,15 @@ class NativePopPractice extends StatefulWidget {
 class _NativePopPracticeState extends State<NativePopPractice> {
   final course = TextEditingController();
   String difficulty = '';
+  late String scope;
+  bool signingIn = false;
+  bool get signedIn => RegExp(r'^\d+$').hasMatch(scope);
   late Future<List<Map<String, dynamic>>> papers;
 
   @override
   void initState() {
     super.initState();
+    scope = widget.scope;
     papers = _load('', '');
   }
 
@@ -40,17 +45,43 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       if (code.isNotEmpty) 'course': code,
       if (level.isNotEmpty) 'difficulty': level,
     }).query;
+    final suffix = query.isEmpty ? '' : '?$query';
+    if (signedIn) {
+      try {
+        final bank = unpack(await widget.api.getJson('/pop-bank$suffix'));
+        final rows = records(bank['items']).where((row) => _paperId.hasMatch('${row['id']}')).toList();
+        if (rows.isNotEmpty) {
+          return [for (final row in rows) {...row, 'from_bank': true}];
+        }
+      } on ApiException catch (error) {
+        if (error.statusCode != 404) rethrow;
+      }
+    }
     try {
-      final body = unpack(await widget.api.getJson('/pop-practice${query.isEmpty ? '' : '?$query'}'));
+      final body = unpack(await widget.api.getJson('/pop-practice$suffix'));
       return records(body['items']).where((row) {
         final level = row['level'];
         return _paperId.hasMatch('${row['id']}') && level is int && level >= 300;
       }).toList();
-    } on ApiException catch (e) {
-      if (e.statusCode == 404 || e.code == 'POP_NOT_PUBLISHED') {
-        throw const ApiException('POP papers have not been published to the app yet.');
-      }
+    } on ApiException catch (error) {
+      if (error.statusCode == 404 || error.code == 'POP_NOT_PUBLISHED') return [];
       rethrow;
+    }
+  }
+
+  Future<void> signIn() async {
+    final prompt = widget.onSignIn;
+    if (signingIn || prompt == null) return;
+    setState(() => signingIn = true);
+    try {
+      final account = await prompt();
+      if (account == null || !mounted) return;
+      setState(() => scope = account);
+      search();
+    } catch (error) {
+      if (mounted) nuMessage(context, error);
+    } finally {
+      if (mounted) setState(() => signingIn = false);
     }
   }
 
@@ -74,7 +105,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   Widget build(BuildContext context) => NuPage(
     title: popTitle,
     child: ListView(padding: const EdgeInsets.fromLTRB(15, 10, 15, 28), children: [
-      const GlassHero(title: 'Practise with pen and paper', subtitle: '300 level and above · Written answers',
+      const GlassHero(title: 'Practise with pen and paper', subtitle: 'Written practice for POP courses',
         icon: Icons.edit_note_rounded),
       const NuTitle('Find a practice paper', subtitle: 'Choose a POP course and write your answers in your notebook.'),
       if (widget.courses.isNotEmpty)
@@ -95,7 +126,10 @@ class _NativePopPracticeState extends State<NativePopPractice> {
         onChanged: (value) { setState(() => difficulty = value ?? ''); search(); }),
       const SizedBox(height: 10),
       GlassAction(label: 'Find POP papers', icon: Icons.search, onPressed: search),
-      const NuTitle('Published POP papers'),
+      const NuTitle('POP practice papers'),
+      if (!signedIn && widget.onSignIn != null)
+        GlassAction(label: 'Sign in to find website practice papers', icon: Icons.login,
+          onPressed: signingIn ? null : signIn),
       FutureBuilder<List<Map<String, dynamic>>>(future: papers, builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
         final rows = snapshot.data ?? [];
@@ -105,9 +139,9 @@ class _NativePopPracticeState extends State<NativePopPractice> {
               StudyError(feature: popTitle, error: snapshot.error!, retry: search)
             else StudyNotice(
               title: 'No written practice papers found',
-              message: course.text.trim().isEmpty && difficulty.isEmpty
-                  ? 'The website has not published written practice papers to the app yet.'
-                  : 'There are no published papers for these filters. Try a different course or difficulty.',
+              message: signedIn
+                  ? 'No complete saved paper matches these filters. Try another POP course or difficulty.'
+                  : 'Sign in to search the website question bank.',
             ),
             const SizedBox(height: 8),
             GlassRow(
@@ -122,7 +156,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
             GlassRow(icon: Icons.description_outlined,
               title: '${row['course_code']} · ${row['title']}',
               subtitle: '${_difficulties[row['difficulty']] ?? 'Practice'} · ${row['question_count']} written questions',
-              onTap: () => pushNu(context, _PopPaper(api: widget.api, scope: widget.scope, id: row['id'] as String))),
+              onTap: () => pushNu(context, _PopPaper(api: widget.api, scope: scope, id: row['id'] as String, fromBank: row['from_bank'] == true))),
         ]);
       }),
     ]),
@@ -130,9 +164,10 @@ class _NativePopPracticeState extends State<NativePopPractice> {
 }
 
 class _PopPaper extends StatefulWidget {
-  const _PopPaper({required this.api, required this.scope, required this.id});
+  const _PopPaper({required this.api, required this.scope, required this.id, required this.fromBank});
   final ApiClient api;
   final String scope, id;
+  final bool fromBank;
   @override
   State<_PopPaper> createState() => _PopPaperState();
 }
@@ -146,13 +181,17 @@ class _PopPaperState extends State<_PopPaper> {
   int page = 0;
   bool review = false, saveFailed = false;
   Future<void> _writes = Future<void>.value();
-  String get key => 'nu_pop_paper_${widget.scope}_${widget.id}';
+  String revision = '';
+  String get key => 'nu_pop_paper_${widget.scope}_${widget.id}$revision';
 
   @override
   void initState() { super.initState(); loading = load(); }
 
   Future<void> load() async {
-    final p = unpack(await widget.api.getJson('/pop-practice/${widget.id}'));
+    final endpoint = widget.fromBank ? '/pop-bank' : '/pop-practice';
+    final p = unpack(await widget.api.getJson('$endpoint/${widget.id}'));
+    final version = p['revision'];
+    revision = version is String && _paperId.hasMatch(version) ? '_$version' : '';
     final items = records(p['questions']);
     if (p['id'] != widget.id || items.isEmpty || items.length > 30
         || items.any((row) => row['prompt'] is! String || (row['prompt'] as String).trim().isEmpty)) {

@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 final class NuTmaRelay {
     private CurlHandle $curl;
+    private string $controller='/api/premium-tma/answer.php';
     private const ORIGIN='https://nounupdate.com';
     public function __construct(string $cookieName,string $token) {
         if(!function_exists('curl_init')||!preg_match('/^[a-zA-Z0-9_\-]{1,80}$/D',$cookieName)
@@ -24,10 +25,19 @@ final class NuTmaRelay {
     }
 
     public function __invoke(string $intent,?array $body=null,string $csrf='',int $price=0): array {
+        $result=$this->request($intent,$body,$csrf,$price);
+        if ($intent==='quote'&&$result[0]===405&&$this->controller==='/api/premium-tma/answer.php') {
+            $this->controller='/api/premium-tma/mobile.php';
+            return $this->request('quote',null,'',0);
+        }
+        return $result;
+    }
+
+    private function request(string $intent,?array $body,string $csrf,int $price): array {
         $path=match($intent){
-            'quote'=>'/api/premium-tma/answer.php?mobile_quote=1',
+            'quote'=>$this->controller.'?mobile_quote=1',
             'portal'=>'/premium-tma-portal',
-            'answer'=>'/api/premium-tma/answer.php',
+            'answer'=>$this->controller,
         };
         $raw='';
         $options=[

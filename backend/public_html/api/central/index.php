@@ -76,6 +76,21 @@ try {
     header_remove('Set-Cookie');
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
+    if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9-]{2,80}))?$#D',$route,$paper)) {
+        require_once $root.'/nu-mobile/core.php';
+        require_once $root.'/nu-mobile/pop-practice/cache.php';
+        try {
+            $bank=NuWebsitePopBank::connect($root);
+            response(['data'=>isset($paper[1])?$bank->paper($paper[1]):$bank->catalogue(
+                is_string($_GET['course']??null)?$_GET['course']:'',
+                is_string($_GET['difficulty']??null)?$_GET['difficulty']:'')]);
+        } catch (NuFailure $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] POP bank unavailable: '.get_class($e).' '.$e->getCode());
+            failure(503,'POP_BANK_SETUP','The website POP question bank is temporarily unavailable.');
+        }
+    }
     if ($method === 'POST' && $route === '/auth/logout') {
         $stmt=$pdo->prepare('UPDATE nu_auth_sessions SET revoked_at=NOW() WHERE token_hash=? AND account_id=?');
         $stmt->execute([hash('sha256',$match[1]),$accountId]);
@@ -113,7 +128,13 @@ try {
         $email = $pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
         $email->execute([$accountId]);
         $verified = $email->fetchColumn();
-        $mock = new NuMobileMock($mockDb, $accountId, is_string($verified) ? $verified : null);
+        try {
+            $attempts=isset($nuConfig['mock_attempt_db'])?nu_connect($nuConfig['mock_attempt_db']):null;
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] Mock attempt connection failed: '.get_class($e).' '.$e->getCode());
+            failure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open saved attempts. Try again shortly.');
+        }
+        $mock = new NuMobileMock($mockDb, $accountId, is_string($verified) ? $verified : null, $attempts);
         try {
             if ($method==='GET' && $route==='/mock/courses') response(['data'=>['items'=>$mock->courses((string)($_GET['q']??''))]]);
             if ($method==='GET' && $route==='/mock/active') response(['data'=>['attempt'=>$mock->active()]]);
@@ -130,8 +151,8 @@ try {
             }
         } catch (NuMockFailure $e) { failure($e->status,$e->reason,$e->getMessage()); }
         catch (PDOException $e) {
-            error_log('[CENTRAL MOBILE API] Mock query failed: '.$e->getCode());
-            failure(503,'MOCK_BANK_SETUP','The Mock question bank or attempt storage is unavailable. Try again shortly.');
+            error_log('[CENTRAL MOBILE API] Mock bank SQLSTATE '.$e->getCode().' driver '.(int)($e->errorInfo[1]??0));
+            failure(503,'MOCK_BANK_SETUP','The Mock question bank is unavailable. Try again shortly.');
         }
         failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
     }

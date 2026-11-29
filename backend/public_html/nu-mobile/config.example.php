@@ -8,10 +8,13 @@ return [
     // 'pop_papers_file' => '/home/your-account/nounupdate-private/mobile-pop-papers.json',
     // Optional operator-approved JSON outside the public web root.
     // 'native_information_file' => '/home/your-account/private/mobile-information.json',
+    // 'past_questions_source' => 'website', // Use the public website Past Questions list.
     // Optional approved PDF index if the public website catalogue is unavailable.
     // 'past_questions_file' => '/home/your-account/private/mobile-past-questions.json',
     // Set this only if Mock credentials are not already supplied as NU_MOCK_DB_*.
     // 'mock_db' => ['host'=>'localhost', 'name'=>'existing_mock_database', 'user'=>'existing_mock_user', 'pass'=>'...'],
+    // Keep the existing attempt database once mobile attempts have been recorded.
+    // 'mock_attempt_db' => ['host'=>'localhost', 'name'=>'existing_attempt_database', 'user'=>'existing_attempt_user', 'pass'=>'...'],
     // Reuse the website's Course Summary text/cache database if different from wallet_db.
     // 'summary_db' => ['host'=>'localhost', 'name'=>'existing_summary_database', 'user'=>'existing_summary_user', 'pass'=>'...'],
     'content_db' => [
@@ -22,6 +25,8 @@ return [
     ],
     // Retains the existing Exam Summary checkout's 1.5% service charge.
     'exam_fee_basis_points' => 150,
+    // Existing files.id => PDF path relative to public_html, inside download_roots.
+    // 'exam_summary_local_files' => [123 => 'file_storage/course-summary.pdf'],
     // Enable only after testing the existing site's protected TMA price hook.
     // 'tma_solver_enabled' => true,
     // Optional Android/iOS News & Posts banner; leave off before AdMob review.

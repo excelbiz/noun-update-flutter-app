@@ -124,6 +124,7 @@ class ApiClient {
       ||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
       ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
+      ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
       ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
@@ -363,7 +364,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.9',
+      'X-App-Version': '0.10.10',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

@@ -1,6 +1,18 @@
 <?php
 declare(strict_types=1);
 
+function nu_past_source(array $config): ?string {
+    $mode = $config['past_questions_source'] ?? null;
+    if ($mode === 'website') return null;
+    $file = $config['past_questions_file'] ?? getenv('NU_PAST_QUESTIONS_FILE');
+    if (is_string($file) && trim($file) !== '') return $file;
+    if ($mode === 'manifest') {
+        throw new NuFailure(503,'PAST_CATALOGUE_SETUP','The published past-question list is temporarily unavailable.');
+    }
+    return null;
+}
+
+
 /** Adapter for the site's existing public, read-only course-code search. */
 function nu_past_query(mixed $raw): string
 {

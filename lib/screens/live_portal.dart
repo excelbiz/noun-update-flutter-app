@@ -307,7 +307,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      }))),
 
    StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy),
-   StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses),
+   StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses,
+     onSignIn:() async => await _signInForStudy() ? workspace.scope : null),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api),
    StudentRoute.info=>NativeInformation(api:api,id:id,title:title),
    _=>NativeUnavailable(title),

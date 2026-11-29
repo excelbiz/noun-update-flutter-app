@@ -1,0 +1,120 @@
+<?php
+declare(strict_types=1);
+
+function mobilePopExportPaper(array $course, string $difficulty, array $cached): ?array
+{
+    $roles = ['compulsory'=>[], 'optional'=>[]];
+    $seen = [];
+    foreach ($cached as $row) {
+        $scheme = json_decode((string)$row['marking_scheme'], true);
+        $role = $scheme['_question_role'] ?? null;
+        if (($scheme['_format_version'] ?? null) !== 'noun_pop_v2' || !in_array($role,['compulsory','optional'],true)) continue;
+        $prompt = trim((string)$row['question_text']);
+        $answer = trim((string)$row['model_answer']);
+        if ($prompt === '' || $answer === '' || strlen($prompt)>5000 || strlen($answer)>10000) continue;
+        $fingerprint = hash('sha256', preg_replace('/\s+/u',' ',mb_strtolower($prompt,'UTF-8')) ?: $prompt);
+        if (isset($seen[$fingerprint])) continue;
+        $seen[$fingerprint] = true;
+        $roles[$role][] = ['prompt'=>$prompt,'model_answer'=>$answer,'marks'=>$role==='compulsory'?25:15];
+    }
+    if (!$roles['compulsory'] || count($roles['optional']) < 5) return null;
+
+    $questions = array_merge(array_slice($roles['compulsory'],0,1), array_slice($roles['optional'],0,5));
+    $code = $course['course_code'];
+    $hash = substr(hash('sha256',json_encode($questions,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)),0,12);
+    return ['id'=>strtolower($code).'-'.$difficulty.'-'.$hash,'published'=>false,
+        'exam_mode'=>'pop','level'=>$course['level'],'course_code'=>$code,'title'=>'Written practice',
+        'difficulty'=>$difficulty,
+        'instructions'=>'Answer Question 1 and any other three questions. Question 1 is compulsory and carries 25 marks. Each other question carries 15 marks.',
+        'questions'=>$questions];
+}
+
+/** Read the already generated papers from the same cache as website POP. */
+final class NuWebsitePopBank
+{
+    private const DIFFICULTIES = ['easy','moderate','hard'];
+    private const SCHEME = "(CASE WHEN JSON_VALID(marking_scheme) THEN marking_scheme ELSE '{}' END)";
+
+    public function __construct(private readonly mysqli $database) {}
+
+    public static function connect(string $root): self
+    {
+        $bootstrap = $root.'/api/_bootstrap.php';
+        if (!is_readable($bootstrap)) throw new RuntimeException('Website POP bootstrap unavailable.');
+        require_once $bootstrap;
+        return new self(db_connection());
+    }
+
+    public static function eligible(string $code): bool
+    {
+        if (!preg_match('/^[A-Z]{2,5}[0-9]{3}$/D',$code)) return false;
+        if (in_array($code,['JIL100','JIL111','JIL112','JIL211','CLL203','CLL231','CLL232','CLL233','CLL234'],true)) return true;
+        if (in_array($code,['GST302','NOU707','NOU807'],true)) return false;
+        return !preg_match('/^[A-Z]{3}[1-2][0-9]{2}$/D',$code);
+    }
+
+    private function rows(string $sql, string ...$params): array
+    {
+        $statement = $this->database->prepare($sql);
+        if (!$statement || !$statement->execute($params)) throw new RuntimeException('Website POP query failed.');
+        return $statement->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+
+    private function metadata(string $code, string $difficulty, string $title): array
+    {
+        return ['id'=>'cache-'.strtolower($code).'-'.$difficulty,'course_code'=>$code,
+            'title'=>mb_substr(trim($title),0,180) ?: 'Written practice','difficulty'=>$difficulty,
+            'level'=>100*(int)substr($code,-3,1),'question_count'=>6];
+    }
+
+    public function catalogue(string $code, string $difficulty): array
+    {
+        $code = strtoupper(trim($code));
+        if ($code !== '' && !preg_match('/^[A-Z]{2,5}[0-9]{3}$/D',$code)) {
+            throw new NuFailure(422,'INVALID_COURSE','Enter a course code such as MTH301.');
+        }
+        if ($difficulty !== '' && !in_array($difficulty,self::DIFFICULTIES,true)) {
+            throw new NuFailure(422,'INVALID_DIFFICULTY','Choose a valid difficulty.');
+        }
+        if ($code !== '' && !self::eligible($code)) return ['items'=>[]];
+
+        $scheme = self::SCHEME;
+        $rows = $this->rows("SELECT cache.course_code, cache.difficulty,
+                (SELECT MIN(title) FROM extracted_texts s WHERE s.course_code=cache.course_code) AS title
+            FROM ai_question_cache cache
+            WHERE cache.course_code LIKE ? AND cache.difficulty LIKE ?
+                AND cache.difficulty IN ('easy','moderate','hard')
+                AND OCTET_LENGTH(TRIM(question_text)) BETWEEN 1 AND 5000
+                AND OCTET_LENGTH(TRIM(model_answer)) BETWEEN 1 AND 10000
+                AND JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._format_version'))='noun_pop_v2'
+            GROUP BY cache.course_code, cache.difficulty
+            HAVING title IS NOT NULL
+                AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='compulsory' THEN LOWER(TRIM(question_text)) END)>=1
+                AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='optional' THEN LOWER(TRIM(question_text)) END)>=5
+            ORDER BY cache.course_code, cache.difficulty LIMIT 180", $code ?: '%', $difficulty ?: '%');
+        $items = [];
+        foreach ($rows as $row) {
+            $key = strtoupper($row['course_code']);
+            if (self::eligible($key)) $items[] = $this->metadata($key,$row['difficulty'],$row['title']);
+        }
+        return ['items'=>$items];
+    }
+
+    public function paper(string $id): array
+    {
+        if (!preg_match('/^cache-([a-z]{2,5}[0-9]{3})-(easy|moderate|hard)$/D',$id,$match)
+            || !self::eligible($code = strtoupper($match[1]))) {
+            throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
+        }
+        $difficulty = $match[2];
+        $course = $this->rows('SELECT title FROM extracted_texts WHERE course_code=? ORDER BY title LIMIT 1', $code)[0] ?? null;
+        if (!$course) throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP course is unavailable.');
+        $paper = $this->metadata($code,$difficulty,(string)$course['title']);
+        $cached = $this->rows('SELECT question_text,model_answer,marking_scheme FROM ai_question_cache
+            WHERE course_code=? AND difficulty=?
+            ORDER BY SHA2(question_text,256), SHA2(model_answer,256), SHA2(marking_scheme,256) LIMIT 300',$code,$difficulty);
+        $draft = mobilePopExportPaper($paper,$difficulty,$cached);
+        if ($draft === null) throw new NuFailure(404,'POP_CACHE_INCOMPLETE','This course and difficulty do not have a complete saved practice paper yet.');
+        return $paper + ['questions'=>$draft['questions'],'instructions'=>$draft['instructions'],'revision'=>$draft['id']];
+    }
+}

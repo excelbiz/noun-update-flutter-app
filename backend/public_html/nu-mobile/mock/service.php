@@ -11,7 +11,30 @@ final class NuMockFailure extends RuntimeException
 
 final class NuMobileMock
 {
-    public function __construct(private readonly PDO $mock, private readonly int $account, private readonly ?string $verifiedEmail) {}
+    private readonly PDO $attempts;
+
+    public function __construct(private readonly PDO $mock, private readonly int $account,
+        private readonly ?string $verifiedEmail, ?PDO $attempts = null)
+    {
+        $this->attempts = $attempts ?? $mock;
+    }
+
+    private static function storageFailure(PDOException $error): NuMockFailure
+    {
+        error_log('[CENTRAL MOBILE API] Mock attempt SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));
+        return new NuMockFailure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open or save attempts. Try again shortly.');
+    }
+
+    private function attemptRows(string $sql, array $parameters): array
+    {
+        try {
+            $statement = $this->attempts->prepare($sql);
+            $statement->execute($parameters);
+            return $statement->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $e) {
+            throw self::storageFailure($e);
+        }
+    }
 
     private function rows(string $sql, array $params = []): array
     {
@@ -53,7 +76,7 @@ final class NuMobileMock
 
     public function active(): ?array
     {
-        $row = $this->rows('SELECT * FROM nu_mobile_mock_runs WHERE active_account_id=? AND account_id=?', [$this->account,$this->account])[0] ?? null;
+        $row = $this->attemptRows('SELECT * FROM nu_mobile_mock_runs WHERE active_account_id=? AND account_id=?', [$this->account,$this->account])[0] ?? null;
         if (!$row) return null;
         if ($this->expired($row)) return $this->change($row['id'], 'finish', []);
         return $this->view($row);
@@ -93,21 +116,21 @@ final class NuMobileMock
         $now = time();
         $deadline = $mode==='timed' ? $now+$time : null;
         $id = bin2hex(random_bytes(16));
-        $stmt = $this->mock->prepare('INSERT INTO nu_mobile_mock_runs
+        try {
+            $stmt = $this->attempts->prepare('INSERT INTO nu_mobile_mock_runs
             (id,account_id,active_account_id,course_id,course_code,course_title,mode,questions_json,answers_json,visited_json,started_at,deadline,question_count)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
-        try {
             $stmt->execute([$id,$this->account,$this->account,$courseId,$course['name'],$course['title'],$mode,self::json($questions),'{}','[0]',$now,$deadline,$limit]);
         } catch (PDOException $e) {
             if (($e->errorInfo[1] ?? null) === 1062 && ($other = $this->active())) return $other;
-            throw $e;
+            throw self::storageFailure($e);
         }
         return $this->view($this->find($id));
     }
 
     public function history(): array
     {
-        $rows = $this->rows('SELECT id,course_code,course_title,mode,started_at,finished_at,score,question_count FROM nu_mobile_mock_runs
+        $rows = $this->attemptRows('SELECT id,course_code,course_title,mode,started_at,finished_at,score,question_count FROM nu_mobile_mock_runs
             WHERE account_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 50', [$this->account]);
         return array_map(static fn($row)=>[
             'id'=>$row['id'],'course_code'=>$row['course_code'],'course_title'=>$row['course_title'],'mode'=>$row['mode'],
@@ -118,7 +141,7 @@ final class NuMobileMock
     private function find(string $id, bool $lock = false): array
     {
         if (!preg_match('/^[a-f0-9]{32}$/D',$id)) throw new NuMockFailure(404,'MOCK_ATTEMPT','Attempt not found.');
-        $row = $this->rows('SELECT * FROM nu_mobile_mock_runs WHERE id=? AND account_id=? LIMIT 1'.($lock?' FOR UPDATE':''),[$id,$this->account])[0] ?? null;
+        $row = $this->attemptRows('SELECT * FROM nu_mobile_mock_runs WHERE id=? AND account_id=? LIMIT 1'.($lock?' FOR UPDATE':''),[$id,$this->account])[0] ?? null;
         if (!$row) throw new NuMockFailure(404,'MOCK_ATTEMPT','Attempt not found.');
         return $row;
     }
@@ -140,8 +163,8 @@ final class NuMobileMock
 
     public function change(string $id, string $action, array $body): array
     {
-        $this->mock->beginTransaction();
         try {
+            $this->attempts->beginTransaction();
             $row = $this->find($id,true);
             if ($row['finished_at'] === null) {
                 $questions = self::parsed($row['questions_json']);
@@ -171,13 +194,14 @@ final class NuMobileMock
                     foreach ($questions as $n=>$q) if (nuQuizGradeQuestion($q,$answers[$n]??null)['is_correct']) $score++;
                 }
                 $at = $finished ? ($expired ? (int)$row['deadline'] : time()) : null;
-                $this->mock->prepare('UPDATE nu_mobile_mock_runs SET answers_json=?,visited_json=?,current_index=?,active_account_id=?,finished_at=?,score=?
+                $this->attempts->prepare('UPDATE nu_mobile_mock_runs SET answers_json=?,visited_json=?,current_index=?,active_account_id=?,finished_at=?,score=?
                     WHERE id=? AND account_id=?')->execute([self::json($answers),self::json($visited),$current,$finished?null:$this->account,$at,$score,$id,$this->account]);
                 $row = $this->find($id);
             }
-            $this->mock->commit();
+            $this->attempts->commit();
         } catch (Throwable $e) {
-            if ($this->mock->inTransaction()) $this->mock->rollBack();
+            if ($this->attempts->inTransaction()) $this->attempts->rollBack();
+            if ($e instanceof PDOException) throw self::storageFailure($e);
             throw $e;
         }
         return $action==='save'&&$row['finished_at']===null

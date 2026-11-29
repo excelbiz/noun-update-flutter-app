@@ -2,6 +2,10 @@
 declare(strict_types=1);
 require_once __DIR__.'/../public_html/nu-mobile/core.php';
 require_once __DIR__.'/../public_html/nu-mobile/past-questions/service.php';
+if (nu_past_source(['past_questions_source'=>'website','past_questions_file'=>'/stale/index.json'])!==null
+    ||nu_past_source(['past_questions_file'=>'/approved/index.json'])!=='/approved/index.json') {
+    throw new RuntimeException('Website and manifest source selection failed.');
+}
 $html=<<<HTML
 <table><tr><td>1</td><td>CIT411 — 2026</td><td>POP</td><td>2026_2</td><td>PDF</td><td><a data-download-link href="files/CIT411%20POP.pdf">Download</a></td></tr>
 <tr><td>2</td><td>Invalid</td><td>POP</td><td></td><td>PDF</td><td><a data-download-link href="files/%2e%2e%2fsecret.pdf">Download</a></td></tr>

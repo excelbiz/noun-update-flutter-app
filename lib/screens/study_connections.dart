@@ -64,8 +64,9 @@ class _StudyConnectionsState extends State<StudyConnections> {
       ),
       (
         'POP Exam Practice',
-        () => count('/pop-practice',
-            'No written practice papers are published to the app.')
+        () => count(signedIn ? '/pop-bank' : '/pop-practice', signedIn
+            ? 'The website question bank returned no complete POP papers.'
+            : 'Sign in to check the website POP question bank.')
       ),
       if (signedIn) ...[
         (

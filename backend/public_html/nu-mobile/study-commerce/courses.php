@@ -27,6 +27,83 @@ function nu_summary_catalogue(PDO $source,string $q,int $page): array
     return ['items'=>$items,'has_more'=>count($rows)>40];
 }
 
+/**
+ * Adapt the website's cached summary to the mobile reader. Its headings are
+ * top-level keys and its study notes are plain text blocks.
+ */
+function nu_mobile_summary_display(array $summary): array
+{
+    $labels = [
+        'overview'=>'Unit overview',
+        'key_points'=>'Key points',
+        'key_concepts'=>'Key concepts',
+        'key_terms'=>'Key terms',
+        'worked_examples'=>'Worked examples',
+        'exam_tips'=>'Exam tips',
+        'revision_questions'=>'Quick review',
+    ];
+    $deduplicate = static function (array $lines): array {
+        $seen = [];
+        $unique = [];
+        foreach ($lines as $line) {
+            $key = strtolower(trim(preg_replace('/\s+/u', ' ', $line) ?? $line, " \t\n\r.!?"));
+            if ($key === '' || isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $unique[] = $line;
+        }
+        return $unique;
+    };
+    $paragraphs = static function (mixed $node) use (&$paragraphs, $deduplicate): array {
+        if (is_string($node) || is_numeric($node)) {
+            $value = trim((string)$node);
+            return $value === '' ? [] : [$value];
+        }
+        if (!is_array($node)) return [];
+        $lead = $node['term'] ?? $node['title'] ?? $node['question'] ?? null;
+        $lines = [];
+        foreach ($node as $key => $value) {
+            if (is_string($lead) && in_array($key, ['term','title','question'], true) && $value === $lead) continue;
+            foreach ($paragraphs($value) as $line) $lines[] = $line;
+        }
+        $lead = is_string($lead) ? trim($lead) : '';
+        if ($lead === '') return $deduplicate($lines);
+        if (!$lines) return [$lead];
+        $lines = $deduplicate($lines);
+        // Drop a separate definition when the explanation already starts with
+        // that full sentence. Keep distinct examples and clarifications.
+        $definition = $node['definition'] ?? null;
+        $explanation = $node['explanation'] ?? null;
+        if (is_string($definition) && is_string($explanation) && trim($definition) !== '') {
+            $definition = trim($definition);
+            $prefix = rtrim($definition, '.!?');
+            $pattern = '/^'.preg_quote($prefix, '/').'[.!?]\s+\S/iu';
+            if ($prefix !== '' && preg_match($pattern, trim($explanation))) {
+                $lines = array_values(array_filter($lines, static fn(string $line): bool => $line !== $definition));
+            }
+        }
+        return [$lead.' — '.implode(' ', $lines)];
+    };
+
+    if (isset($summary['term']) && (isset($summary['definition']) || isset($summary['explanation']))) {
+        return ['Key terms'=>implode("\n\n", $paragraphs($summary))];
+    }
+
+    $display = [];
+    foreach ($summary as $key => $value) {
+        // The reader already presents the unit title above these sections.
+        if (in_array($key, ['unit_title','module_title','course_code'], true)) continue;
+        $lines = $paragraphs($value);
+        if (!$lines) continue;
+        $heading = is_int($key) ? 'Study notes' : ($labels[$key] ?? ucfirst(str_replace('_', ' ', $key)));
+        if (is_array($value) && array_is_list($value) && count($lines) > 1) {
+            $lines = array_map(static fn(string $line): string => str_contains($line, "\n") ? $line : '• '.$line, $lines);
+        }
+        $block = implode("\n\n", $lines);
+        $display[$heading] = isset($display[$heading]) ? $display[$heading]."\n\n".$block : $block;
+    }
+    return $display;
+}
+
 final class NuCentralCourseSummaries
 {
     private ?PDO $source=null;
@@ -132,7 +209,7 @@ final class NuCentralCourseSummaries
         if($index>$last+1)throw new NuFailure(409,'SUMMARY_ORDER','Open the previous unit first.');
         $summary=$this->summary($code,$hash,$index,$sections[$index]);
         $last=$this->buyer->reveal($code,$hash,SUMMARY_PROMPT_VERSION,$index);
-        return ['section_index'=>$index,'section'=>$summary,'last_revealed_section'=>$last,
+        return ['section_index'=>$index,'section'=>nu_mobile_summary_display($summary),'last_revealed_section'=>$last,
             'next_section_index'=>$last+1<count($sections)?$last+1:null];
     }
 }

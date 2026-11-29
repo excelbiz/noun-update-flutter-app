@@ -32,9 +32,15 @@ final class NuCentralExamSummaries
         $s->execute($ids);
         $items=[];
         foreach($s->fetchAll(PDO::FETCH_ASSOC) as $row){
-            $this->pdf((string)$row['file_path']);
+            $source=(string)($this->config['exam_summary_local_files'][(int)$row['id']]??$row['file_path']);
+            try {
+                $this->pdf($source);
+            } catch (NuFailure $e) {
+                if ($e->reason!=='FILE_UNAVAILABLE') throw $e;
+                throw new NuFailure(422,'FILE_UNAVAILABLE','Exam Summary #'.(int)$row['id'].' is missing a usable local PDF. Your wallet has not been charged.');
+            }
             $items[]=['file_id'=>(int)$row['id'],'name'=>(string)$row['name'],
-                'price_kobo'=>nu_money_to_kobo($row['price']),'file_path'=>(string)$row['file_path']];
+                'price_kobo'=>nu_money_to_kobo($row['price']),'file_path'=>$source];
         }
         if(count($items)!==count($ids))throw new NuFailure(409,'FILE_UNAVAILABLE','A selected Exam Summary is no longer available.');
         return $items;
@@ -148,10 +154,16 @@ final class NuCentralExamSummaries
 
     public function document(int $id): string
     {
-        $row=$this->buyer->row("SELECT i.file_path FROM nu_mobile_exam_items i JOIN nu_cwallet_orders o ON o.id=i.order_id
+        $row=$this->buyer->row("SELECT i.file_id,i.file_path FROM nu_mobile_exam_items i JOIN nu_cwallet_orders o ON o.id=i.order_id
             WHERE i.id=? AND i.account_id=? AND o.service_code='mobile_exam_summary' AND o.status='fulfilled'",
             [$id,$this->buyer->account]);
         if(!$row)throw new NuFailure(404,'FILE_NOT_OWNED','This PDF is not in your account.');
-        return $this->pdf($row['file_path']);
+        try {
+            return $this->pdf($row['file_path']);
+        } catch (NuFailure $e) {
+            $mapping=$this->config['exam_summary_local_files'][(int)$row['file_id']]??null;
+            if (!is_string($mapping)||$mapping===$row['file_path']||$e->reason!=='FILE_UNAVAILABLE') throw $e;
+            return $this->pdf($mapping);
+        }
     }
 }

@@ -31,11 +31,23 @@ $auth->exec("INSERT INTO nu_accounts VALUES (12,'verified@example.test',UTC_TIME
 $auth->exec('CREATE TABLE nu_account_wallet_links (account_id BIGINT UNSIGNED PRIMARY KEY,wallet_user_id BIGINT UNSIGNED) ENGINE=InnoDB');
 $auth->exec('INSERT INTO nu_account_wallet_links VALUES (12,70),(14,90)');
 $content->exec('CREATE TABLE files (id INT PRIMARY KEY,name VARCHAR(255) NOT NULL,price DECIMAL(12,2),file_path VARCHAR(255)) ENGINE=InnoDB');
-$content->exec("INSERT INTO files VALUES(3,'GST101 Exam Summary',1000,'../file_storage/published.pdf'),
-    (4,'Missing exam PDF',100,'../file_storage/missing.pdf')");
-$content->exec('CREATE TABLE extracted_texts (course_code VARCHAR(20),extracted_text TEXT) ENGINE=InnoDB');
-$content->prepare('INSERT INTO extracted_texts VALUES (?,?),(?,?)')
+$content->exec("INSERT INTO files VALUES(3,'GST101 Exam Summary',1000,'http://www.nounupdate.com/file_storage/published.pdf'),
+    (4,'Missing exam PDF',100,'../file_storage/missing.pdf'),
+    (5,'Mapped exam PDF',100,'https://external.example/legacy.pdf')");
+$content->exec('CREATE TABLE extracted_texts (course_code VARCHAR(20),extracted_text TEXT,title VARCHAR(255)) ENGINE=InnoDB');
+$content->prepare('INSERT INTO extracted_texts VALUES (?,?,\'GST\'),(?,?,\'CIT\'),(\'JIL100\',\'Written source\',\'Law\'),(\'NOU807\',\'Excluded source\',\'Excluded\')')
     ->execute(['GST101',str_repeat('Fixture lesson. ',10),'CIT411',str_repeat('Second fixture lesson. ',10)]);
+$content->exec('CREATE TABLE ai_question_cache (
+    course_code VARCHAR(20),difficulty VARCHAR(10),question_text TEXT,model_answer TEXT,marking_scheme TEXT)');
+$cached=$content->prepare('INSERT INTO ai_question_cache VALUES (?,?,?,?,?)');
+foreach (['CIT411','JIL100','NOU807'] as $course) {
+    for ($i=0;$i<6;$i++) {
+        $cached->execute([$course,'moderate',"Prompt $i","Model answer $i",json_encode([
+            '_format_version'=>'noun_pop_v2','_question_role'=>$i===0?'compulsory':'optional',
+        ],JSON_THROW_ON_ERROR)]);
+    }
+}
+$cached->execute(['JIL100','easy','Broken','Bad answer','invalid JSON']);
 $content->exec('CREATE TABLE course_summaries_v2 (
     course_code VARCHAR(20),source_hash CHAR(64),prompt_version VARCHAR(50),section_index INT,
     module_title VARCHAR(255),unit_title VARCHAR(255),summary_json JSON,model VARCHAR(50),
@@ -52,6 +64,12 @@ foreach($src as $file){
     if($file->isDir())mkdir($to,0700,true);else copy($file->getPathname(),$to);
 }
 foreach(['v1','central'] as $api)copy($base.'/public_html/api/'.$api.'/index.php',$root.'/api/'.$api.'/index.php');
+file_put_contents($root.'/api/_bootstrap.php', <<<'PHP'
+<?php
+function db_connection(): mysqli {
+    return new mysqli('127.0.0.1','root','test-only-password','nu_mobile_study_content_test');
+}
+PHP);
 file_put_contents($root.'/file_storage/published.pdf',"%PDF-1.4\nExam summary fixture\n");
 file_put_contents($root.'/files/paper.pdf',"%PDF-1.4\nApproved past paper\n");
 file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
@@ -61,7 +79,7 @@ file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
 $config=static fn(string $db)=>['host'=>'127.0.0.1','name'=>$db,'user'=>'root','pass'=>'test-only-password'];
 file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
     'content_db'=>$config($contentName),'summary_db'=>$config($contentName),'mock_db'=>$config('nu_mobile_mock_test'),
-    'wallet_db'=>$config('nu_unconfigured_legacy_test'),'past_questions_file'=>$temp.'/papers.json','course_summary_price'=>500,
+    'exam_summary_local_files'=>[5=>'file_storage/published.pdf'],'wallet_db'=>$config('nu_unconfigured_legacy_test'),'past_questions_file'=>$temp.'/papers.json','course_summary_price'=>500,
 ],true).';');
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
 <?php
@@ -135,6 +153,17 @@ try{
     [$status,$pdf]=request($qr['path'],null,null,$q,true);
     check($status===200&&str_starts_with($pdf,'%PDF-'),'Allowlisted past paper opens as a PDF via the native API');
 
+    [$status]=request('/pop-bank',null,null);
+    check($status===401,'Website POP bank requires central sign-in');
+    [$status,$json]=request('/pop-bank',null,'a',['difficulty'=>'moderate']);
+    $pop=$json['data']['items'];
+    check($status===200&&array_column($pop,'course_code')===['CIT411','JIL100']
+        &&!isset($pop[0]['questions']),'Signed-in POP lists complete website papers and respects website exam types');
+    [$status,$json]=request('/pop-bank/cache-jil100-moderate');
+    check($status===200&&array_column($json['data']['questions'],'marks')===[25,15,15,15,15,15]
+        &&is_string($json['data']['revision']),'Website POP paper uses the cached questions and original written marks');
+    [$status]=request('/pop-bank/cache-jil100-easy');
+    check($status===404,'An incomplete or invalid cached pool cannot be opened');
     [$status,$json]=request('/mock/courses',null,'a',['q'=>'GST101']);
     check($status===200&&$json['data']['items'][0]['available']===true,'Mock course bank is reachable from protected per-host configuration');
     [$status,$json]=request('/mock/start',['course_id'=>1,'mode'=>'timed']);
@@ -144,6 +173,9 @@ try{
     check($status===401,'The Exam Summary quote requires central identity');
     [$status]=request('/exam-summaries/quote',['file_ids'=>[4]]);
     check($status===422&&$debits()===0,'A missing PDF prevents checkout before any debit');
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[5]]);
+    check($status===200&&!isset($json['data']['items'][0]['file_path'])&&$debits()===0,
+        'An explicitly mapped legacy external URL quotes an approved local PDF without exposing the path');
     [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[3]]);
     $quote=$json['data']['quote_id'];
     check($status===200&&$json['data']['total_kobo']===101500&&$debits()===0,'Quote includes the existing fee without deducting any money');

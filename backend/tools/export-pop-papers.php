@@ -8,33 +8,7 @@ declare(strict_types=1);
  */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-function mobilePopExportPaper(array $course, string $difficulty, array $cached): ?array
-{
-    $roles = ['compulsory'=>[], 'optional'=>[]];
-    $seen = [];
-    foreach ($cached as $row) {
-        $scheme = json_decode((string)$row['marking_scheme'], true);
-        $role = $scheme['_question_role'] ?? null;
-        if (($scheme['_format_version'] ?? null) !== 'noun_pop_v2' || !in_array($role,['compulsory','optional'],true)) continue;
-        $prompt = trim((string)$row['question_text']);
-        $answer = trim((string)$row['model_answer']);
-        if ($prompt === '' || $answer === '' || strlen($prompt)>5000 || strlen($answer)>10000) continue;
-        $fingerprint = hash('sha256', preg_replace('/\s+/u',' ',mb_strtolower($prompt,'UTF-8')) ?: $prompt);
-        if (isset($seen[$fingerprint])) continue;
-        $seen[$fingerprint] = true;
-        $roles[$role][] = ['prompt'=>$prompt,'model_answer'=>$answer,'marks'=>$role==='compulsory'?25:15];
-    }
-    if (!$roles['compulsory'] || count($roles['optional']) < 5) return null;
-
-    $questions = array_merge(array_slice($roles['compulsory'],0,1), array_slice($roles['optional'],0,5));
-    $code = $course['course_code'];
-    $hash = substr(hash('sha256',json_encode($questions,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)),0,12);
-    return ['id'=>strtolower($code).'-'.$difficulty.'-'.$hash,'published'=>false,
-        'exam_mode'=>'pop','level'=>$course['level'],'course_code'=>$code,'title'=>'Written practice',
-        'difficulty'=>$difficulty,
-        'instructions'=>'Answer Question 1 and any other three questions. Question 1 is compulsory and carries 25 marks. Each other question carries 15 marks.',
-        'questions'=>$questions];
-}
+require_once __DIR__.'/../public_html/nu-mobile/pop-practice/cache.php';
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) return;
 

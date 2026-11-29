@@ -30,21 +30,31 @@ function nu_safe_checkout(string $url): bool {
 }
 
 function nu_local_purchase_file(array $config,string $stored): string {
-        $root=$config['root'];
-        $url=parse_url($stored);
-        if (isset($url['scheme'])) {
-            if (($url['scheme']??'')!=='https' || ($url['host']??'')!==parse_url($config['site_url'],PHP_URL_HOST)) throw new NuFailure(422,'FILE_UNAVAILABLE','This resource needs a local download mapping before wallet purchase.');
-            $stored=rawurldecode($url['path']??'');
+    $url=parse_url($stored);
+    if (!is_array($url) || isset($url['scheme']) || isset($url['host'])) {
+        $siteHost=strtolower((string)parse_url($config['site_url'],PHP_URL_HOST));
+        $host=strtolower((string)($url['host']??''));
+        $canonical=static fn(string $value):string => preg_replace('/^www\./','',$value);
+        $scheme=strtolower((string)($url['scheme']??''));
+        if ($siteHost==='' || $canonical($host)!==$canonical($siteHost)
+            || !in_array($scheme,['https','http'],true) || isset($url['user']) || isset($url['pass'])
+            || (isset($url['port']) && $url['port']!==($scheme==='https'?443:80))) {
+            throw new NuFailure(422,'FILE_UNAVAILABLE','This resource needs a local download mapping before wallet purchase.');
         }
-        // Existing admin stores ../file_storage/name.pdf relative to power-space.
-        $stored=preg_replace('#^\.\./#','',$stored);
-        $candidate=realpath($root.'/'.ltrim($stored,'/'));
-        foreach($config['download_roots'] as $allowed) {
-            $base=realpath($allowed);
-            if ($candidate && $base && str_starts_with($candidate,$base.DIRECTORY_SEPARATOR) && is_file($candidate) && is_readable($candidate)) return $candidate;
-        }
+        $stored=rawurldecode($url['path']??'');
+    }
+    // Existing admin stores ../file_storage/name.pdf relative to power-space.
+    if ($stored==='' || preg_match('/[\x00-\x1f\x7f]/',$stored)) {
         throw new NuFailure(422,'FILE_UNAVAILABLE','The resource is temporarily unavailable. Your wallet has not been charged.');
     }
+    $stored=preg_replace('#^\.\./#','',$stored);
+    $candidate=realpath($config['root'].'/'.ltrim($stored,'/'));
+    foreach($config['download_roots'] as $allowed) {
+        $base=realpath($allowed);
+        if ($candidate && $base && str_starts_with($candidate,$base.DIRECTORY_SEPARATOR) && is_file($candidate) && is_readable($candidate)) return $candidate;
+    }
+    throw new NuFailure(422,'FILE_UNAVAILABLE','The resource is temporarily unavailable. Your wallet has not been charged.');
+}
 
 final class NuStore {
     public function __construct(public PDO $db, public PDO $content, public array $config) {}
