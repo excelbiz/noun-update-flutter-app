@@ -123,7 +123,7 @@
     "group": "Study",
     "icon": "book",
     "enabled": true,
-    "mode": "web"
+    "mode": "native"
   },
   {
     "id": "tma-archive",
@@ -132,7 +132,7 @@
     "group": "Study",
     "icon": "book",
     "enabled": true,
-    "mode": "web"
+    "mode": "native"
   },
   {
     "id": "courses",
@@ -145,7 +145,7 @@
   },
   {
     "id": "course-summary",
-    "label": "Course Summary",
+    "label": "Smart Course Summary",
     "path": "/course/summary",
     "group": "Study",
     "icon": "book",
@@ -590,15 +590,6 @@
     "path": "/academic-calendar.php",
     "group": "Academics",
     "icon": "calendar",
-    "enabled": true,
-    "mode": "web"
-  },
-  {
-    "id": "pas-status",
-    "label": "PAS Status",
-    "path": "/pas-status",
-    "group": "Academics",
-    "icon": "shield",
     "enabled": true,
     "mode": "web"
   },

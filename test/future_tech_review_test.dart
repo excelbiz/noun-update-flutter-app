@@ -20,7 +20,7 @@ class TechReviewApi extends ApiClient {
  @override Future<Map<String,dynamic>> getJson(String path)async{
   if(path=='/services')return {'data':{'items':jsonDecode(File('assets/data/services.json').readAsStringSync())}};
   if(path.startsWith('/study/'))return futurePreviewStudy(path);
-  if(path.startsWith('/materials'))return {'data':{'items':[{'course_code':'GST101','title':'Use of English'}]}};
+  if(path.startsWith('/materials')||path.startsWith('/course-summaries/catalogue'))return {'data':{'items':[{'course_code':'GST101','title':'Use of English'}]}};
   if(path=='/fees/options')return {'data':{'items':[{'program':'B.Sc. Computer Science','level':'300','semester':'2026_2'}]}};
   if(path.startsWith('/posts/'))return {'data':{'items':boldPreviewNotices()}};
   return {'data':{'items':[]}};
@@ -50,7 +50,7 @@ void main(){
   await tester.tap(find.text('Study').last);await tester.pumpAndSettle();
   if(scenario.$3==1)expect(find.byType(TechResourceRow),findsNWidgets(6));expect(tester.takeException(),isNull);
   if(screenshots)await capture(tester,key,'future-study-$suffix');
-  await tester.tap(find.text('Course Summary'));await tester.pumpAndSettle();expect(find.byType(MaterialLibrary),findsOneWidget);
+  await tester.tap(find.text('Smart Course Summary'));await tester.pumpAndSettle();expect(find.byType(MaterialLibrary),findsOneWidget);
   expect(SkinTokens.of(tester.element(find.byType(MaterialLibrary))).skin,AppSkin.futureTech);expect(tester.takeException(),isNull);
   if(screenshots)await capture(tester,key,'future-summary-$suffix');await tester.pageBack();await tester.pumpAndSettle();
   await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();expect(find.text('Fee Checker'),findsOneWidget);expect(tester.takeException(),isNull);
@@ -84,3 +84,4 @@ void main(){
   await tester.pageBack();await tester.pumpAndSettle();await tester.pageBack();await tester.pumpAndSettle();await tester.pageBack();await tester.pumpAndSettle();expect(find.text('Open fee form'),findsOneWidget);expect(api.writes,isEmpty);expect(tester.takeException(),isNull);
  });}}
 }
+

@@ -16,6 +16,7 @@ python tools/prepare_brand_assets.py
 flutter pub get
 dart run flutter_launcher_icons
 dart run flutter_native_splash:create
+python tools/configure_admob.py android
 flutter run --dart-define=NOUN_API_BASE_URL=https://nounupdate.com/api/v1
 ```
 
@@ -34,3 +35,5 @@ The server package keeps secrets on the server, preserves existing `/api/` endpo
 and adds `/api/v1/`. The central wallet shares the existing Course Summary account
 and balance, rather than copying or merging money from unverified legacy accounts.
 Other service wallets require separate adapters before joining the central balance.
+
+Public archives, the protected TMA Solver setup, optional AdMob and site integration checks are documented in [the 0.10.9 setup guide](backend/INSTALL-MOBILE-0.10.9.md).

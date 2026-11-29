@@ -11,7 +11,7 @@ class LibraryApi extends ApiClient {
  final paths=<String>[];
  @override Future<Map<String,dynamic>> getJson(String path)async{
   paths.add(path);
-  if(path.startsWith('/materials'))return {'data':{'items':[{'id':3,'course_code':'CIT411','title':'Computer Networks'}]}};
+  if(path.startsWith('/materials')||path.startsWith('/course-summaries/catalogue'))return {'data':{'items':[{'id':3,'course_code':'CIT411','title':'Computer Networks'}]}};
   if(path=='/study/CIT411')return {'data':{'sections':[]}};
   throw const ApiException('Unexpected request');
  }
@@ -29,7 +29,7 @@ void main(){
    final item=(cached['items'] as List).single as Map;
    expect(item['resource_type'],summary?'course_summary':'course_material');
    expect(item['route'],summary?'/course-summary/CIT411':'/courses/CIT411');
-   expect(api.paths.every((p)=>p.startsWith('/materials')),isTrue);
+   expect(api.paths.every((p)=>p.startsWith(summary?'/course-summaries/catalogue':'/materials')),isTrue);
    // The save confirmation can cover the last library row on a small viewport.
    await tester.pump(const Duration(seconds:4));await tester.pumpAndSettle();
    await tester.ensureVisible(find.text('CIT411'));
@@ -47,3 +47,4 @@ void main(){
   expect(find.byType(ResourceBookmarkButton),findsOneWidget);
  });
 }
+

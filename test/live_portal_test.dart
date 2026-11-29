@@ -1,20 +1,38 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/painting.dart' show debugNetworkImageHttpClientProvider;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as im;
 import 'package:noun_update_student_app/core/api_client.dart';
 import 'package:noun_update_student_app/core/app_theme.dart';
 import 'package:noun_update_student_app/core/appearance.dart';
+import 'package:noun_update_student_app/core/green_glass.dart';
+import 'package:noun_update_student_app/core/study_state_store.dart';
+import 'package:noun_update_student_app/widgets/native_ui.dart';
+import 'package:noun_update_student_app/widgets/glass_dock.dart';
+import 'package:noun_update_student_app/widgets/home_news_carousel.dart';
 import 'package:noun_update_student_app/screens/student_workspace.dart';
 import 'package:noun_update_student_app/app/noun_update_app.dart';
 import 'package:noun_update_student_app/screens/appearance_settings.dart';
 import 'package:noun_update_student_app/screens/live_portal.dart';
 import 'package:noun_update_student_app/screens/native_tools.dart';
+import 'package:noun_update_student_app/screens/glass_welcome.dart';
+import 'package:noun_update_student_app/screens/native_account.dart';
+import 'package:noun_update_student_app/screens/native_mock.dart';
+import 'package:noun_update_student_app/screens/native_exam_summaries.dart';
+import 'package:noun_update_student_app/screens/native_past_questions.dart';
+import 'package:noun_update_student_app/screens/study_tools_catalogue.dart';
+import 'package:noun_update_student_app/screens/personalisation.dart';
+import 'package:noun_update_student_app/widgets/study_ui.dart';
+import 'package:noun_update_student_app/screens/native_notifications.dart';
+import 'package:noun_update_student_app/screens/native_timetable.dart';
 
 class DirectoryApi extends ApiClient {
   DirectoryApi(this.services,{this.signedIn=false});
@@ -35,6 +53,24 @@ class DirectoryApi extends ApiClient {
   }
 }
 
+class GlassVisualApi extends DirectoryApi{
+  GlassVisualApi(super.services);
+  @override Future<Map<String,dynamic>> getJson(String path)async{
+    if(path.startsWith('/materials?'))return {'data':{'items':[{'id':14,'course_code':'CIT411','title':'Internet Programming'}]}};
+    if(path=='/calendar')return {'data':{'events':[
+      {'semester':'2026_2','title':'Registration closes','start_at':'2026-11-12','category':'Registration'},
+      {'semester':'2026_2','title':'E-Exam begins','start_at':'2026-11-18','category':'Examinations'},
+    ]}};
+    if(path.startsWith('/timetable?'))return {'data':{
+      'current_period':'2026_2','source_period':'2026_2','items':[
+        {'course_code':'CIT411','course_title':'Internet Programming','date':'2026-11-26','time':'9:00 AM','exam_type':'POP'},
+        {'course_code':'GST302','course_title':'Business Creation and Growth','date':'2026-11-27','time':'11:00 AM','exam_type':'CBT'},
+      ],
+    }};
+    return super.getJson(path);
+  }
+}
+
 class ServiceBundle extends CachingAssetBundle {
   ServiceBundle(this.json);
   final String json;
@@ -45,6 +81,147 @@ class ServiceBundle extends CachingAssetBundle {
   }
   @override
   Future<ByteData> load(String key) => rootBundle.load(key);
+}
+
+class IllustratedFeedApi extends DirectoryApi {
+  IllustratedFeedApi(List<dynamic> services) : super(services, signedIn: true);
+  bool hasNewPost = false, offline = false;
+  int newsRequests = 0;
+  late final Uint8List avatar;
+  static const campus = 'https://nounupdate.com/latestnews_images/campus.webp';
+  static const study = 'https://nounupdate.com/blog_images/study.webp';
+
+  @override
+  Future<Map<String, dynamic>> getJson(String path) async {
+    if (path == '/app/bootstrap') return {'data': {
+      'profile': {'id': '12', 'name': 'Preview Student', 'photo_revision': 'sample-photo'},
+      'feature_flags': {'profile_photo': true},
+    }};
+    final news = {
+      'id': 32, 'category': 'news', 'title': 'What to check before exam week',
+      'excerpt': 'Confirm your timetable and get your study materials ready for the week ahead.',
+      'published_at': '2026-11-28 10:30:00', 'image_url': campus,
+    };
+    if (path == '/posts/news') {
+      newsRequests++;
+      if (offline) throw const ApiException('Connection interrupted');
+      return {'data': {'items': [news, {
+        'id': 31, 'title': 'Get to know the academic calendar',
+        'excerpt': 'Plan your semester around important dates.',
+        'published_at': '2026-11-26 08:00:00', 'image_url': campus,
+      }]}};
+    }
+    if (path == '/posts/blog') {
+      return {'data': {'items': [
+        if (hasNewPost) {
+          'id': 42, 'title': 'A new academic update',
+          'published_at': '2026-11-28 11:00:00', 'image_url': campus,
+        },
+        {
+          'id': 41, 'title': 'Build a study routine that works for you',
+          'published_at': '2026-11-27 09:00:00', 'image_url': '/blog_images/study.webp',
+        },
+      ]}};
+    }
+    if (path == '/posts/news/32') {
+      return {'data': {...news, 'content_text': 'Make a short revision plan and check your timetable.'}};
+    }
+    return super.getJson(path);
+  }
+
+  @override
+  Future<Uint8List?> getProfilePhoto() async => avatar;
+}
+
+class _StoryClient extends Fake implements HttpClient {
+  _StoryClient(this.images);
+  final Map<String, Uint8List> images;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async => _StoryRequest(images[url.toString()]!);
+}
+
+class _StoryRequest extends Fake implements HttpClientRequest {
+  _StoryRequest(this.bytes);
+  final Uint8List bytes;
+
+  @override
+  Future<HttpClientResponse> close() async => _StoryResponse(bytes);
+}
+
+class _StoryResponse extends Stream<List<int>> implements HttpClientResponse {
+  _StoryResponse(this.bytes);
+  final Uint8List bytes;
+
+  @override
+  int get statusCode => HttpStatus.ok;
+  @override
+  int get contentLength => bytes.length;
+  @override
+  HttpClientResponseCompressionState get compressionState => HttpClientResponseCompressionState.notCompressed;
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
+      {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+    Stream<List<int>>.value(bytes).listen(onData,
+      onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class StudyReviewApi extends DirectoryApi {
+  StudyReviewApi(super.services);
+  int courseOpens=0, examPurchases=0;
+  String? pdfPath;
+  @override
+  Future<Uint8List> getPdf(String path) async {
+    pdfPath=path;
+    throw const ApiException('The test runner does not render platform PDFs.');
+  }
+  @override
+  Future<Map<String,dynamic>> getJson(String path) async {
+    if(path=='/mock/active')return {'data':{'attempt':null}};
+    if(path.startsWith('/mock/courses'))return {'data':{'items':[
+      {'id':4,'code':'GST101','title':'The Use of English','units':2,'available':true},
+    ]}};
+    if(path.startsWith('/materials'))return {'data':{'items':[
+      {'id':17,'course_code':'GST101','title':'The Use of English'},
+      {'id':18,'course_code':'CIT411','title':'Internet Programming'},
+      {'id':19,'course_code':'MTH101','title':'Elementary Mathematics I'},
+    ]}};
+    if(path.startsWith('/course-summaries/catalogue'))return {'data':{'items':[
+      {'course_code':'GST101','title':'Unit-by-unit revision'},
+    ]}};
+    if(path.startsWith('/past-questions'))return {'data':{'items':[
+      {'title':'GST101 · November practice','exam':'E-Exam','period':'2026_2','pdf_path':'/past-questions/pdf?q=GST101&document=fixture'},
+      {'title':'GST101 · Previous semester','exam':'E-Exam','period':'2026_1','pdf_path':'/past-questions/pdf?q=GST101&document=fixture2'},
+    ]}};
+    if(path.startsWith('/course-summary?'))return {'data':{'price':500,'has_access':false}};
+    if(path.startsWith('/exam-summaries?'))return {'data':{'items':[
+      {'id':37,'name':'GST101 Exam Summary','price_kobo':120000},
+      {'id':38,'name':'CIT411 Exam Summary','price_kobo':150000},
+    ]}};
+    if(path=='/orders/8')return {'data':{'items':[
+      {'id':5,'name':'GST101 Exam Summary','price_kobo':120000},
+    ]}};
+    return super.getJson(path);
+  }
+  @override
+  Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey}) async {
+    if(path.startsWith('/course-summary?action=summarize_init')){
+      courseOpens++;
+      return {'data':{'last_revealed_section':-1,'sections':[
+        {'index':0,'module_title':'Module 1','unit_title':'Introduction to English'},
+        {'index':1,'module_title':'Module 1','unit_title':'Reading skills'},
+        {'index':2,'module_title':'Module 2','unit_title':'Writing skills'},
+      ]}};
+    }
+    if(path=='/exam-summaries/quote')return {'data':{
+      'quote_id':'1234567890abcdef1234567890abcdef','fee_kobo':1800,'total_kobo':121800,
+      'items':[{'name':'GST101 Exam Summary','price_kobo':120000}],
+    }};
+    if(path=='/exam-summaries/purchase'){examPurchases++;return {'data':{'id':8}};}
+    return super.postJson(path,body,idempotencyKey:idempotencyKey);
+  }
 }
 
 void main() {
@@ -90,7 +267,7 @@ void main() {
       await tester.scrollUntilVisible(find.text('Exam Summary'), 150, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       expect(find.text('Exam Summary'), findsOneWidget);
-      expect(find.text('Course Summary'), findsOneWidget);
+      expect(find.text('Smart Course Summary'), findsOneWidget);
       await tester.tap(find.text('Exam Summary'));await tester.pumpAndSettle();
       expect(find.text('Open central wallet'),findsOneWidget);
       await tester.tap(find.text('Open central wallet'));await tester.pumpAndSettle();
@@ -133,6 +310,417 @@ void main() {
     await capture(tester,key,'course-hub');await tester.pumpWidget(const SizedBox.shrink());
     workspace.dispose();restored.dispose();
   });
+  testWidgets('Green Glass renders native Home, Study Hub and a live-theme service route',(tester)async{
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    await Appearance.instance.load();
+    await Appearance.instance.change(mode:ThemeMode.light);
+    tester.view.physicalSize=const Size(390,844);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final key=GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(key:key,child:NounUpdateApp(
+      home:LivePortal(apiClient:DirectoryApi(services),serviceBundle:ServiceBundle(jsonEncode(services))))));
+    await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/noun_update_logo.png'),tester.element(find.byType(LivePortal))));
+    await tester.pumpAndSettle();
+    expect(GreenGlass.of(tester.element(find.byType(LivePortal))),isNotNull);
+    await capture(tester,key,'green-glass-home-light');
+    await Appearance.instance.change(mode:ThemeMode.dark);
+    await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-home-dark');
+    await tester.tap(find.text('Mock E-Exam').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.byType(NativeMockSetup),findsOneWidget);
+    await Appearance.instance.change(mode:ThemeMode.light);
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.byType(NativeMockSetup))).brightness,Brightness.light);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Study Hub').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.text('Daily Study Plan'),findsOneWidget);
+    await tester.runAsync(()=>precacheImage(
+      const ResizeImage(AssetImage('assets/images/skins/glass-student.webp'),width:640),
+      tester.element(find.text('Daily Study Plan'))));
+    await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-study-hub-light');
+    await Appearance.instance.change(mode:ThemeMode.dark);
+    await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-study-hub-dark');
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Green Glass dock navigates and respects reduced motion', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final key = GlobalKey();
+    final portal = LivePortal(
+      apiClient: GlassVisualApi(services),
+      serviceBundle: ServiceBundle(jsonEncode(services)),
+      preview: true,
+      previewData: const {
+        'profile': {'id': '12', 'name': 'Preview Student'},
+        'courses': ['CIT411'],
+      },
+    );
+    Future<void> render({bool reduced = false, bool dark = false}) async {
+      await tester.pumpWidget(RepaintBoundary(
+        key: key,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildGreenGlass(brightness: dark ? Brightness.dark : Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: reduced,
+              textScaler: TextScaler.linear(reduced ? 1.65 : 1),
+            ),
+            child: child!,
+          ),
+          home: portal,
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Finder tab(String label) => find.descendant(
+      of: find.byType(GlassDock),
+      matching: find.bySemanticsLabel(label),
+    );
+    bool isSelected(String label) => tester.getSemantics(tab(label))
+        .hasFlag(ui.SemanticsFlag.isSelected);
+    final studyIcon = find.descendant(
+      of: find.byType(GlassDock),
+      matching: find.byIcon(Icons.school_rounded),
+    );
+
+    await render();
+    expect(isSelected('Home'), isTrue);
+    await capture(tester, key, 'green-glass-dock-home-light');
+    final initialWidth = tester.getRect(studyIcon).width;
+    final press = await tester.startGesture(tester.getCenter(studyIcon));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getRect(studyIcon).width, lessThan(initialWidth));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Study smarter'), findsOneWidget);
+    expect(isSelected('Study'), isTrue);
+    await capture(tester, key, 'green-glass-dock-study-light');
+
+    await tester.tap(tab('Courses'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'My Courses'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(isSelected('Study'), isTrue);
+
+    await tester.tap(tab('Timetable'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NativeTimetable), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await render(dark: true);
+    await capture(tester, key, 'green-glass-dock-study-dark');
+    await Appearance.instance.setTransparentDock(true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<GlassDock>(find.byType(GlassDock)).translucent, isTrue);
+    expect(tester.widget<Scaffold>(find.byType(Scaffold).first).extendBody, isTrue);
+    expect(find.descendant(of: find.byType(GlassDock), matching: find.byType(BackdropFilter)), findsOneWidget);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    scroll.position.jumpTo(175);
+    await tester.pumpAndSettle();
+    await capture(tester, key, 'green-glass-transparent-dock-dark');
+    await render();
+    await capture(tester, key, 'green-glass-transparent-dock-light');
+    await Appearance.instance.setTransparentDock(false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Scaffold>(find.byType(Scaffold).first).extendBody, isFalse);
+    tester.view.physicalSize = const Size(320, 690);
+    await render(dark: true, reduced: true);
+    final staticWidth = tester.getRect(studyIcon).width;
+    final reducedPress = await tester.startGesture(tester.getCenter(studyIcon));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getRect(studyIcon).width, closeTo(staticWidth, .01));
+    await reducedPress.up();
+    await tester.pumpAndSettle();
+
+    await tester.tap(tab('Account'));
+    await tester.pumpAndSettle();
+    expect(isSelected('Account'), isTrue);
+    expect(find.widgetWithText(AppBar, 'My Account'), findsOneWidget);
+    await tester.tap(tab('Home'));
+    await tester.pumpAndSettle();
+    expect(isSelected('Home'), isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Home news carousel supports swipes and article links while keeping the unread bell current', (tester) async {
+    SharedPreferences.setMockInitialValues({'nu-read-notices-12': ['news:31']});
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
+    await Appearance.instance.load();
+    await Appearance.instance.change(mode: ThemeMode.light);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    final originalProvider = debugNetworkImageHttpClientProvider;
+    final client = _StoryClient({
+      IllustratedFeedApi.campus: File('assets/images/skins/glass-campus.webp').readAsBytesSync(),
+      IllustratedFeedApi.study: File('assets/images/skins/glass-student.webp').readAsBytesSync(),
+    });
+    debugNetworkImageHttpClientProvider = () => client;
+    final key = GlobalKey();
+    final student = im.decodeWebP(client.images[IllustratedFeedApi.study]!)!;
+    final api = IllustratedFeedApi(services)..avatar = im.encodeJpg(im.copyCrop(
+      student, x: 308, y: 73, width: 229, height: 229,
+    ));
+    try {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(RepaintBoundary(key: key, child: NounUpdateApp(
+        home: LivePortal(apiClient: api, serviceBundle: ServiceBundle(jsonEncode(services))),
+      )));
+      await tester.pumpAndSettle();
+      final bell = find.byTooltip('Notifications');
+      Finder badge(int count) => find.descendant(of: bell, matching: find.text('$count'));
+      final avatar = find.byTooltip('Open My Account');
+      expect(tester.getCenter(bell).dy, closeTo(tester.getCenter(avatar).dy, 1));
+      expect(tester.getCenter(avatar).dx, greaterThan(tester.getCenter(bell).dx));
+      expect(find.descendant(of: avatar, matching: find.byWidgetPredicate(
+        (widget) => widget is Image && widget.image is MemoryImage,
+      )), findsOneWidget);
+      final story = find.text('What to check before exam week');
+      expect(tester.getTopLeft(story).dy,
+        lessThan(tester.getTopLeft(find.text('Prepare Smarter\nfor your POP & E-Exam')).dy));
+      final carousel = find.byType(HomeNewsCarousel);
+      expect(find.byTooltip('Update 1 of 3'), findsOneWidget);
+      expect(badge(2), findsOneWidget);
+
+      await tester.runAsync(() async {
+        final context = tester.element(find.byType(LivePortal));
+        for (final image in tester.widgetList<Image>(find.byType(Image))) {
+          await precacheImage(image.image, context);
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(find.byWidgetPredicate((widget) =>
+        widget is RawImage && (widget.image?.width ?? 0) >= 240), findsAtLeastNWidgets(1));
+      await capture(tester, key, 'green-glass-gold-news-light');
+      await Appearance.instance.change(mode: ThemeMode.dark);
+      await tester.pumpAndSettle();
+      await capture(tester, key, 'green-glass-gold-news-dark');
+
+      await tester.tap(find.byTooltip('Next update'));
+      await tester.pumpAndSettle();
+      expect(find.text('Build a study routine that works for you').hitTestable(), findsOneWidget);
+      expect(badge(2), findsOneWidget);
+      await tester.drag(carousel, const Offset(-320, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Get to know the academic calendar').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Update 1 of 3'));
+      await tester.pumpAndSettle();
+      expect(story.hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Read Details').hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(find.byType(ArticlePage), findsOneWidget);
+      expect(find.text('Make a short revision plan and check your timetable.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(badge(1), findsOneWidget);
+
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      expect(find.text('1 unread update'), findsOneWidget);
+      await tester.tap(find.text('Mark all read'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 unread updates'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+      expect((await SharedPreferences.getInstance()).getStringList('nu-read-notices-12'),
+        unorderedEquals(['news:31', 'news:32', 'blog:41']));
+
+      api.offline = true;
+      api.hasNewPost = true;
+      final requests = api.newsRequests;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 61));
+      expect(api.newsRequests, requests);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(badge(1), findsOneWidget);
+      await tester.tap(find.byTooltip('Next update'));
+      await tester.pumpAndSettle();
+      // A failed fetch does not discard the cached news.
+      expect(story.hitTestable(), findsOneWidget);
+
+      api.offline = false;
+      final resumedRequests = api.newsRequests;
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
+      expect(api.newsRequests, greaterThan(resumedRequests));
+      tester.view.physicalSize = const Size(320, 710);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.65;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(find.text('Read Details').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugNetworkImageHttpClientProvider = originalProvider;
+    }
+  });
+  testWidgets('Green Glass welcome completes once and persists on relaunch',(tester)async{
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+    final key=GlobalKey();
+    Widget app()=>RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:buildGreenGlass(),
+      home:const GlassWelcomeGate(home:Scaffold(body:Text('Dashboard ready')))));
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.runAsync(()async{
+      final context=tester.element(find.byType(GlassWelcomeGate));
+      await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
+      if(context.mounted)await precacheImage(const ResizeImage(AssetImage('assets/images/skins/glass-campus.webp'),width:880),context);
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('NOUN Update'),findsOneWidget);
+    await capture(tester,key,'green-glass-welcome');
+    await tester.ensureVisible(find.text('Next'));
+    await tester.tap(find.text('Next'));await tester.pumpAndSettle();
+    expect(find.text('All your NOUN study tools'),findsOneWidget);
+    await capture(tester,key,'green-glass-onboarding');
+    await tester.ensureVisible(find.text('Get started'));
+    await tester.tap(find.text('Get started'));await tester.pumpAndSettle();
+    expect(find.text('Dashboard ready'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());await tester.pumpAndSettle();
+    await tester.pumpWidget(app());await tester.pumpAndSettle();
+    expect(find.text('Dashboard ready'),findsOneWidget);
+  });
+  for(final dark in [false,true]){
+    testWidgets('The branded production splash hands off to the next native screen, dark=$dark',(tester)async{
+      tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
+      addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+      final key=GlobalKey();
+      await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(
+        theme:buildGreenGlass(brightness:dark?Brightness.dark:Brightness.light),
+        debugShowCheckedModeBanner:false,home:const GlassWelcomeGate(autoLaunch:true,home:Text('Native home ready')))));
+      await tester.runAsync(()async{
+        final context=tester.element(find.byType(GlassWelcomeGate));
+        await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
+        await precacheImage(const ResizeImage(AssetImage('assets/images/skins/glass-campus.webp'),width:880),context);
+      });
+      await tester.pump();
+      expect(find.text('Excellence in Your Academics'),findsOneWidget);
+      await capture(tester,key,'green-glass-splash-${dark?'dark':'light'}');
+      await tester.pump(const Duration(milliseconds:1600));await tester.pumpAndSettle();
+      expect(find.text('Native home ready'),findsOneWidget);
+      expect(tester.takeException(),isNull);
+    });
+  }
+  for(final (width,scaling) in [(320.0,1.5),(360.0,1.0),(375.0,1.0),(390.0,1.0),(412.0,1.0),(430.0,1.0)]){
+    testWidgets('Green Glass inner routes fit at $width with $scaling text',(tester)async{
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      tester.view.physicalSize=Size(width,844);tester.view.devicePixelRatio=1;
+      addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+      final workspace=StudentWorkspace('glass-test',api:GlassVisualApi(services))
+        ..courses=['CIT411','GST302']
+        ..details={'Programme':'BSc Computer Science','Faculty':'Faculty of Computing'};
+      addTearDown(workspace.dispose);
+      final reading=StudyStateStore(api:workspace.api,courseCode:'CIT411');
+      expect(await reading.cachedProgress(),isNull);
+      await reading.rememberUnitCount(4);
+      await reading.save({0,1,2},'');
+      expect(await reading.cachedProgress(),.75);
+      expect(await StudyStateStore(api:workspace.api,courseCode:'CIT411',userId:'other').cachedProgress(),isNull);
+      final key=GlobalKey();
+      Future<void> render(Widget screen,String name)async{
+        final host=RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:buildGreenGlass(),darkTheme:buildGreenGlass(brightness:Brightness.dark),
+          themeMode:ThemeMode.light,builder:(context,child)=>MediaQuery(
+            data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(scaling)),child:child!),home:screen));
+        await tester.pumpWidget(host);await tester.pumpAndSettle();
+        if(screen is NativeAuth){
+          await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/noun_update_logo.png'),tester.element(find.byType(NativeAuth))));
+          await tester.pumpAndSettle();
+        }
+        if(screen is MyCoursesPage)expect(find.text('75%'),scaling==1?findsOneWidget:findsNothing);
+        expect(tester.takeException(),isNull,reason:name);
+        if(width==390)await capture(tester,key,'green-glass-$name-light');
+        if(screen is GlassCourseOverview) {
+          await tester.tap(find.text('Materials'));
+          await tester.pumpAndSettle();
+          expect(find.text('Open in Reader'),findsOneWidget);
+          if(width==390)await capture(tester,key,'green-glass-course-material-light');
+          await tester.tap(find.text('Overview'));
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,
+          theme:buildGreenGlass(brightness:Brightness.dark),builder:(context,child)=>MediaQuery(
+            data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(scaling)),child:child!),home:screen)));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(),isNull,reason:'$name dark');
+        if(width==390)await capture(tester,key,'green-glass-$name-dark');
+        await tester.pumpWidget(const SizedBox.shrink());await tester.pumpAndSettle();
+      }
+      await render(NativeAuth(workspace.api),'login');
+      await render(MyCoursesPage(workspace:workspace,openResource:(_,__){}),'registered');
+      await render(GlassCourseOverview(api:workspace.api,code:'CIT411',programme:workspace.details['Programme'],
+        faculty:workspace.details['Faculty'],openResource:(_,__){}),'course-overview');
+      await render(NativeTimetable(api:workspace.api,courses:workspace.courses,onManageCourses:(){}),'timetable');
+      await render(NativeCalendar(workspace.api),'calendar');
+      await render(NuPage(title:'Notifications',child:NativeNotifications(api:workspace.api,onArticle:(_){})),'inbox');
+    });
+  }
+  testWidgets('Green Glass account opens the native wallet in both appearances',(tester)async{
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    await Appearance.instance.load();
+    await Appearance.instance.change(mode:ThemeMode.light);
+    tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+    final key=GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(key:key,child:NounUpdateApp(home:LivePortal(
+      apiClient:GlassVisualApi(services),serviceBundle:ServiceBundle(jsonEncode(services)),preview:true,previewData:const{
+        'profile':{'id':'12','name':'Preview Student','email':'student@example.test','matric_number':'NOU000000000'},
+        'details':{'Programme':'BSc Computer Science','Faculty':'Faculty of Computing'},
+        'wallet':{'balance_kobo':250000,'transactions':[
+          {'title':'Wallet funding','amount_kobo':350000,'created_at':'19 Nov 2026'},
+          {'title':'Exam Summary','amount_kobo':-100000,'created_at':'18 Nov 2026'},
+        ]},
+      }))));
+    await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/noun_update_logo.png'),tester.element(find.byType(LivePortal))));
+    await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-dashboard-signed-in-light');
+    await Appearance.instance.change(mode:ThemeMode.dark);await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-dashboard-signed-in-dark');
+    await Appearance.instance.change(mode:ThemeMode.light);await tester.pumpAndSettle();
+    await tester.tap(find.text('Account'));await tester.pumpAndSettle();
+    expect(find.text('Preview Student'),findsOneWidget);
+    await capture(tester,key,'green-glass-account-light');
+    await Appearance.instance.change(mode:ThemeMode.dark);await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-account-dark');
+    await tester.tap(find.text('Wallet & transactions'));await tester.pumpAndSettle();
+    expect(find.text('₦2500.00'),findsOneWidget);
+    await capture(tester,key,'green-glass-wallet-dark');
+    await Appearance.instance.change(mode:ThemeMode.light);await tester.pumpAndSettle();
+    await capture(tester,key,'green-glass-wallet-light');
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('Appearance applies immediately and survives a reload',(tester)async{
     SharedPreferences.setMockInitialValues({});await Appearance.instance.load();
     tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
@@ -143,8 +731,7 @@ void main() {
     expect(Theme.of(tester.element(find.byType(AppearanceSettings))).brightness,Brightness.dark);
     await tester.scrollUntilVisible(find.text('Classic serif'),150,scrollable:find.byType(Scrollable).first);await Scrollable.ensureVisible(tester.element(find.text('Classic serif')),alignment:0.5);await tester.pumpAndSettle();await tester.tap(find.text('Classic serif').hitTestable());await tester.pumpAndSettle();
     expect(Theme.of(tester.element(find.byType(AppearanceSettings))).textTheme.bodyMedium?.fontFamily,'NUReading');
-    await Scrollable.ensureVisible(tester.element(find.text('Ocean')),alignment:0.5);await tester.pumpAndSettle();await tester.tap(find.text('Ocean'));await tester.pumpAndSettle();
-    final restored=Appearance();await restored.load();expect(restored.mode,ThemeMode.dark);expect(restored.font,'Classic serif');expect(restored.accent,'Ocean');restored.dispose();
+    final restored=Appearance();await restored.load();expect(restored.mode,ThemeMode.dark);expect(restored.font,'Classic serif');expect(find.text('Accent colour'),findsNothing);restored.dispose();
     await tester.drag(find.byType(ListView).first,const Offset(0,1000));await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);await capture(tester,key,'settings-dark-serif');
     await Appearance.instance.change(mode:ThemeMode.light,font:'Modern sans',accent:'Emerald');await tester.pumpAndSettle();
@@ -170,6 +757,88 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Green Glass study pages show the source catalogues and confirm wallet actions', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize=const Size(390,844);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = StudyReviewApi(services);
+    final key = GlobalKey();
+    Future<void> show(Widget page,String name,{bool dark = false}) async {
+      await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(
+        key:ValueKey(name),debugShowCheckedModeBanner:false,
+        theme:buildGreenGlass(brightness:dark?Brightness.dark:Brightness.light),
+        home:page,
+      )));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(),isNull);
+      await capture(tester,key,name);
+    }
+
+    await show(NativeMockSetup(api:api,signedIn:true,onLogin:()async=>true),'inside-mock');
+    await tester.tap(find.text('Choose a course'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GST101'));
+    await tester.pumpAndSettle();
+    expect(find.text('GST101 · The Use of English'),findsOneWidget);
+
+    await show(MaterialLibrary(api:api),'inside-materials');
+    expect(find.byType(PdfFileBadge),findsNWidgets(3));
+    await tester.tap(find.text('GST101'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(NativePdf),findsOneWidget);
+    expect(tester.widget<NativePdf>(find.byType(NativePdf)).path,'/materials/17/pdf');
+
+    await show(NativePastQuestions(api:api,course:'GST 101'),'inside-past-questions',dark:true);
+    expect(find.text('GST101 · November practice'),findsOneWidget);
+
+    await show(MaterialLibrary(api:api,summaries:true,userId:'12'),'inside-course-catalogue');
+    await tester.tap(find.text('GST101'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open Smart Course Summary'));
+    await tester.pumpAndSettle();
+    expect(api.courseOpens,0);
+    await tester.tap(find.text('Confirm and open'));
+    await tester.pumpAndSettle();
+    expect(api.courseOpens,1);
+    expect(find.text('Introduction to English'),findsOneWidget);
+    await capture(tester,key,'inside-course-summary');
+
+    await show(ExamShop(api:api,signedIn:true,onSignIn:()async=>true,onWallet:(){}),'inside-exam-summary',dark:true);
+    await tester.tap(find.text('GST101 Exam Summary'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review 1 selected'));
+    await tester.pumpAndSettle();
+    expect(api.examPurchases,0);
+    await tester.tap(find.text('Pay from wallet'));
+    await tester.pumpAndSettle();
+    expect(api.examPurchases,1);
+    expect(find.text('GST101 Exam Summary'),findsOneWidget);
+
+    await show(NuPage(title:'Tools',child:StudyToolsCatalogue(
+      services:services.map((row)=>Map<String,dynamic>.from(row as Map)).toList(),
+      pins:const {},onOpen:(_){},onPin:(_){},
+    )),'inside-tools');
+    await tester.enterText(find.byType(TextField),'past questions');
+    await tester.pumpAndSettle();
+    expect(find.text('Past Questions'),findsOneWidget);
+    expect(find.text('Course Materials'),findsNothing);
+
+    await show(const BrandedShareCard(
+      title:'Today’s motivation',message:'Small steps taken daily move you further than you think.',author:'NOUN Update',
+    ),'inside-quote');
+    await tester.runAsync(() => precacheImage(const AssetImage('assets/images/noun_update_logo.png'),
+      tester.element(find.byType(QuoteShareArtwork))));
+    await tester.pumpAndSettle();
+    await capture(tester,key,'inside-quote');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+
 }
 
 Future<void> capture(WidgetTester tester,GlobalKey key,String name) async {
@@ -181,3 +850,4 @@ Future<void> capture(WidgetTester tester,GlobalKey key,String name) async {
   File('screenshots/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());image.dispose();
  });
 }
+

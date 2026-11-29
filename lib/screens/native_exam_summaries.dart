@@ -1,0 +1,425 @@
+import 'package:flutter/material.dart';
+
+import '../core/api_client.dart';
+import '../widgets/glass_components.dart';
+import '../widgets/native_ui.dart';
+import '../widgets/study_ui.dart';
+import 'native_tools.dart';
+
+class ExamShop extends StatefulWidget {
+  const ExamShop(
+      {super.key,
+      required this.api,
+      required this.signedIn,
+      required this.onSignIn,
+      required this.onWallet});
+  final ApiClient api;
+  final bool signedIn;
+  final Future<bool> Function() onSignIn;
+  final VoidCallback onWallet;
+  @override
+  State<ExamShop> createState() => _ExamShopState();
+}
+
+class _ExamShopState extends State<ExamShop> {
+  final controller = TextEditingController();
+  final selected = <int>{};
+  List<Map<String, dynamic>> rows = [];
+  Map<String, dynamic>? quote;
+  Object? error, paymentError;
+  bool loading = false, paying = false, more = false, confirming = false;
+  late bool signedIn = widget.signedIn;
+  String query = '';
+  int page = 1, revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> load({bool next = false, String? term}) async {
+    if (paying || (next && loading)) return;
+    final token = ++revision;
+    final target = (term ?? query).trim();
+    final requested = next ? page + 1 : 1;
+    setState(() {
+      loading = true;
+      error = null;
+      if (query != target) {
+        rows = [];
+        more = false;
+      }
+      query = target;
+    });
+    try {
+      final data = unpack(await widget.api.getJson(
+        '/exam-summaries?q=${Uri.encodeQueryComponent(query)}&page=$requested',
+      ));
+      if (!mounted || revision != token) return;
+      setState(() {
+        rows = next
+            ? [...rows, ...records(data['items'])]
+            : records(data['items']);
+        page = requested;
+        more = data['has_more'] == true;
+      });
+    } catch (e) {
+      if (mounted && revision == token) setState(() => error = e);
+    } finally {
+      if (mounted && revision == token) setState(() => loading = false);
+    }
+  }
+
+  Future<bool> signIn() async {
+    final ok = await widget.onSignIn();
+    if (!mounted || !ok) return false;
+    setState(() {
+      signedIn = true;
+      paymentError = null;
+      quote = null;
+    });
+    return true;
+  }
+
+  Future<void> checkout() async {
+    if (paying || selected.isEmpty) return;
+    setState(() {
+      paying = true;
+      paymentError = null;
+    });
+    try {
+      if (!signedIn && !await signIn()) return;
+      if (!mounted) return;
+      final session = widget.api.sessionGeneration;
+      final q = quote ??= unpack(await widget.api.postJson(
+        '/exam-summaries/quote',
+        {'file_ids': selected.toList()},
+      ));
+      if (!mounted || session != widget.api.sessionGeneration) return;
+      final id = q['quote_id'];
+      if (id is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+        throw const ApiException('The order total could not be confirmed.');
+      }
+      setState(() => confirming = true);
+      final yes = await showModalBottomSheet<bool>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (context) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(15, 0, 15, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GlassHero(
+                      title: 'Review your order',
+                      subtitle: 'Exam Summaries  ·  Central Wallet',
+                      icon: Icons.shopping_bag_outlined,
+                      compact: true),
+                  const SizedBox(height: 10),
+                  for (final item in records(q['items']))
+                    GlassRow(
+                        icon: Icons.picture_as_pdf_rounded,
+                        title: '${item['name']}',
+                        subtitle: naira(item['price_kobo']),
+                        compact: true),
+                  NuTitle(naira(q['total_kobo']),
+                      subtitle:
+                          'Total including ${naira(q['fee_kobo'])} service charge'),
+                  GlassAction(
+                      label: 'Pay from wallet',
+                      icon: Icons.lock_outline,
+                      onPressed: () => Navigator.pop(context, true)),
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel')),
+                ],
+              )),
+        ),
+      );
+      if (mounted) setState(() => confirming = false);
+      if (yes != true || !mounted || session != widget.api.sessionGeneration)
+        return;
+      final order = unpack(await widget.api.postJson(
+          '/exam-summaries/purchase', {'quote_id': id},
+          idempotencyKey: 'app-$id'));
+      if (!mounted || session != widget.api.sessionGeneration) return;
+      setState(() {
+        quote = null;
+        selected.clear();
+      });
+      await pushNu(context, OrderPage(api: widget.api, id: '${order['id']}'));
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          paymentError = e;
+          if (e is ApiException &&
+              [
+                'QUOTE_EXPIRED',
+                'PRICE_CHANGED',
+                'FILE_UNAVAILABLE',
+                'ALREADY_OWNED',
+                'LOGIN_REQUIRED'
+              ].contains(e.code)) {
+            quote = null;
+          }
+        });
+    } finally {
+      if (mounted)
+        setState(() {
+          paying = false;
+          confirming = false;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => NuPage(
+        title: 'Exam Summary',
+        actions: [
+          IconButton(
+              tooltip: 'My Exam Summaries',
+              icon: const Icon(Icons.shopping_bag_outlined),
+              onPressed: paying
+                  ? null
+                  : () async {
+                      if (signedIn || await signIn()) if (context.mounted)
+                        await pushNu(context, OrdersPage(api: widget.api));
+                    }),
+        ],
+        child: Column(children: [
+          Expanded(
+              child: RefreshIndicator(
+                  onRefresh: load,
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(13, 12, 13, 8),
+                          sliver: SliverList.list(children: [
+                            const GlassHero(
+                                title: 'Revise with focus',
+                                subtitle:
+                                    'Browse exam revision PDFs and keep purchases in your account.',
+                                icon: Icons.layers_rounded),
+                            const SizedBox(height: 11),
+                            StudySearch(
+                                controller: controller,
+                                hint: 'Search a course or exam summary',
+                                onSubmit: (value) => load(term: value)),
+                            NuTitle(
+                                query.isEmpty
+                                    ? 'Available summaries'
+                                    : 'Search results',
+                                subtitle:
+                                    'Select the PDFs you want to review.'),
+                            if (loading || (paying && !confirming))
+                              const LinearProgressIndicator(minHeight: 2),
+                            if (error != null)
+                              StudyError(
+                                  feature: 'Exam Summary catalogue',
+                                  error: error!,
+                                  retry: load),
+                            if (paymentError != null) ...[
+                              StudyError(
+                                  feature: 'Exam Summary checkout',
+                                  error: paymentError!,
+                                  retry: checkout,
+                                  signIn: () async {
+                                    if (await signIn()) await checkout();
+                                  }),
+                              const SizedBox(height: 8),
+                            ],
+                            if (!loading && error == null && rows.isEmpty)
+                              const StudyNotice(
+                                  title: 'No matching summaries',
+                                  message:
+                                      'Try a course code or clear your search to see the available PDFs.',
+                                  icon: Icons.search_off_rounded),
+                          ])),
+                      SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                          sliver: SliverList.builder(
+                            itemCount: rows.length,
+                            itemBuilder: (context, index) {
+                              final row = rows[index],
+                                  id = int.tryParse('${rows[index]['id']}');
+                              final chosen =
+                                  id != null && selected.contains(id);
+                              return Padding(
+                                  padding: const EdgeInsets.only(bottom: 7),
+                                  child: GlassSurface(
+                                    radius: 17,
+                                    highlight: chosen,
+                                    child: CheckboxListTile(
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 4),
+                                      value: chosen,
+                                      onChanged: paying || id == null
+                                          ? null
+                                          : (value) => setState(() {
+                                                if (value == true) {
+                                                  selected.add(id);
+                                                } else {
+                                                  selected.remove(id);
+                                                }
+                                                quote = null;
+                                                paymentError = null;
+                                              }),
+                                      secondary: const PdfFileBadge(),
+                                      title: Text('${row['name']}',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 14)),
+                                      subtitle: Text(
+                                          'PDF  ·  ${naira(row['price_kobo'])}',
+                                          style: TextStyle(
+                                              color: nuMuted(context),
+                                              fontSize: 12)),
+                                    ),
+                                  ));
+                            },
+                          )),
+                      SliverToBoxAdapter(
+                          child: Padding(
+                              padding: const EdgeInsets.fromLTRB(13, 5, 13, 18),
+                              child: more
+                                  ? GlassAction(
+                                      label: 'Load more summaries',
+                                      onPressed: loading || paying
+                                          ? null
+                                          : () => load(next: true))
+                                  : null)),
+                    ],
+                  ))),
+          Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: GlassSurface(
+                radius: 19,
+                padding: const EdgeInsets.fromLTRB(9, 9, 9, 1),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GlassAction(
+                          label: paying
+                              ? 'Working…'
+                              : selected.isEmpty
+                                  ? 'Select a summary'
+                                  : signedIn
+                                      ? 'Review ${selected.length} selected'
+                                      : 'Sign in to review order',
+                          icon: Icons.arrow_forward_rounded,
+                          onPressed:
+                              paying || selected.isEmpty ? null : checkout),
+                      TextButton(
+                          onPressed: paying ? null : widget.onWallet,
+                          child: const Text('Open central wallet')),
+                    ]),
+              )),
+        ]),
+      );
+}
+
+class OrdersPage extends StatelessWidget {
+  const OrdersPage({super.key, required this.api});
+  final ApiClient api;
+  @override
+  Widget build(BuildContext context) => _OrderReader(api: api);
+}
+
+class OrderPage extends StatelessWidget {
+  const OrderPage({super.key, required this.api, required this.id});
+  final ApiClient api;
+  final String id;
+  @override
+  Widget build(BuildContext context) => _OrderReader(api: api, id: id);
+}
+
+class _OrderReader extends StatefulWidget {
+  const _OrderReader({required this.api, this.id});
+  final ApiClient api;
+  final String? id;
+  @override
+  State<_OrderReader> createState() => _OrderReaderState();
+}
+
+class _OrderReaderState extends State<_OrderReader> {
+  late Future<Map<String, dynamic>> order = load();
+  Future<Map<String, dynamic>> load() => widget.api
+      .getJson(widget.id == null ? '/orders' : '/orders/${widget.id}')
+      .then(unpack);
+  void retry() => setState(() => order = load());
+  @override
+  Widget build(BuildContext context) {
+    final id = widget.id;
+    return NuPage(
+        title: id == null ? 'My Exam Summaries' : 'Order #$id',
+        child: FutureBuilder(
+          future: order,
+          builder: (context, snapshot) {
+            final rows = snapshot.hasData
+                ? records(snapshot.data!['items'])
+                : <Map<String, dynamic>>[];
+            return ListView(
+                padding: const EdgeInsets.fromLTRB(13, 12, 13, 22),
+                children: [
+                  GlassHero(
+                      title:
+                          id == null ? 'Your PDF bookshelf' : 'Ready to revise',
+                      subtitle: id == null
+                          ? 'PDFs purchased with this account.'
+                          : 'Tap a PDF to open it in NOUN Update.',
+                      icon: Icons.library_books_outlined),
+                  const SizedBox(height: 12),
+                  if (snapshot.hasError)
+                    StudyError(
+                        feature: 'Your purchases',
+                        error: snapshot.error!,
+                        retry: retry)
+                  else if (!snapshot.hasData)
+                    const LinearProgressIndicator(minHeight: 2)
+                  else if (rows.isEmpty)
+                    const StudyNotice(
+                        title: 'No purchases yet',
+                        message: 'Your Exam Summary orders will appear here.'),
+                  for (final row in rows)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 7),
+                      child: StudyFileRow(
+                        icon: id == null
+                            ? const GlassLineIcon(Icons.receipt_long_outlined)
+                            : const PdfFileBadge(),
+                        title: id == null
+                            ? 'Order #${row['id']}'
+                            : '${row['name']}',
+                        subtitle: id == null
+                            ? '${naira(row['total_kobo'])}  ·  ${row['created_at']}'
+                            : 'PDF  ·  Open in reader',
+                        onTap: () => id == null
+                            ? pushNu(context,
+                                OrderPage(api: widget.api, id: '${row['id']}'))
+                            : pushNu(
+                                context,
+                                NativePdf(
+                                    api: widget.api,
+                                    path: '/downloads/${row['id']}/pdf',
+                                    title: '${row['name']}')),
+                      ),
+                    ),
+                ]);
+          },
+        ));
+  }
+}

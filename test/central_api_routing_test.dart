@@ -37,4 +37,32 @@ void main() {
     expect(requests[5].url.path,'/api/v1/posts/news');
     expect(requests[5].headers.containsKey('Authorization'),isFalse);
   });
+  test('open catalogues do not get the bearer; paid summaries and PDFs use the central API', () async {
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token':'central-token'});
+    final requests=<http.Request>[];
+    final api=ApiClient(client:MockClient((r) async {
+      requests.add(r);
+      if(r.url.queryParameters['route']=='/downloads/4/pdf'){
+        return http.Response('%PDF-1.4',200,headers:{'Content-Type':'application/pdf'});
+      }
+      return http.Response(jsonEncode({'data':{}}),200);
+    }));
+    await api.getJson('/exam-summaries?q=GST101&page=2');
+    await api.getJson('/course-summaries/catalogue?q=GST101');
+    await api.getJson('/past-questions?q=GST101');
+    await api.getJson('/course-summary?action=check_access&course=GST101');
+    await api.postJson('/exam-summaries/quote',{'file_ids':[10]});
+    expect(await api.getPdf('/downloads/4/pdf'),utf8.encode('%PDF-1.4'));
+    for(final r in requests.take(3)){
+      expect(r.url.path,'/api/v1/index.php');
+      expect(r.headers.containsKey('Authorization'),isFalse);
+      expect(r.url.queryParameters['q'],'GST101');
+    }
+    for(final r in requests.skip(3)){
+      expect(r.url.path,'/api/central/index.php');
+      expect(r.headers['Authorization'],'Bearer central-token');
+    }
+    expect(requests[0].url.queryParameters['page'],'2');
+    expect(requests[3].url.queryParameters['action'],'check_access');
+  });
 }

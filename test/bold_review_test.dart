@@ -73,7 +73,7 @@ void main(){
    studyScroll.position.jumpTo(0);await tester.pumpAndSettle();
    if(scenario.$3<=1.3){
    final titles=find.byType(BoldStudyLayout).evaluate().single;
-   final rects=[for(final title in ['My Courses','Course Summary','Exam Summary','Past Questions','Course Materials','Study Hub'])tester.getRect(find.descendant(of:find.byWidget(titles.widget),matching:find.text(title)))];
+   final rects=[for(final title in ['My Courses','Smart Course Summary','Exam Summary','Past Questions','Course Materials','Study Hub'])tester.getRect(find.descendant(of:find.byWidget(titles.widget),matching:find.text(title)))];
    expect(rects[0].top,lessThan(rects[2].top));expect(rects[2].top,lessThan(rects[4].top));
    }
    expect(tester.takeException(),isNull);
@@ -85,7 +85,7 @@ void main(){
    expect(api.writes,isEmpty);await tester.pump(const Duration(seconds:5));await tester.pumpAndSettle();
    await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();
    expect(find.text('Tools & Wallet'),findsOneWidget);expect(find.text('Explore'),findsOneWidget);expect(find.text('Active'),findsNothing);
-   for(final title in ['Fee Checker','PAS Status','Personalised Timetable','Mock e-Exam','Result Checker','CGPA Calculator']){expect(find.text(title),findsWidgets);}
+   for(final title in ['Fee Checker','Personalised Timetable','Mock e-Exam','Result Checker','CGPA Calculator']){expect(find.text(title),findsWidgets);}
    expect(tester.takeException(),isNull);
    if(screenshots)await capture(tester,key,'bold-tools-$suffix');
    await tester.tap(find.text('See All').first);await tester.pumpAndSettle();

@@ -1,0 +1,10 @@
+-- Run in the website POP database containing ai_question_cache and user_exam_history.
+CREATE TABLE IF NOT EXISTS nu_mobile_pop_submissions (
+    account_id BIGINT UNSIGNED NOT NULL,
+    request_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    result_json JSON NULL,
+    last_attempt_at DATETIME NOT NULL,
+    PRIMARY KEY (account_id, request_key),
+    KEY recent_account (account_id, last_attempt_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

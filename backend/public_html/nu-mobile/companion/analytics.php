@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /** Read-only Premium analytics over the existing Mock and POP attempt stores. */
 final class NuPremiumAnalytics {
-    public function __construct(private PDO $sitePdo, private ?PDO $mockPdo = null) {}
+    public function __construct(private PDO $sitePdo, private ?PDO $mockPdo = null, private ?Closure $popHistory = null) {}
 
     public static function mockPdoFromEnvironment(): ?PDO {
         $dsn=trim((string)(getenv('NU_MOCK_DB_DSN')?:''));
@@ -63,9 +63,18 @@ final class NuPremiumAnalytics {
     }
 
     public function pop(string $email): array {
-        if(!$this->tableExists($this->sitePdo,'user_exam_history'))return $this->emptyResult('pop',false);
-        $q=$this->sitePdo->prepare('SELECT id,course_code,score,total_marks,difficulty,exam_details,exam_date FROM user_exam_history WHERE LOWER(user_email)=LOWER(?) ORDER BY exam_date DESC,id DESC LIMIT 500');
-        $q->execute([$email]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);if(!$rows)return $this->emptyResult('pop',true,true);
+        if($this->popHistory){
+            try{$rows=($this->popHistory)($email);}
+            catch(Throwable $error){
+                error_log('[MOBILE ANALYTICS] POP history unavailable: '.get_class($error).' '.$error->getCode());
+                return $this->emptyResult('pop',false);
+            }
+        }else{
+            if(!$this->tableExists($this->sitePdo,'user_exam_history'))return $this->emptyResult('pop',false);
+            $q=$this->sitePdo->prepare('SELECT id,course_code,score,total_marks,difficulty,exam_details,exam_date FROM user_exam_history WHERE LOWER(user_email)=LOWER(?) ORDER BY exam_date DESC,id DESC LIMIT 500');
+            $q->execute([$email]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        if(!$rows)return $this->emptyResult('pop',true,true);
         $sum=0.0;$best=0.0;$course=[];$difficulty=[];$trend=[];$recent=[];$answered=0;$answerSlots=0;
         foreach($rows as $i=>$row){
             $percentage=$this->pct((float)$row['score'],(float)$row['total_marks']);$sum+=$percentage;$best=max($best,$percentage);$code=strtoupper(trim((string)$row['course_code']))?:'COURSE';$level=strtolower(trim((string)$row['difficulty']))?:'unknown';

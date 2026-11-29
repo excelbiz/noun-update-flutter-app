@@ -36,6 +36,23 @@ http.Response _json(Map<String, dynamic> body, [int status = 200]) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('transparent dock preference persists through account sync with an older server', () async {
+    SharedPreferences.setMockInitialValues({});
+    final appearance=Appearance();
+    await appearance.load();
+    expect(appearance.transparentDock,isFalse);
+    await appearance.setTransparentDock(true);
+    await appearance.sync(_api(MockClient((_)async=>_json({'data':{'exists':true,'settings':{'mode':'light'}}}))));
+    final reopened=Appearance();
+    await reopened.load();
+    expect(reopened.transparentDock,isTrue);
+    await reopened.setTransparentDock(false);
+    await appearance.load();
+    expect(appearance.transparentDock,isFalse);
+    reopened.dispose();
+    appearance.dispose();
+  });
+
   test('existing server appearance restores on another signed-in device', () async {
     SharedPreferences.setMockInitialValues({});
     final client = MockClient((request) async {

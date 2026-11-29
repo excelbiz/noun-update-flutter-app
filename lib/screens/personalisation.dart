@@ -9,13 +9,16 @@ import 'package:share_plus/share_plus.dart';
 import '../core/api_client.dart';
 import '../core/premium_service.dart';
 import '../core/skin_theme.dart';
+import '../core/green_glass.dart';
 import '../widgets/native_ui.dart';
-import 'skin_gallery.dart';
+import '../widgets/glass_components.dart';
 import 'profile_cosmetics.dart';
 
 class PremiumPage extends StatefulWidget {
-  const PremiumPage({super.key,required this.api});
+  const PremiumPage({super.key,required this.api,this.onSignIn,this.onWalletChanged});
   final ApiClient api;
+  final Future<bool> Function()? onSignIn;
+  final Future<void> Function()? onWalletChanged;
   @override State<PremiumPage> createState()=>_PremiumPageState();
 }
 class _PremiumPageState extends State<PremiumPage>{
@@ -32,15 +35,22 @@ class _PremiumPageState extends State<PremiumPage>{
   }
   Future<void> _clearPurchaseKey(String account,String plan)async=>(await SharedPreferences.getInstance()).remove(_purchaseStorageKey(account,plan));
   Future<void> _buy(Map<String,dynamic> plan)async{
-    final premium=PremiumService.instance;final account=premium.accountId;
-    if(account==null){nuMessage(context,'Sign in to your NOUN Update account before purchasing Premium.');return;}
+    final premium=PremiumService.instance;
     if(purchasing)return;
+    if(premium.accountId==null){
+      final signIn=widget.onSignIn;
+      if(signIn==null){nuMessage(context,'Sign in to purchase Premium.');return;}
+      if(!await signIn()||!mounted)return;
+    }
+    final account=premium.accountId;
+    if(account==null)return;
+    final session=widget.api.sessionGeneration;
     final amount=_money(plan);
     final confirmed=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
       title:Text('${plan['name']} Premium'),content:Text('Confirm $amount for ${plan['billing_period']}. The server will recheck the current plan price and your central wallet before any debit. Your free academic tools stay free.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Pay $amount'))],
     ));
-    if(confirmed!=true||!mounted)return;
+    if(confirmed!=true||!mounted||session!=widget.api.sessionGeneration)return;
     setState(()=>purchasing=true);
     final planId='${plan['id']}';
     try{
@@ -50,13 +60,14 @@ class _PremiumPageState extends State<PremiumPage>{
       },idempotencyKey:key));
       await _clearPurchaseKey(account,planId);
       await premium.refresh(widget.api,account);
+      await widget.onWalletChanged?.call();
       if(!mounted)return;
       final expires=DateTime.tryParse('${result['expires_at']}');
       final expiry=expires==null?'': ' Access now runs until ${expires.toLocal().day}/${expires.toLocal().month}/${expires.toLocal().year}.';
       nuMessage(context,'Premium activated successfully.$expiry');
       setState(()=>config=widget.api.getJson('/premium/config').then(unpack));
     }on ApiException catch(e){
-      const definitelyNoDebit={'INVALID_PLAN','INVALID_PRICE','INVALID_REQUEST_KEY','PREMIUM_DISABLED','PLAN_UNAVAILABLE','PRICE_CHANGED','RENEWALS_DISABLED','SUBSCRIPTIONS_DISABLED','WALLET_UNAVAILABLE','INSUFFICIENT_BALANCE','WALLET_LINK_REQUIRED'};
+      const definitelyNoDebit={'INVALID_PLAN','INVALID_PRICE','INVALID_REQUEST_KEY','PREMIUM_DISABLED','PLAN_UNAVAILABLE','PRICE_CHANGED','RENEWALS_DISABLED','SUBSCRIPTIONS_DISABLED','WALLET_UNAVAILABLE','PREMIUM_WALLET_SETUP','INSUFFICIENT_BALANCE','WALLET_LINK_REQUIRED'};
       if(definitelyNoDebit.contains(e.code))await _clearPurchaseKey(account,planId);
       if(e.code=='PRICE_CHANGED'&&mounted)setState(()=>config=widget.api.getJson('/premium/config').then(unpack));
       if(mounted)nuMessage(context,e.message);
@@ -65,7 +76,6 @@ class _PremiumPageState extends State<PremiumPage>{
   }
   @override Widget build(BuildContext context)=>NuPage(title:'NOUN Update Premium',child:ListView(padding:const EdgeInsets.all(20),children:[
     const ServiceHero(title:'Make it yours.\nUnderstand your progress.',subtitle:'Your academic essentials stay free.',icon:Icons.workspace_premium_outlined),
-    const SizedBox(height:16),OutlinedButton.icon(onPressed:()=>pushNu(context,SkinGallery(api:widget.api)),icon:const Icon(Icons.palette_outlined),label:const Text('Preview all 10 Premium skins')),
     const SizedBox(height:8),OutlinedButton.icon(onPressed:()=>pushNu(context,ProfileCosmeticsPage(api:widget.api)),icon:const Icon(Icons.account_circle_outlined),label:const Text('Preview Premium profile styles')),
     FutureBuilder<Map<String,dynamic>>(future:config,builder:(context,s){
       if(s.hasError)return AsyncError('Premium plans are not available right now. No payment has been started.',()=>setState(()=>config=widget.api.getJson('/premium/config').then(unpack)));
@@ -74,17 +84,20 @@ class _PremiumPageState extends State<PremiumPage>{
       if(c['premium_enabled']!=true)return const NuPanel(child:Text('Premium is currently unavailable. Your study tools remain available.'));
       final features=Map<String,dynamic>.from(c['premium_features'] as Map? ?? {});
       const labels={'ad_free':'Completely ad-free','premium_skins':'10 Premium skins','mock_analytics':'Advanced Mock analytics','pop_analytics':'Advanced POP analytics','reports':'Downloadable analytics reports','custom_icons':'Custom app icons','profile_frames':'Premium profile styles','seasonal_skins':'Seasonal skins','milestone_celebrations':'Enhanced milestone celebrations'};
-      final premium=PremiumService.instance;final saleOpen=premium.isPremium?c['renewals_enabled']==true:c['new_subscriptions_enabled']==true;
+      final premium=PremiumService.instance;
+      final checkoutReady=c['wallet_checkout_ready']!=false;
+      final saleOpen=premium.isPremium?c['renewals_enabled']==true:c['new_subscriptions_enabled']==true;
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        const NuTitle('Your Premium experience'),for(final entry in labels.entries)if(features[entry.key]==true)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.check_circle_outline),title:Text(entry.value)),
+        const NuTitle('Your Premium experience'),for(final entry in labels.entries)if(features[entry.key]==true&&(GreenGlass.of(context)==null||!['premium_skins','seasonal_skins','custom_icons'].contains(entry.key)))ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.check_circle_outline),title:Text(entry.value)),
         const NuTitle('Choose your plan'),for(final p in records(c['plans']))NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(p['badge']!=null)Chip(label:Text('${p['badge']}')),Text('${p['name']}',style:Theme.of(context).textTheme.titleLarge),
           if(p['promotion_active']==true)Text('${p['currency']} ${((p['regular_price_minor'] as num)/100).toStringAsFixed(0)}',style:const TextStyle(decoration:TextDecoration.lineThrough)),
           Text('${p['currency']} ${((p['price_minor'] as num)/100).toStringAsFixed(0)} / ${p['billing_period']}',style:const TextStyle(fontSize:26,fontWeight:FontWeight.w800)),
           if(p['promotion_active']==true&&p['promotion_text']!=null)Text('${p['promotion_text']}'),const SizedBox(height:12),
-          FilledButton.icon(onPressed:saleOpen&&!purchasing?()=>_buy(p):null,icon:const Icon(Icons.account_balance_wallet_outlined),label:Text(premium.isPremium?'Extend with central wallet':'Buy with central wallet')),
+          FilledButton.icon(onPressed:saleOpen&&checkoutReady&&!purchasing?()=>_buy(p):null,icon:const Icon(Icons.account_balance_wallet_outlined),label:Text(premium.isPremium?'Extend with central wallet':'Buy with central wallet')),
         ])),
-        if(!saleOpen)NuPanel(child:Text(premium.isPremium?'Premium renewals are not open yet. Your current access remains unchanged.':'Premium purchases are not open yet. You can still preview every skin, and all free study tools remain available.')),
+        if(!saleOpen)NuPanel(child:Text(premium.isPremium?'Premium renewals are currently closed.':'Premium subscriptions are currently closed.'))
+        else if(!checkoutReady)const NuPanel(child:Text('Premium checkout could not connect to the Central Wallet.')),
         const NuPanel(child:Text('Premium payments use your existing NOUN Update central wallet. The server rechecks the live price, entitlement and wallet balance before any debit.')),
       ]);
     }),
@@ -222,26 +235,172 @@ class BrandedShareCard extends StatefulWidget {
   final String title,message,author;
   @override State<BrandedShareCard> createState()=>_BrandedShareCardState();
 }
-class _BrandedShareCardState extends State<BrandedShareCard>{
-  final captureKey=GlobalKey();bool busy=false;
-  Future<void> share()async{
-    setState(()=>busy=true);
-    try{
-      await precacheImage(const AssetImage('assets/images/noun_update_logo.png'),context);
+class _BrandedShareCardState extends State<BrandedShareCard> {
+  final captureKey = GlobalKey();
+  final shareKey = GlobalKey();
+  bool busy = false;
+
+  Future<void> share() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await precacheImage(const AssetImage('assets/images/noun_update_logo.png'), context);
       await WidgetsBinding.instance.endOfFrame;
-      final boundary=captureKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      final image=await boundary.toImage(pixelRatio:2);
-      final bytes=await image.toByteData(format:ui.ImageByteFormat.png);image.dispose();
-      if(!mounted||bytes==null)return;
-      final box=context.findRenderObject() as RenderBox;
-      await SharePlus.instance.share(ShareParams(files:[XFile.fromData(bytes.buffer.asUint8List(),mimeType:'image/png')],fileNameOverrides:['noun-update-card.png'],sharePositionOrigin:box.localToGlobal(Offset.zero)&box.size));
-    }catch(_){if(mounted)nuMessage(context,'The sharing menu could not open. Please try again.');}finally{if(mounted)setState(()=>busy=false);}
+      if (!mounted) return;
+      final boundary = captureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final anchor = shareKey.currentContext?.findRenderObject() as RenderBox?;
+      if (boundary == null || anchor == null) return;
+      final image = await boundary.toImage(pixelRatio: min(3.0, 1080.0 / boundary.size.width));
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (!mounted || bytes == null) return;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile.fromData(bytes.buffer.asUint8List(), mimeType: 'image/png')],
+        fileNameOverrides: ['noun-update-card.png'],
+        sharePositionOrigin: anchor.localToGlobal(Offset.zero) & anchor.size,
+      ));
+    } catch (_) {
+      if (mounted) nuMessage(context, 'The sharing menu could not open. Please try again.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
-  @override Widget build(BuildContext context)=>NuPage(title:'Share your card',child:ListView(padding:const EdgeInsets.all(20),children:[
-    RepaintBoundary(key:captureKey,child:Container(padding:const EdgeInsets.all(28),decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,border:Border.all(color:Theme.of(context).colorScheme.primary,width:2),borderRadius:BorderRadius.circular(22)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Row(children:[BrandLogo(size:48),SizedBox(width:12),Expanded(child:Text('NOUN UPDATE',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800)))]),
-      const SizedBox(height:36),Text(widget.title.toUpperCase(),style:TextStyle(color:Theme.of(context).colorScheme.primary,letterSpacing:1.4,fontSize:12,fontWeight:FontWeight.w700)),const SizedBox(height:20),Text(widget.message,style:const TextStyle(fontSize:26,height:1.4,fontWeight:FontWeight.w700)),const SizedBox(height:22),Text('— ${widget.author}'),const SizedBox(height:40),const Text('Stay focused. Keep learning.\nnounupdate.com',style:TextStyle(fontSize:13,height:1.6)),
-    ]))),const SizedBox(height:20),FilledButton.icon(onPressed:busy?null:share,icon:const Icon(Icons.ios_share),label:Text(busy?'Preparing card…':'Share to your apps')),
-    const SizedBox(height:10),const Text('Choose an installed social app from your phone’s sharing menu. Nothing is posted automatically.'),
-  ]));
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return NuPage(title: 'Share your card', child: ListView(
+      padding: const EdgeInsets.fromLTRB(15, 12, 15, 22),
+      children: [
+        Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(3, 0, 3, 8),
+              child: Text('CARD PREVIEW', style: theme.textTheme.labelSmall?.copyWith(
+                letterSpacing: 1.5, fontWeight: FontWeight.w800, color: theme.colorScheme.primary,
+              )),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), boxShadow: [
+                BoxShadow(color: Colors.black.withValues(alpha: .18),
+                  blurRadius: 21, offset: const Offset(0, 9)),
+              ]),
+              child: RepaintBoundary(key: captureKey, child: QuoteShareArtwork(
+                title: widget.title, message: widget.message, author: widget.author,
+              )),
+            ),
+            const SizedBox(height: 18),
+            GlassAction(key: shareKey, label: busy ? 'Preparing your card…' : 'Share your card',
+              onPressed: busy ? null : share, icon: Icons.ios_share_rounded),
+            const SizedBox(height: 8),
+            Text('Share the image through your phone’s sharing menu.', textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ]),
+        )),
+      ],
+    ));
+  }
+}
+
+class QuoteShareArtwork extends StatelessWidget {
+  const QuoteShareArtwork({super.key,required this.title,required this.message,required this.author});
+  final String title, message, author;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const cream = Color(0xfff3f9ee);
+    const gold = Color(0xffeccc78);
+    final pill = theme.textTheme.labelSmall?.copyWith(
+      color: gold, fontWeight: FontWeight.w800, letterSpacing: 1.2, fontSize: 10,
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(26),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(gradient: LinearGradient(
+          colors: [Color(0xff116446),Color(0xff063e2b),Color(0xff031f17)],
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+        )),
+        child: Stack(children: [
+          const Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _CardGoldLine()))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 21, 22, 21),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Container(
+                  width: 46, height: 46, padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .84), borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: gold.withValues(alpha: .65)),
+                  ),
+                  child: const BrandLogo(size: 36),
+                ),
+                const SizedBox(width: 11),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('NOUN UPDATE', style: theme.textTheme.labelLarge?.copyWith(
+                    color: cream, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+                  const SizedBox(height: 2),
+                  Text('THE STUDENT EDITION', style: pill),
+                ])),
+              ]),
+              const SizedBox(height: 28),
+              Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: .12), borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: gold.withValues(alpha: .27)),
+                ),
+                child: Text(title.toUpperCase(), style: pill),
+              ),
+              const SizedBox(height: 13),
+              const Icon(Icons.format_quote_rounded, size: 35, color: gold),
+              const SizedBox(height: 4),
+              Text(message, style: const TextStyle(
+                fontFamily: 'NUReading', fontSize: 28, height: 1.24, fontWeight: FontWeight.w600, color: cream,
+              )),
+              if (author.trim().isNotEmpty) ...[
+                const SizedBox(height: 15),
+                Text('— $author', style: theme.textTheme.bodySmall?.copyWith(
+                  color: gold, fontWeight: FontWeight.w700, height: 1.3)),
+              ],
+              const SizedBox(height: 43),
+              const Divider(color: Color(0x55eccc78), height: 1),
+              const SizedBox(height: 11),
+              Text('STUDY  ·  PREPARE  ·  SUCCEED', style: pill),
+              const SizedBox(height: 4),
+              Text('nounupdate.com', style: theme.textTheme.bodySmall?.copyWith(color: cream, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _CardGoldLine extends CustomPainter {
+  const _CardGoldLine();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final box = Offset.zero & size;
+    final w = size.width, h = size.height;
+    final haze = Paint()..shader = const RadialGradient(
+      center: Alignment(1, -.85), radius: 1.1,
+      colors: [Color(0x48ffe3a2), Color(0x00ffe3a2)],
+    ).createShader(box);
+    canvas.drawRect(box, haze);
+    final ribbon = Path()..moveTo(0, h - 48)
+      ..cubicTo(w * .28, h - 90, w * .61, h - 44, w, h - 118)
+      ..lineTo(w, h - 108)
+      ..cubicTo(w * .61, h - 39, w * .27, h - 83, 0, h - 43)
+      ..close();
+    canvas.drawPath(ribbon, Paint()..shader = const LinearGradient(colors: [
+      Color(0x46ae792a), Color(0xb6edcc75), Color(0x62977236), Color(0xe8f6d88b),
+    ], stops: [0,.32,.57,1]).createShader(box));
+    final border = RRect.fromRectAndRadius(box.deflate(.5), const Radius.circular(26));
+    canvas.drawRRect(border, Paint()..color = const Color(0x67eccc78)
+      ..style = PaintingStyle.stroke..strokeWidth = 1);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CardGoldLine oldDelegate) => false;
 }

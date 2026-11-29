@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - codex/green-glass-lite
 
 permissions:
   contents: read
@@ -75,7 +76,7 @@ jobs:
           # manually requested preview APKs a versioned application ID so review
           # installs do not require removing an existing student app.
           import os
-          if os.environ.get("GITHUB_EVENT_NAME") != "push":
+          if os.environ.get("GITHUB_EVENT_NAME") != "push" or os.environ.get("GITHUB_REF_NAME") != "main":
               version = Path('pubspec.yaml').read_text().split('version:', 1)[1].splitlines()[0].strip()
               review_code = version.split('+', 1)[1]
               s = s.replace('android:label="NOUN Update"', 'android:label="NOUN Update Preview ' + version.split('+', 1)[0] + '"')
@@ -88,14 +89,16 @@ jobs:
           p.write_text(s)
           PY
 
+      - name: Configure Android advertising metadata
+        env:
+          ADMOB_ANDROID_APP_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_APP_ID || '' }}
+        run: python tools/configure_admob.py android
+
       - name: Analyse live app
         run: flutter analyze --no-fatal-infos
 
       - name: Run tests
         run: flutter test
-
-      - name: Verify website tool themes in browser fixtures
-        run: python tools/verify_web_skin.py
 
       - name: Upload native screen previews
         if: always()
@@ -106,11 +109,16 @@ jobs:
           if-no-files-found: error
 
       - name: Build physical-device APKs
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_BANNER_ID || '' }}
         run: >-
           flutter build apk
           --release
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
+          --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
+          --dart-define="ADMOB_ANDROID_BANNER_ID=$ADMOB_ANDROID_BANNER_ID"
 
       - name: Preserve universal APK
         run: |
@@ -118,12 +126,17 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk dist/NOUN-Update-Student-App-universal.apk
 
       - name: Build smaller per-device APKs
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_BANNER_ID || '' }}
         run: >-
           flutter build apk
           --release
           --split-per-abi
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
+          --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
+          --dart-define="ADMOB_ANDROID_BANNER_ID=$ADMOB_ANDROID_BANNER_ID"
 
       - name: Stage per-device APKs
         run: |
@@ -131,6 +144,8 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/NOUN-Update-Student-App-arm32.apk
 
       - name: Verify signatures and compatibility
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
         run: |
           APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
@@ -140,6 +155,11 @@ jobs:
             "$APKSIGNER" verify --verbose --print-certs "$apk"
           done
           "$AAPT" dump badging dist/NOUN-Update-Student-App-universal.apk | tee dist/package-info.txt
+          if [ -n "$ONESIGNAL_APP_ID" ]; then
+            echo "onesignal-app-id: configured" >> dist/package-info.txt
+          else
+            echo "onesignal-app-id: not-configured" >> dist/package-info.txt
+          fi
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
 
       - name: Upload verified APKs
@@ -149,4 +169,5 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
 

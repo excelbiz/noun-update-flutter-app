@@ -1,0 +1,306 @@
+<?php
+declare(strict_types=1);
+
+// Isolated HTTP integration test. No production database or payment provider.
+$base=dirname(__DIR__);
+$password='test-only-password';
+$port=(int)(getenv('TEST_DB_PORT')?:3306);
+if($port!==3306)throw new RuntimeException('This fixture needs MySQL at port 3306.');
+$pdo=new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4','root',$password,
+    [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$walletName='nu_mobile_study_wallet_test';$identityName='nu_mobile_study_auth_test';$contentName='nu_mobile_study_content_test';
+foreach([$walletName,$identityName,$contentName] as $name){
+    $pdo->exec("DROP DATABASE IF EXISTS `$name`");
+    $pdo->exec("CREATE DATABASE `$name` CHARACTER SET utf8mb4");
+}
+function fixture(string $name): PDO
+{
+    if(!preg_match('/^nu_mobile_(study_(wallet|auth|content)|mock)_test$/D',$name))throw new RuntimeException('Expected test DB.');
+    return new PDO("mysql:host=127.0.0.1;port=3306;dbname=$name;charset=utf8mb4",'root','test-only-password',
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+}
+$wallet=fixture($walletName);$auth=fixture($identityName);$content=fixture($contentName);
+require __DIR__.'/fixtures/study-wallet.php';
+require $base.'/public_html/nu-mobile/bootstrap.php';
+require $base.'/public_html/nu-mobile/study-commerce/exams.php';
+require $base.'/public_html/nu-mobile/pop-practice/grading.php';
+$wallet->exec('CREATE TABLE nu_cwallet_users (id BIGINT UNSIGNED PRIMARY KEY,status VARCHAR(16)) ENGINE=InnoDB');
+$wallet->exec("INSERT INTO nu_cwallet_users VALUES (70,'active'),(90,'active')");
+$wallet->exec("INSERT INTO nu_cwallet_accounts(wallet_user_id,balance_minor) VALUES(70,300000),(90,1)");
+$wallet->exec(file_get_contents($base.'/sql/study-commerce.sql'));
+$wallet->exec(file_get_contents($base.'/sql/study-commerce.sql'));
+$auth->exec(file_get_contents($base.'/sql/companion.sql'));
+$wallet->exec(file_get_contents($base.'/sql/premium-wallet.sql'));
+$auth->exec('CREATE TABLE nu_accounts (id BIGINT UNSIGNED PRIMARY KEY,email VARCHAR(191),email_verified_at DATETIME) ENGINE=InnoDB');
+$auth->exec("INSERT INTO nu_accounts VALUES (12,'verified@example.test',UTC_TIMESTAMP()),(14,'other@example.test',NULL)");
+$auth->exec('CREATE TABLE nu_account_wallet_links (account_id BIGINT UNSIGNED PRIMARY KEY,wallet_user_id BIGINT UNSIGNED) ENGINE=InnoDB');
+$auth->exec('INSERT INTO nu_account_wallet_links VALUES (12,70),(14,90)');
+$content->exec('CREATE TABLE files (id INT PRIMARY KEY,name VARCHAR(255) NOT NULL,price DECIMAL(12,2),file_path VARCHAR(255)) ENGINE=InnoDB');
+$content->exec("INSERT INTO files VALUES(3,'GST101 Exam Summary',1000,'http://www.nounupdate.com/file_storage/published.pdf'),
+    (4,'Missing exam PDF',100,'../file_storage/missing.pdf'),
+    (5,'Mapped exam PDF',100,'https://external.example/legacy.pdf')");
+$content->exec('CREATE TABLE extracted_texts (course_code VARCHAR(20),extracted_text TEXT,title VARCHAR(255),units SMALLINT DEFAULT 3) ENGINE=InnoDB');
+$content->prepare('INSERT INTO extracted_texts (course_code,extracted_text,title) VALUES (?,?,\'GST\'),(?,?,\'CIT\'),(\'JIL100\',\'Written source\',\'Law\'),(\'NOU807\',\'Excluded source\',\'Excluded\')')
+    ->execute(['GST101',str_repeat('Fixture lesson. ',10),'CIT411',str_repeat('Second fixture lesson. ',10)]);
+$content->exec('CREATE TABLE ai_question_cache (
+    course_code VARCHAR(20) CHARACTER SET latin1,difficulty VARCHAR(10) CHARACTER SET latin1,question_text TEXT,model_answer TEXT,marking_scheme TEXT)');
+$cached=$content->prepare('INSERT INTO ai_question_cache VALUES (?,?,?,?,?)');
+foreach (['CIT411','JIL100','NOU807'] as $course) {
+    for ($i=0;$i<6;$i++) {
+        $cached->execute([$course,'moderate',"Prompt $i","Model answer $i",json_encode([
+            '_format_version'=>'noun_pop_v2','_question_role'=>$i===0?'compulsory':'optional',
+        ],JSON_THROW_ON_ERROR)]);
+    }
+}
+$cached->execute(['JIL100','easy','Broken','Bad answer','invalid JSON']);
+$content->exec(file_get_contents($base.'/sql/pop-mobile-grading.sql'));
+$content->exec('CREATE TABLE user_exam_history (
+  id INT AUTO_INCREMENT PRIMARY KEY,user_email VARCHAR(191),course_code VARCHAR(20),score SMALLINT,
+  total_marks SMALLINT,difficulty VARCHAR(10),exam_details JSON,exam_date DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+$content->exec('CREATE TABLE course_summaries_v2 (
+    course_code VARCHAR(20),source_hash CHAR(64),prompt_version VARCHAR(50),section_index INT,
+    module_title VARCHAR(255),unit_title VARCHAR(255),summary_json JSON,model VARCHAR(50),
+    openai_response_id VARCHAR(50),created_at DATETIME,updated_at DATETIME,
+    PRIMARY KEY(course_code,source_hash,prompt_version,section_index)) ENGINE=InnoDB');
+
+$temp=sys_get_temp_dir().'/nu-study-check-'.bin2hex(random_bytes(7));
+$root=$temp.'/public_html';
+foreach(['api/v1','api/central','includes','course/lib','file_storage','files','nu-mobile'] as $dir)mkdir($root.'/'.$dir,0700,true);
+$source=$base.'/public_html/nu-mobile';
+$src=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::SELF_FIRST);
+foreach($src as $file){
+    $to=$root.'/nu-mobile/'.substr($file->getPathname(),strlen($source)+1);
+    if($file->isDir())mkdir($to,0700,true);else copy($file->getPathname(),$to);
+}
+foreach(['v1','central'] as $api)copy($base.'/public_html/api/'.$api.'/index.php',$root.'/api/'.$api.'/index.php');
+file_put_contents($root.'/api/_bootstrap.php', <<<'PHP'
+<?php
+function db_connection(): mysqli {
+    return new mysqli('127.0.0.1','root','test-only-password','nu_mobile_study_content_test');
+}
+PHP);
+file_put_contents($root.'/file_storage/published.pdf',"%PDF-1.4\nExam summary fixture\n");
+file_put_contents($root.'/files/paper.pdf',"%PDF-1.4\nApproved past paper\n");
+file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
+    ['published'=>true,'course_code'=>'GST101','filename'=>'paper.pdf','title'=>'GST101 published paper','exam'=>'E-Exam','period'=>'2026_2'],
+    ['published'=>false,'course_code'=>'GST101','filename'=>'draft.pdf','title'=>'Draft'],
+]],JSON_THROW_ON_ERROR));
+$config=static fn(string $db)=>['host'=>'127.0.0.1','name'=>$db,'user'=>'root','pass'=>'test-only-password'];
+file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
+    'content_db'=>$config($contentName),'summary_db'=>$config($contentName),'mock_db'=>$config('nu_mobile_mock_test'),
+    'exam_summary_local_files'=>[5=>'file_storage/published.pdf'],'wallet_db'=>$config('nu_unconfigured_legacy_test'),'past_questions_file'=>$temp.'/papers.json','course_summary_price'=>500,
+],true).';');
+file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
+<?php
+const NU_AUTH_COOKIE='nu_test_auth';
+function nu_auth_pdo(): PDO {return new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_study_auth_test','root','test-only-password');}
+function nu_current_account(bool $touch): ?array {
+    return match($_COOKIE[NU_AUTH_COOKIE]??''){
+        str_repeat('a',64)=>['id'=>12],str_repeat('b',64)=>['id'=>14],default=>null,
+    };
+}
+PHP);
+file_put_contents($root.'/includes/central-wallet-bootstrap.php', <<<'PHP'
+<?php
+function nu_cwallet_pdo(): PDO {return new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_study_wallet_test','root','test-only-password');}
+PHP);
+file_put_contents($root.'/course/lib/summary_engine.php', <<<'PHP'
+<?php
+const SUMMARY_PROMPT_VERSION='fixture-v1';
+function get_course_text(PDO $db,string $code): ?array {
+    $s=$db->prepare('SELECT extracted_text FROM extracted_texts WHERE course_code=?');$s->execute([$code]);
+    $text=$s->fetchColumn();
+    return $text?['text'=>$text,'source_hash'=>hash('sha256',$text)]:null;
+}
+function split_course_into_sections(string $text): array {
+    return [
+        ['index'=>0,'module_title'=>'Module one','unit_title'=>'Introduction','text'=>$text],
+        ['index'=>1,'module_title'=>'Module one','unit_title'=>'Practice','text'=>$text],
+    ];
+}
+function call_openai_for_summary(string $code,array $section): array {
+    if($code==='CIT411')throw new RuntimeException('Fixture generation failure');
+    return ['summary'=>['overview'=>'A completed fixture summary.'],'model'=>'fixture','response_id'=>null];
+}
+PHP);
+$sock=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
+if(!$sock)throw new RuntimeException($error);
+$address=stream_socket_get_name($sock,false);fclose($sock);
+$process=proc_open([PHP_BINARY,'-S',$address,'-t',$root],
+    [0=>['pipe','r'],1=>['file',$temp.'/server.log','a'],2=>['file',$temp.'/server.log','a']],$pipes);
+if(!is_resource($process))throw new RuntimeException('Test HTTP server unavailable.');
+fclose($pipes[0]);
+function check(bool $pass,string $label): void { if(!$pass)throw new RuntimeException($label);echo "PASS $label\n"; }
+function request(string $route,?array $data=null,?string $token='a',array $query=[],bool $public=false): array
+{
+    global $address;
+    $headers=['Content-Type: application/json','Idempotency-Key: study-test-123456789','Connection: close'];
+    if($token!==null)$headers[]='Authorization: Bearer '.str_repeat($token,64);
+    $ctx=stream_context_create(['http'=>['method'=>$data===null?'GET':'POST','ignore_errors'=>true,'timeout'=>8,
+        'header'=>implode("\r\n",$headers),'content'=>$data===null?'':json_encode($data,JSON_THROW_ON_ERROR)]]);
+    $res=file_get_contents('http://'.$address.'/api/'.($public?'v1':'central').'/index.php?'.http_build_query(['route'=>$route]+$query),false,$ctx);
+    preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$matches);
+    if(str_starts_with((string)$res,'%PDF-'))return [(int)($matches[1]??0),$res];
+    return [(int)($matches[1]??0),json_decode((string)$res,true,32,JSON_THROW_ON_ERROR)];
+}
+
+try{
+    for($i=0;$i<50;$i++){
+        $ready=@stream_socket_client('tcp://'.$address,$errno,$error,.1);
+        if($ready){fclose($ready);break;}usleep(100000);
+    }
+    $balance=static fn()=>(int)$wallet->query('SELECT balance_minor FROM nu_cwallet_accounts WHERE wallet_user_id=70')->fetchColumn();
+    $debits=static fn()=>(int)$wallet->query("SELECT COUNT(*) FROM nu_cwallet_ledger WHERE entry_type='debit'")->fetchColumn();
+    [$status,$json]=request('/exam-summaries',null,null,['q'=>'GST101'],true);
+    check($status===200&&$json['data']['items'][0]['id']===3,'Public Exam Summaries catalogue works without the old wallet database');
+    [$status,$json]=request('/course-summaries/catalogue',null,null,['q'=>'GST 101'],true);
+    check($status===200&&$json['data']['items'][0]['course_code']==='GST101','Course catalogue reads the existing text database directly');
+    [$status,$json]=request('/past-questions',null,null,['q'=>'GST 101'],true);
+    check($status===200&&count($json['data']['items'])===1,'Past Questions returns published papers only');
+    $qr=parse_url($json['data']['items'][0]['pdf_path']);
+    parse_str($qr['query'],$q);
+    [$status,$pdf]=request($qr['path'],null,null,$q,true);
+    check($status===200&&str_starts_with($pdf,'%PDF-'),'Allowlisted past paper opens as a PDF via the native API');
+
+    [$status]=request('/pop-bank',null,null);
+    check($status===401,'Website POP bank requires central sign-in');
+    [$status,$json]=request('/pop-bank',null,'a',['difficulty'=>'moderate']);
+    $pop=$json['data']['items'];
+    check($status===200&&array_column($pop,'course_code')===['CIT411','JIL100']
+        &&!isset($pop[0]['questions']),'Signed-in POP lists complete website papers and respects website exam types');
+    [$status,$json]=request('/pop-bank/cache-jil100-moderate');
+    check($status===200&&array_column($json['data']['questions'],'marks')===[25,15,15,15,15,15]
+        &&is_string($json['data']['revision']),'Website POP paper uses the cached questions and original written marks');
+    $paper=$json['data'];
+    check($paper['duration_minutes']===90&&!isset($paper['questions'][0]['marking_scheme']),
+        'Graded POP keeps website timing and server-owned marking schemes');
+    [$status]=request('/pop-bank/cache-jil100-moderate/grade',['answers'=>[]],null);
+    check($status===401,'POP grading requires central sign-in');
+    $submissions=0;
+    $bank=new NuWebsitePopBank(new mysqli('127.0.0.1','root','test-only-password',$contentName));
+    $grade=new NuPopGrading($bank,static function(array $questions)use(&$submissions):array{
+        $submissions++;
+        if (count($questions)!==6||$questions[0]['marking_scheme']['_question_role']!=='compulsory')
+            throw new RuntimeException('Expected server-owned POP marking scheme.');
+        $scores=[25,14,14,13,0,0];
+        $rows=[];
+        foreach($scores as $i=>$score)$rows[]=['score'=>$score,'counted'=>$i<4,'feedback'=>'Fixture feedback'];
+        return ['gradedAnswers'=>$rows,'totalScore'=>66,'totalMarksPossible'=>70];
+    });
+    $body=['request_key'=>str_repeat('9',32),'revision'=>$paper['revision'],
+        'answers'=>['Written answer','Second answer','Third answer','Fourth answer','','']];
+    $result=$grade->submit(12,'verified@example.test',$paper['id'],$body);
+    check($result['score']===66&&$result['percentage']===94&&$result['history_saved']===true,
+        'Website POP scores use the grading service and shared history');
+    // MySQL JSON objects may be read back in a different key order.
+    check($grade->submit(12,'verified@example.test',$paper['id'],$body)==$result&&$submissions===1,
+        'The same POP submission returns its existing result and does not grade again');
+    $saved=$content->query('SELECT user_email,exam_details FROM user_exam_history')->fetch();
+    check($saved['user_email']==='verified@example.test'&&
+        json_decode($saved['exam_details'],true)['userAnswers'][0]['answer']==='Written answer',
+        'Mobile POP submissions use the existing website history payload');
+
+    [$status]=request('/pop-bank/cache-jil100-easy');
+    check($status===404,'An incomplete or invalid cached pool cannot be opened');
+    [$status,$json]=request('/mock/status');
+    check($status===200&&$json['data']===['question_bank'=>true,'attempt_storage'=>true],'Mock status probes question and attempt storage');
+    [$status,$json]=request('/mock/courses',null,'a',['q'=>'GST101']);
+    check($status===200&&$json['data']['items'][0]['available']===true,'Mock course bank is reachable from protected per-host configuration');
+    [$status,$json]=request('/mock/start',['course_id'=>1,'mode'=>'timed']);
+    check($status===200&&count($json['data']['questions'])===70,'Mock starts a full fixture exam through central authentication');
+
+    [$status]=request('/exam-summaries/quote',['file_ids'=>[3]],null);
+    check($status===401,'The Exam Summary quote requires central identity');
+    [$status]=request('/exam-summaries/quote',['file_ids'=>[4]]);
+    check($status===422&&$debits()===0,'A missing PDF prevents checkout before any debit');
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[5]]);
+    check($status===200&&!isset($json['data']['items'][0]['file_path'])&&$debits()===0,
+        'An explicitly mapped legacy external URL quotes an approved local PDF without exposing the path');
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[3]]);
+    $quote=$json['data']['quote_id'];
+    check($status===200&&$json['data']['total_kobo']===101500&&$debits()===0,'Quote includes the existing fee without deducting any money');
+    [$status]=request('/exam-summaries/purchase',['quote_id'=>$quote],'b');
+    check($status===409&&$debits()===0,'A quote belongs to the account and wallet that requested it');
+    $content->exec('UPDATE files SET price=1010 WHERE id=3');
+    [$status,$json]=request('/exam-summaries/purchase',['quote_id'=>$quote]);
+    check($status===409&&$json['error']['code']==='PRICE_CHANGED'&&$debits()===0,'Changed catalogue prices cannot charge an old quote');
+    $content->exec('UPDATE files SET price=1000 WHERE id=3');
+    [$status,$json]=request('/exam-summaries/purchase',['quote_id'=>$quote]);
+    $order=$json['data']['id'];$item=$json['data']['items'][0]['id'];
+    check($status===200&&$balance()===198500&&$debits()===1,'Exam purchase commits the central debit and PDF access together');
+    [$status,$json]=request('/exam-summaries/purchase',['quote_id'=>$quote]);
+    check($status===200&&$json['data']['id']===$order&&$debits()===1,'Retry returns the same receipt without a second debit');
+    [$status]=request('/exam-summaries/quote',['file_ids'=>[3]]);
+    check($status===409&&$debits()===1,'Already purchased files cannot be bought again');
+    [$status]=request('/orders/'.$order,null,'b');
+    check($status===404,'Another account cannot read the order');
+    [$status]=request('/downloads/'.$item.'/pdf',null,'b');
+    check($status===404,'Another account cannot read a purchased PDF');
+    [$status,$pdf]=request('/downloads/'.$item.'/pdf');
+    check($status===200&&str_starts_with($pdf,'%PDF-'),'The buyer can open the PDF in the app');
+
+    [$status,$json]=request('/course-summary',null,'a',['action'=>'check_access','course'=>'GST101']);
+    check($status===200&&$json['data']===['has_access'=>false,'price'=>500],'Course Summary reports the server price and current access');
+    [$status,$json]=request('/course-summary',['course_code'=>'CIT411','expected_price'=>500],'a',['action'=>'summarize_init']);
+    check($status===503&&$json['error']['code']==='SUMMARY_GENERATION'&&$debits()===1,'No Course Summary debit when the first unit fails to generate');
+    [$status,$json]=request('/course-summary',['course_code'=>'GST101','expected_price'=>500],'a',['action'=>'summarize_init']);
+    check($status===200&&count($json['data']['sections'])===2&&$balance()===148500&&$debits()===2,'Course Summary opens after the first unit is cached and charges once');
+    [$status,$json]=request('/course-summary',['course_code'=>'GST101','expected_price'=>500],'a',['action'=>'summarize_init']);
+    check($status===200&&$json['data']['deducted']===false&&$debits()===2,'An unlocked course can reopen without another charge');
+    [$status]=request('/course-summary',['course_code'=>'GST101','section_index'=>1],'a',['action'=>'summarize_section']);
+    check($status===409,'Course Summary enforces unit order');
+    [$status,$json]=request('/course-summary',['course_code'=>'GST101','section_index'=>0],'a',['action'=>'summarize_section']);
+    check($status===200&&$json['data']['last_revealed_section']===0,'The authorized student can read the first unit');
+    [$status]=request('/course-summary',['course_code'=>'GST101','section_index'=>0],'b',['action'=>'summarize_section']);
+    check($status===403,'Course Summary content cannot be read by another account');
+
+    $driveSource='https://drive.google.com/file/d/FixtureFile_123456/view?resourcekey=resource-123';
+    $content->prepare('INSERT INTO files VALUES (6,?,?,?)')->execute(['Drive exam PDF',10,$driveSource]);
+    $pdfBytes="%PDF-1.4\nDrive fixture\n%%EOF";
+    $pulls=[];
+    $catalogueConfig=['content_db'=>$config($contentName),'root'=>$root,'site_url'=>'https://nounupdate.com',
+        'download_roots'=>[$root.'/file_storage']];
+    $drive=new NuExamPdfs($catalogueConfig,static function(string $url,bool $probe)use(&$pulls,$pdfBytes):array{
+        $pulls[]=[$url,$probe];
+        $f=tmpfile();fwrite($f,$pdfBytes);rewind($f);
+        return ['stream'=>$f,'size'=>strlen($pdfBytes)];
+    });
+    check(NuExamPdfs::driveUrl('https://drive.google.com.example.test/file/d/FixtureFile_123456/view')===null
+        &&NuExamPdfs::driveUrl('https://drive.google.com/file/d/FixtureFile_123456/view')
+            ==='https://drive.usercontent.google.com/download?id=FixtureFile_123456&export=download',
+        'Only accepted Drive forms normalize into the approved HTTPS downloader');
+    $driveBuyer=new NuCentralExamSummaries(new NuStudyWallet($wallet,12,70),$catalogueConfig,$drive);
+    $driveQuote=$driveBuyer->quote([6],70);
+    check($debits()===2&&!isset($driveQuote['items'][0]['file_path']),'Drive checkout verifies the PDF before debit and hides its link');
+    $driveOrder=$driveBuyer->purchase($driveQuote['quote_id'],70,'study-drive-test-12345');
+    $driveFile=$driveBuyer->document($driveOrder['items'][0]['id']);
+    check($debits()===3&&$balance()===147485&&stream_get_contents($driveFile['stream'])===$pdfBytes
+        &&count($pulls)===3&&str_contains($pulls[0][0],'resourcekey=resource-123')
+        &&$pulls[0][1]&&$pulls[1][1]&&!$pulls[2][1],'Drive PDF bytes are fulfilled through the protected purchase');
+    fclose($driveFile['stream']);
+
+    $auth->exec('UPDATE nu_mobile_configuration SET new_subscriptions_enabled=1 WHERE id=1');
+    [$status,$json]=request('/premium/config',null,null);
+    check($status===200&&$json['data']['wallet_checkout_ready']===true,'Premium plans verify wallet schema across separate databases');
+    $premium=['plan_id'=>'monthly','expected_price_minor'=>100000,'expected_currency'=>'NGN'];
+    [$status,$json]=request('/premium/purchase',$premium);
+    check($status===200&&$debits()===4&&$balance()===47485&&$json['data']['entitlement']['active']===true,
+        'Premium debits the existing Central Wallet and activates a subscription in the same transaction');
+    [$status,$json]=request('/premium/purchase',$premium);
+    check($status===200&&$json['data']['duplicate']===true&&$debits()===4,
+        'Retrying a Premium purchase preserves its original receipt across databases');
+    [$status,$json]=request('/premium/status');
+    check($status===200&&$json['data']['active']===true,'Premium entitlement reads the subscription saved in the wallet database');
+    [$status,$json]=request('/premium/analytics/pop');
+    check($status===200&&$json['data']['recent'][0]['score']===66,
+        'Premium POP analytics reads the same history as the website grader');
+
+} catch(Throwable $e){
+    echo file_get_contents($temp.'/server.log');
+    throw $e;
+} finally{
+    proc_terminate($process);proc_close($process);
+    $entries=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($temp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($entries as $entry){$entry->isDir()?rmdir($entry->getPathname()):unlink($entry->getPathname());}
+    rmdir($temp);
+}

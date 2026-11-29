@@ -11,7 +11,12 @@ CREATE TABLE IF NOT EXISTS nu_mobile_configuration (
 INSERT IGNORE INTO nu_mobile_configuration(id,features_json) VALUES(1,'{"ad_free":true,"premium_skins":true,"mock_analytics":true,"pop_analytics":true,"reports":true,"custom_icons":false,"profile_frames":true,"seasonal_skins":false,"milestone_celebrations":false}');
 -- Re-running this additive migration enables only implemented Premium benefits.
 -- It does not open sales, change balances or grant Premium access.
-UPDATE nu_mobile_configuration SET features_json=JSON_SET(features_json,'$.mock_analytics',CAST('true' AS JSON),'$.pop_analytics',CAST('true' AS JSON),'$.reports',CAST('true' AS JSON),'$.profile_frames',CAST('true' AS JSON)) WHERE id=1;
+UPDATE nu_mobile_configuration
+SET features_json = JSON_MERGE_PATCH(
+    features_json,
+    '{"mock_analytics":true,"pop_analytics":true,"reports":true,"profile_frames":true}'
+)
+WHERE id = 1;
 CREATE TABLE IF NOT EXISTS nu_mobile_premium_plans (
  id VARCHAR(50) PRIMARY KEY, name VARCHAR(100) NOT NULL, enabled TINYINT NOT NULL DEFAULT 1,
  currency CHAR(3) NOT NULL DEFAULT 'NGN', regular_price_minor BIGINT UNSIGNED NOT NULL,

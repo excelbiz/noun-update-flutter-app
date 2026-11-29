@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -5,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_config.dart';
+import 'archive_catalogue.dart';
+import 'website_statuses.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode, this.code});
@@ -114,12 +117,47 @@ class ApiClient {
     try { return await _refreshing!; } finally { _refreshing = null; }
   }
 
-  bool _central(String path) => path.startsWith('/premium/') || path.startsWith('/motivation/') || path.startsWith('/auth/') || path.startsWith('/wallet') || path == '/app/bootstrap' || path == '/workspace' || path == '/saved-resources' || path.startsWith('/profile') || path.startsWith('/course-summary') || path.startsWith('/orders') || path.contains('/state') || (path.startsWith('/exam-summaries/') && !path.endsWith('/pdf'));
+  bool _central(String path) {
+    final value=Uri.tryParse(path);
+    if(value==null||value.hasAuthority||value.hasScheme)return false;
+    final route=value.path;
+    return route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
+      ||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
+      ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')
+      ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
+      ||route=='/pop-bank'||route.startsWith('/pop-bank/')
+      ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
+      ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
+      ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
+  }
 
   Uri _uri(String path) {
-    if (!_central(path)) return Uri.parse('${AppConfig.apiBaseUrl}$path');
     final route = Uri.parse(path);
-    return Uri.parse(AppConfig.apiBaseUrl).replace(path: '/api/central/index.php', queryParameters: {...route.queryParameters, 'route': route.path});
+    final base=Uri.parse(AppConfig.apiBaseUrl);
+    if(_central(path))return base.replace(path: '/api/central/index.php',
+      queryParameters:{...route.queryParameters,'route':route.path});
+    // Use the PHP entry point for study catalogues, including on shared hosts
+    // where URL rewriting is disabled.
+    if(route.path=='/project-writer'||route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
+      ||route.path=='/past-questions'||route.path=='/past-questions/pdf'
+      ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')){
+      return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
+    }
+    return Uri.parse('${AppConfig.apiBaseUrl}$path');
+  }
+
+  Future<List<WebsiteStatus>> getWebsiteStatuses() async {
+    // The website home page reads this same public feed.
+    final source = Uri.parse(AppConfig.apiBaseUrl).resolve('/fetch_statuses.php');
+    final response = await _client.get(source, headers: {
+      'Accept': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      'Cache-Control': 'no-cache',
+    }).timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200 || response.bodyBytes.length > 1000000) {
+      throw const ApiException('Status updates could not load.');
+    }
+    return decodeWebsiteStatuses(utf8.decode(response.bodyBytes), source);
   }
 
   Future<Map<String, dynamic>> getJson(String path) async {
@@ -150,30 +188,190 @@ class ApiClient {
           headers: headers,
           body: jsonEncode(body),
         )
-        .timeout(Duration(seconds: path.startsWith('/course-summary') ? 300 : 60));
+        .timeout(Duration(seconds: path.startsWith('/course-summary') ? 300
+          : path.startsWith('/pop-bank/') ? 100 : 60));
     if (response.statusCode == 401 && _central(path) && !path.startsWith('/auth/') && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       final retryHeaders = await _headers(path);
       if (idempotencyKey != null) retryHeaders['Idempotency-Key'] = idempotencyKey;
       response = await _client.post(_uri(path), headers: retryHeaders,
-        body: jsonEncode(body)).timeout(Duration(seconds: path.startsWith('/course-summary') ? 300 : 60));
+        body: jsonEncode(body)).timeout(Duration(seconds: path.startsWith('/course-summary') ? 300
+          : path.startsWith('/pop-bank/') ? 100 : 60));
     }
     return _decode(response);
+  }
+
+  static const maxPhotoBytes = 150000;
+  static const _photoPath = '/profile/photo';
+
+  Future<http.StreamedResponse> _photoRequest(String method, {Uint8List? photo}) async {
+    final generation = _sessionGeneration;
+    Future<http.StreamedResponse> send() async {
+      final headers = await _headers(_photoPath);
+      if (generation != _sessionGeneration || !headers.containsKey('Authorization')) {
+        throw const ApiException('Sign in again to manage your profile photo.', statusCode: 401);
+      }
+      final request = http.Request(method, _uri(_photoPath))..followRedirects = false;
+      request.headers.addAll(headers);
+      if (photo != null) {
+        request.headers['Content-Type'] = 'image/jpeg';
+        request.bodyBytes = photo;
+      }
+      request.headers['Accept'] = method == 'GET' ? 'image/jpeg, application/json' : 'application/json';
+      final response = await _client.send(request).timeout(const Duration(seconds: 25));
+      if (generation != _sessionGeneration) {
+        unawaited(response.stream.drain<void>().catchError((Object _) {}));
+        throw const ApiException('Your session changed. Sign in and try again.', statusCode: 401);
+      }
+      return response;
+    }
+
+    var response = await send();
+    if (response.statusCode == 401) {
+      final body = await _readPhotoResponse(response);
+      if (generation != _sessionGeneration || !await _refreshOnce()) {
+        _decode(body);
+        throw const ApiException('Sign in again to manage your profile photo.', statusCode: 401);
+      }
+      response = await send();
+    }
+    return response;
+  }
+
+  Future<http.Response> _readPhotoResponse(http.StreamedResponse response) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final part in response.stream.timeout(const Duration(seconds: 25))) {
+      if (bytes.length + part.length >= maxPhotoBytes) {
+        throw const ApiException('The profile photo exceeds the size limit.');
+      }
+      bytes.add(part);
+    }
+    return http.Response.bytes(bytes.takeBytes(), response.statusCode, headers: response.headers);
+  }
+
+  Future<Uint8List?> getProfilePhoto() async {
+    final generation = _sessionGeneration;
+    final result = await _readPhotoResponse(await _photoRequest('GET'));
+    if (generation != _sessionGeneration) return null;
+    if (result.statusCode == 404) return null;
+    if (result.statusCode != 200) {
+      _decode(result);
+      throw const ApiException('Unable to load your profile photo.');
+    }
+    final bytes = result.bodyBytes;
+    if (result.headers['content-type']?.split(';').first != 'image/jpeg' ||
+        bytes.length < 4 || bytes[0] != 255 || bytes[1] != 216) {
+      throw const ApiException('The profile photo could not be read.');
+    }
+    return bytes;
+  }
+
+  Future<String> uploadProfilePhoto(Uint8List bytes) async {
+    if (bytes.isEmpty || bytes.length >= maxPhotoBytes) {
+      throw const ApiException('Your photo must be smaller than 150 KB.');
+    }
+    final response = _decode(await _readPhotoResponse(await _photoRequest('POST', photo: bytes)));
+    final data = response['data'];
+    if (data is Map && data['revision'] is String && RegExp(r'^[a-f0-9]{32}$').hasMatch(data['revision'] as String)) {
+      return data['revision'] as String;
+    }
+    throw const ApiException('Could not confirm the new photo. Refresh your profile.');
+  }
+
+  Future<void> removeProfilePhoto() async {
+    final response = await _readPhotoResponse(await _photoRequest('DELETE'));
+    _decode(response);
   }
 
   Future<Uint8List> getPdf(String path) async {
     final base=Uri.parse(AppConfig.apiBaseUrl);
     final uri=path.startsWith('https://')?Uri.parse(path):_uri(path);
-    if(uri.origin!=base.origin||!uri.path.startsWith('${base.path}/'))throw const ApiException('Invalid document location.');
+    final privatePdf=_central(path)&&RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(Uri.parse(path).path);
+    final archivePdf=publicArchiveDocument(uri,base.origin)!=null&&
+      uri.pathSegments.last.toLowerCase().endsWith('.pdf');
+    if(uri.origin!=base.origin||uri.userInfo.isNotEmpty||
+      (!archivePdf&&!uri.path.startsWith('${base.path}/')&&!(privatePdf&&uri.path=='/api/central/index.php'))){
+      throw const ApiException('Invalid document location.');
+    }
+    final session=_sessionGeneration;
     final request=http.Request('GET',uri)..followRedirects=false;
     request.headers.addAll(await _headers(path));
+    if(privatePdf&&(!request.headers.containsKey('Authorization')||session!=_sessionGeneration)){
+      throw const ApiException('Sign in to open this purchased PDF.',statusCode:401,code:'LOGIN_REQUIRED');
+    }
     final response=await _client.send(request).timeout(const Duration(seconds:45));
-    if(response.statusCode!=200)throw const ApiException('Unable to load this document. Reopen your purchase and try again.');
+    if(response.statusCode!=200){
+      final body=BytesBuilder();
+      await for(final part in response.stream.timeout(const Duration(seconds:10))){
+        if(body.length+part.length>16384)break;
+        body.add(part);
+      }
+      _decode(http.Response.bytes(body.takeBytes(),response.statusCode,headers:response.headers));
+      throw const ApiException('Unable to load this PDF. Please try again.');
+    }
     final bytes=BytesBuilder();
     await for(final part in response.stream.timeout(const Duration(seconds:45))){bytes.add(part);if(bytes.length>50000000)throw const ApiException('This document is too large to open on this device.');}
     final data=bytes.takeBytes();
+    if(privatePdf&&session!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this document.',code:'SESSION_CHANGED');
     if(data.length<5||ascii.decode(data.sublist(0,5),allowInvalid:true)!='%PDF-')throw const ApiException('This resource is not a readable PDF.');
     return data;
+  }
+
+  Future<Uint8List> _publicBytes(http.Request request, int limit) async {
+    request.followRedirects = false;
+    final response = await _client.send(request).timeout(const Duration(seconds: 16));
+    if (response.statusCode != 200) {
+      await response.stream.listen(null).cancel();
+      throw ApiException('The published archive could not load.', statusCode: response.statusCode);
+    }
+    if ((response.contentLength ?? 0) > limit) {
+      await response.stream.listen(null).cancel();
+      throw const ApiException('This archive file is too large to open.');
+    }
+    final bytes = BytesBuilder();
+    await for (final part in response.stream.timeout(const Duration(seconds: 16))) {
+      if (bytes.length + part.length > limit) {
+        throw const ApiException('This archive file is too large to open.');
+      }
+      bytes.add(part);
+    }
+    return bytes.takeBytes();
+  }
+
+  Future<List<ArchiveDocument>> archiveSearch(ArchiveKind kind, String course) async {
+    if (!validArchiveCode(course)) throw const ApiException('Enter a valid course code.');
+    final base = Uri.parse(AppConfig.apiBaseUrl);
+    try {
+      final response = await getJson('${kind.route}?q=${Uri.encodeQueryComponent(course)}');
+      final items = (response['data'] as Map?)?['items'];
+      if (items is! List) throw const FormatException('Invalid archive list.');
+      return items.whereType<Map>().map((row) => ArchiveDocument.parse(
+        Map<String, dynamic>.from(row), kind, base.origin)).nonNulls.toList(growable: false);
+    } on ApiException catch (error) {
+      // A 401 here is the old API routing these public lookups through its
+      // legacy wallet. Only fall back to the operator's public search form.
+      if (base.origin != 'https://nounupdate.com' ||
+          (![401, 404, 405].contains(error.statusCode) && error.code != 'ARCHIVE_UNAVAILABLE')) {
+        rethrow;
+      }
+      final request = http.Request('POST', base.replace(path: kind.websiteSearch))
+        ..headers['X-Requested-With'] = 'XMLHttpRequest'
+        ..headers['Accept'] = 'text/html'
+        ..bodyFields = {'input': course};
+      final bytes = await _publicBytes(request, 350000);
+      return parseWebsiteArchive(utf8.decode(bytes, allowMalformed: true), kind, base.origin);
+    }
+  }
+
+  Future<Uint8List> getArchiveDocument(ArchiveDocument document) {
+    final uri = Uri.tryParse(document.path);
+    final base = Uri.parse(AppConfig.apiBaseUrl);
+    if (uri == null || publicArchiveDocument(uri, base.origin) == null ||
+        document.format == 'pdf' || !archiveFormats.contains(document.format) ||
+        !uri.pathSegments.last.toLowerCase().endsWith('.${document.format}')) {
+      throw const ApiException('Invalid archive file location.');
+    }
+    return _publicBytes(http.Request('GET', uri), 6000000);
   }
 
   Future<Map<String, String>> _headers(String path) async {
@@ -183,7 +381,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.9.7',
+      'X-App-Version': '0.10.12',
       if (_central(path) && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }
@@ -211,3 +409,4 @@ class ApiClient {
     return payload;
   }
 }
+

@@ -16,7 +16,7 @@ class PremiumService extends ChangeNotifier {
   int _generation=0;
   bool get isPremium=>_entitlement['active']==true;
   bool allows(String feature)=>isPremium && (_entitlement['features'] as Map?)?[feature]==true;
-  bool get suppressAds=>isPremium; // Never request ad inventory for active Premium.
+  bool get suppressAds=>isPremium||_entitlement['status']=='active'; // Never request ad inventory for active Premium.
   String? get currentPlan=>_entitlement['plan'] as String?;
   AppSkin get preferredSkin=>AppSkin.values.firstWhere((s)=>s.name==preferences['preferred_skin'],orElse:()=>AppSkin.defaultNoun);
   AppSkin get effectiveSkin=>allows('premium_skins')?preferredSkin:AppSkin.defaultNoun;

@@ -47,11 +47,11 @@ void main(){
    final suffix='${scenario.$2.toInt()}-${scenario.$4?'dark':'light'}';
    if(scenario.$1==390&&scenario.$3==1)await capture(tester,key,'editorial-home-$suffix');
    await tester.tap(find.text('Study').last);await tester.pumpAndSettle();
-   expect(find.text('Course Summary'),findsOneWidget);expect(find.text('Exam Summary'),findsOneWidget);expect(tester.takeException(),isNull);
+   expect(find.text('Smart Course Summary'),findsOneWidget);expect(find.text('Exam Summary'),findsOneWidget);expect(tester.takeException(),isNull);
    if(scenario.$1==390&&scenario.$3==1){
      // Extra screen height must not stretch the poster's compact study cards.
      final icon=tester.getRect(find.byIcon(Icons.menu_book_outlined).first);
-     final title=tester.getRect(find.text('Course Summary'));
+     final title=tester.getRect(find.text('Smart Course Summary'));
      expect(title.top-icon.bottom,closeTo(18,0.1));
    }
    await tester.scrollUntilVisible(find.byTooltip('Quote actions'),100,scrollable:find.byType(Scrollable).first);

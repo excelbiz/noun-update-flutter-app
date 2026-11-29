@@ -13,12 +13,12 @@ function failure(int $status, string $code, string $message): never {
     response(['error'=>['code'=>$code,'message'=>$message]], $status);
 }
 function optionalWalletSnapshot(PDO $pdo,int $accountId): array {
-    require_once dirname(__DIR__,2).'/includes/central-wallet-bootstrap.php';
-    $pdo=nu_cwallet_pdo();
     $link=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=?');
     $link->execute([$accountId]);
     $walletId=(int)$link->fetchColumn();
     if($walletId<1)return ['wallet_id'=>0,'wallet'=>null];
+    require_once dirname(__DIR__,2).'/includes/central-wallet-bootstrap.php';
+    $pdo=nu_cwallet_pdo();
     $stmt=$pdo->prepare("SELECT a.balance_minor,a.currency,a.status FROM nu_cwallet_accounts a JOIN nu_cwallet_users u ON u.id=a.wallet_user_id WHERE a.wallet_user_id=? AND a.currency='NGN' AND u.status='active'");
     $stmt->execute([$walletId]);
     $wallet=$stmt->fetch(PDO::FETCH_ASSOC);
@@ -31,6 +31,14 @@ function optionalWalletSnapshot(PDO $pdo,int $accountId): array {
     }
     return ['wallet_id'=>$walletId,'wallet'=>['balance_kobo'=>(int)$wallet['balance_minor'],'currency'=>$wallet['currency'],'status'=>$wallet['status'],'transactions'=>$transactions]];
 }
+function verifiedAccountEmail(PDO $pdo,int $accountId): ?string {
+    $stmt=$pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
+    $stmt->execute([$accountId]);
+    $found=$stmt->fetchColumn();
+    if(!is_string($found))return null;
+    $email=strtolower(trim($found));
+    return filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null;
+}
 try {
     $root = dirname(__DIR__, 2);
     require_once $root.'/includes/central-auth.php';
@@ -40,9 +48,10 @@ try {
     // Mobile endpoint accepts bearer tokens only, never ambient browser cookies.
     unset($_COOKIE[NU_AUTH_COOKIE]);
     $body = [];
-    if ($method === 'POST') {
-        $raw = file_get_contents('php://input', false, null, 0, 65537);
-        if (strlen($raw ?: '') > 65536) failure(413, 'TOO_LARGE', 'Request is too large.');
+    if ($method === 'POST' && $route !== '/profile/photo') {
+        $limit = str_starts_with($route,'/pop-bank/') ? 160000 : 65536;
+        $raw = file_get_contents('php://input', false, null, 0, $limit+1);
+        if (strlen($raw ?: '') > $limit) failure(413, 'TOO_LARGE', 'Request is too large.');
         try { $body = json_decode($raw ?: '{}', true, 32, JSON_THROW_ON_ERROR); }
         catch (Throwable $e) { failure(400, 'INVALID_JSON', 'Send a valid request.'); }
         if (!is_array($body)) failure(400, 'INVALID_JSON', 'Send a valid request.');
@@ -65,8 +74,16 @@ try {
     }
     if (str_starts_with($route,'/premium') || str_starts_with($route,'/motivation') || $route==='/profile/preferences') {
         require_once $root.'/nu-mobile/companion/service.php';
-        $companion=new NuCompanion($pdo);
-        if($method==='GET' && $route==='/premium/config') response(['data'=>$companion->configuration()]);
+        $companion=new NuCompanion($pdo,null,static function() use($root): PDO {
+            require_once $root.'/includes/central-wallet-bootstrap.php';
+            return nu_cwallet_pdo();
+        });
+        if($method==='GET' && $route==='/premium/config') {
+            $plans=$companion->configuration();
+            $plans['wallet_checkout_ready']=($plans['new_subscriptions_enabled']||$plans['renewals_enabled'])
+                && $companion->walletCheckoutReady();
+            response(['data'=>$plans]);
+        }
         if($method==='GET' && $route==='/motivation/today') response(['data'=>['quote'=>$companion->dailyQuote()]]);
     }
     $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
@@ -76,10 +93,186 @@ try {
     header_remove('Set-Cookie');
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
+    if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9-]{2,80}))?$#D',$route,$paper)) {
+        require_once $root.'/nu-mobile/core.php';
+        require_once $root.'/nu-mobile/pop-practice/cache.php';
+        try {
+            $bank=NuWebsitePopBank::connect($root);
+            response(['data'=>isset($paper[1])?$bank->paper($paper[1]):$bank->catalogue(
+                is_string($_GET['course']??null)?$_GET['course']:'',
+                is_string($_GET['difficulty']??null)?$_GET['difficulty']:'')]);
+        } catch (NuFailure $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] POP bank unavailable: '.get_class($e).' '.$e->getCode());
+            failure(503,'POP_BANK_SETUP','The website POP question bank is temporarily unavailable.');
+        }
+    }
+    if ($method==='POST' && preg_match('#^/pop-bank/([a-z0-9-]{2,80})/grade$#D',$route,$paper)) {
+        require_once $root.'/nu-mobile/core.php';
+        require_once $root.'/nu-mobile/pop-practice/grading.php';
+        try {
+            $verified=verifiedAccountEmail($pdo,$accountId);
+            $grader=new NuPopGrading(NuWebsitePopBank::connect($root));
+            response(['data'=>$grader->submit($accountId,$verified,$paper[1],$body)]);
+        } catch (NuFailure $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] POP grading setup: '.get_class($e).' '.$e->getCode());
+            failure(503,'POP_GRADING_SETUP','POP grading could not connect to the website question or result storage.');
+        }
+    }
     if ($method === 'POST' && $route === '/auth/logout') {
         $stmt=$pdo->prepare('UPDATE nu_auth_sessions SET revoked_at=NOW() WHERE token_hash=? AND account_id=?');
         $stmt->execute([hash('sha256',$match[1]),$accountId]);
         response(['data'=>['signed_out'=>true]]);
+    }
+    if ($method==='GET'&&$route==='/ads/config') {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        if (($nuConfig['mobile_news_ads_enabled']??false)!==true) response(['data'=>['news_banner'=>false]]);
+        require_once $root.'/nu-mobile/companion/service.php';
+        $status=(new NuCompanion($pdo))->entitlement($accountId);
+        response(['data'=>['news_banner'=>($status['status']??null)==='inactive']]);
+    }
+    if (($method==='GET'&&$route==='/tma-solver/config')||($method==='POST'&&$route==='/tma-solver/answer')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        if (($nuConfig['tma_solver_enabled']??false)!==true) {
+            failure(503,'TMA_SOLVER_SETUP','The mobile connection to the website solver is not enabled yet. The archive remains free.');
+        }
+        require_once $root.'/nu-mobile/tma/solver.php';
+        $relay=new NuTmaRelay(NU_AUTH_COOKIE,$match[1]);
+        $solver=new NuMobileTmaSolver(Closure::fromCallable($relay),(int)($nuConfig['tma_expected_price_minor']??3000));
+        response(['data'=>$method==='GET'?$solver->configuration():$solver->answer($body)]);
+    }
+    if (str_starts_with($route, '/mock/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/companion/analytics.php';
+        require_once $root.'/nu-mobile/mock/service.php';
+        try {
+            $mockDb = isset($nuConfig['mock_db'])
+                ? nu_connect($nuConfig['mock_db']) : NuPremiumAnalytics::mockPdoFromEnvironment();
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] Mock connection unavailable: '.get_class($e));
+            $mockDb=null;
+        }
+        if (!$mockDb) failure(503, 'MOCK_UNAVAILABLE', 'The Mock e-Exam question bank is not connected on this server.');
+        $verified=verifiedAccountEmail($pdo,$accountId);
+        try {
+            $attempts=isset($nuConfig['mock_attempt_db'])?nu_connect($nuConfig['mock_attempt_db']):null;
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE API] Mock attempt connection failed: '.get_class($e).' '.$e->getCode());
+            failure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open saved attempts. Try again shortly.');
+        }
+        $mock = new NuMobileMock($mockDb, $accountId, $verified, $attempts);
+        try {
+            if ($method==='GET' && $route==='/mock/status') response(['data'=>$mock->status()]);
+            if ($method==='GET' && $route==='/mock/courses') response(['data'=>['items'=>$mock->courses((string)($_GET['q']??''))]]);
+            if ($method==='GET' && $route==='/mock/active') response(['data'=>['attempt'=>$mock->active()]]);
+            if ($method==='GET' && $route==='/mock/history') response(['data'=>['items'=>$mock->history()]]);
+            if ($method==='POST' && $route==='/mock/start') {
+                if (!is_int($body['course_id']??null)||!is_string($body['mode']??null)) {
+                    failure(422,'MOCK_START','Choose a course and practice mode.');
+                }
+                response(['data'=>$mock->start($body['course_id'],$body['mode'])]);
+            }
+            if (preg_match('#^/mock/attempt/([a-f0-9]{32})(?:/(save|finish))?$#D',$route,$m)) {
+                if ($method==='GET' && !isset($m[2])) response(['data'=>$mock->get($m[1])]);
+                if ($method==='POST' && isset($m[2])) response(['data'=>$mock->change($m[1],$m[2],$body)]);
+            }
+        } catch (NuMockFailure $e) { failure($e->status,$e->reason,$e->getMessage()); }
+        catch (PDOException $e) {
+            error_log('[CENTRAL MOBILE API] Mock bank SQLSTATE '.$e->getCode().' driver '.(int)($e->errorInfo[1]??0));
+            failure(503,'MOCK_BANK_SETUP','The Mock question bank is unavailable. Try again shortly.');
+        }
+        failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
+    }
+    if ($route==='/study-status/checkout'||$route==='/course-summary'||$route==='/orders'||str_starts_with($route,'/orders/')
+        ||str_starts_with($route,'/exam-summaries/')||str_starts_with($route,'/downloads/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/study-commerce/wallet.php';
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        // Account-to-wallet links belong to the authenticated identity database.
+        $link=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=? LIMIT 1');
+        $link->execute([$accountId]);
+        $walletUser=(int)$link->fetchColumn();
+        $buyer=new NuStudyWallet(nu_cwallet_pdo(),$accountId,$walletUser);
+        if($method==='GET'&&$route==='/study-status/checkout'){
+            $buyer->wallet();
+            response(['data'=>[
+                'exam_summaries'=>$buyer->checkoutReady(['nu_mobile_exam_quotes','nu_mobile_exam_items','nu_mobile_study_rate']),
+                'smart_course_summary'=>$buyer->checkoutReady(['nu_mobile_course_access','nu_mobile_course_progress','nu_mobile_study_rate']),
+            ]]);
+        }
+        if ($route==='/course-summary') {
+            require_once $root.'/nu-mobile/study-commerce/courses.php';
+            $course=new NuCentralCourseSummaries($buyer,$nuConfig);
+            $action=$_GET['action']??'';
+            if($method==='GET'&&$action==='check_access')response(['data'=>$course->access($_GET['course']??null)]);
+            if($method==='POST'&&$action==='summarize_init')response(['data'=>$course->open($body)]);
+            if($method==='POST'&&$action==='summarize_section')response(['data'=>$course->section($body)]);
+        } else {
+            require_once $root.'/nu-mobile/study-commerce/exams.php';
+            $exams=new NuCentralExamSummaries($buyer,$nuConfig);
+            if($method==='POST'&&$route==='/exam-summaries/quote')response(['data'=>$exams->quote($body['file_ids']??null,$walletUser)]);
+            if($method==='POST'&&$route==='/exam-summaries/purchase')response(['data'=>$exams->purchase(
+                $body['quote_id']??null,$walletUser,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
+            if($method==='GET'&&$route==='/orders')response(['data'=>$exams->listOrders()]);
+            if($method==='GET'&&preg_match('#^/orders/([1-9][0-9]{0,17})$#D',$route,$m))response(['data'=>$exams->order((int)$m[1])]);
+            if(preg_match('#^/downloads/([1-9][0-9]{0,17})(/pdf)?$#D',$route,$m)){
+                if($method==='POST'&&!isset($m[2])){
+                    $pdf=$exams->document((int)$m[1],true);
+                    fclose($pdf['stream']);
+                    response(['data'=>['url'=>'/downloads/'.$m[1].'/pdf']]);
+                }
+                if($method==='GET'&&isset($m[2])){
+                    $pdf=$exams->document((int)$m[1]);
+                    header('Content-Type: application/pdf');
+                    header('Content-Disposition: inline; filename="exam-summary.pdf"');
+                    header('Content-Length: '.$pdf['size']);
+                    fpassthru($pdf['stream']);
+                    fclose($pdf['stream']);
+                    exit;
+                }
+            }
+        }
+        failure(404,'STUDY_ROUTE','This study resource action is not available.');
+    }
+    if ($route === '/profile/photo') {
+        require_once $root.'/nu-mobile/profile-photo/service.php';
+        $photos = new NuProfilePhoto($pdo);
+        try {
+            if ($method === 'GET') {
+                $photo = $photos->get($accountId);
+                if (!$photo) failure(404, 'PHOTO_NOT_SET', 'You have not added a profile photo.');
+                $etag = '"'.$photo['revision'].'"';
+                header('Cache-Control: private, no-cache');
+                header('Vary: Authorization');
+                header('ETag: '.$etag);
+                if (($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) { http_response_code(304); exit; }
+                header('Content-Type: image/jpeg');
+                header('Content-Length: '.strlen($photo['photo_jpeg']));
+                header('Content-Disposition: inline; filename="profile-'.$photo['revision'].'.jpg"');
+                echo $photo['photo_jpeg'];
+                exit;
+            }
+            if ($method === 'POST') {
+                $declared = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+                if ($declared >= NuProfilePhoto::MAX_BYTES) {
+                    failure(413, 'PHOTO_TOO_LARGE', 'Your photo must be smaller than 150 KB.');
+                }
+                $bytes = file_get_contents('php://input', false, null, 0, NuProfilePhoto::MAX_BYTES);
+                if (!is_string($bytes) || $bytes === '') failure(422, 'PHOTO_INVALID', 'Select a photo.');
+                $mime = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
+                response(['data'=>['revision'=>$photos->replace($accountId, $bytes, $mime)]]);
+            }
+            if ($method === 'DELETE') {
+                $photos->remove($accountId);
+                response(['data'=>['revision'=>null]]);
+            }
+        } catch (NuProfilePhotoError $e) {
+            failure($e->status, $e->reason, $e->getMessage());
+        }
+        failure(405, 'METHOD_NOT_ALLOWED', 'This profile photo action is not supported.');
     }
     if ($route==='/workspace') {
         require_once $root.'/nu-mobile/workspace/service.php';
@@ -146,11 +339,18 @@ try {
             if(empty($entitlement['active']) || empty($entitlement['features'][$feature])) {
                 failure(403,'PREMIUM_FEATURE_REQUIRED','Active NOUN Update Premium is required for this analytics view. Your exam practice remains available without this analytics layer.');
             }
-            $email=trim((string)($account['email']??''));
-            if(!filter_var($email,FILTER_VALIDATE_EMAIL))failure(409,'ACCOUNT_EMAIL_REQUIRED','Add a valid email to your central account before loading analytics.');
+            $email=verifiedAccountEmail($pdo,$accountId);
+            if($email===null)failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify your account email before loading analytics.');
             require_once $root.'/nu-mobile/companion/analytics.php';
-            $analytics=new NuPremiumAnalytics($pdo,NuPremiumAnalytics::mockPdoFromEnvironment());
-            response(['data'=>$feature==='mock_analytics'?$analytics->mock($email):$analytics->pop($email)]);
+            if($feature==='pop_analytics'){
+                require_once $root.'/nu-mobile/pop-practice/cache.php';
+                $analytics=new NuPremiumAnalytics($pdo,null,
+                    static fn(string $email):array=>NuWebsitePopBank::connect($root)->history($email));
+                response(['data'=>$analytics->pop($email)]);
+            }
+            require_once $root.'/nu-mobile/bootstrap.php';
+            $mock=isset($nuConfig['mock_db'])?nu_connect($nuConfig['mock_db']):NuPremiumAnalytics::mockPdoFromEnvironment();
+            response(['data'=>(new NuPremiumAnalytics($pdo,$mock))->mock($email)]);
         }
     }
     if ($method==='GET' && $route==='/app/bootstrap') {
@@ -165,14 +365,29 @@ try {
             $walletSnapshot=['wallet_id'=>0,'wallet'=>null];
             $walletWarning='Your wallet is temporarily unavailable. Your student account remains available.';
         }
+        $photoAvailable = false;
+        $photoRevision = null;
+        try {
+            $photoService = $root.'/nu-mobile/profile-photo/service.php';
+            if (is_file($photoService)) {
+                require_once $photoService;
+                $photoRevision = (new NuProfilePhoto($pdo))->revision($accountId);
+                $photoAvailable = function_exists('imagecreatefromstring') && function_exists('imagejpeg');
+            }
+        } catch (Throwable $e) {
+            // Keep authentication, workspace and wallet working before the optional migration.
+            error_log('[CENTRAL MOBILE PHOTO] Profile photo storage unavailable.');
+        }
         response(['data'=>[
-            'profile'=>['id'=>$accountId,'name'=>$account['display_name'] ?: 'Student','email'=>$account['email']],
+            'profile'=>['id'=>$accountId,'name'=>$account['display_name'] ?: 'Student','email'=>$account['email'],
+                'matric_number'=>$account['matric_no'] ?? null,'photo_revision'=>$photoRevision],
             'wallet'=>$walletSnapshot['wallet'],
             'wallet_warning'=>$walletWarning,
             'workspace'=>$bootstrapWorkspace,
             'settings'=>$bootstrapSettings,
             'feature_flags'=>[
                 'central_account'=>true,
+                'profile_photo'=>$photoAvailable,
                 'wallet_linked'=>$walletSnapshot['wallet_id']>0,
                 'wallet_available'=>$walletSnapshot['wallet']!==null,
                 'wallet_funding'=>false,
@@ -205,6 +420,8 @@ try {
     }
     if ($method==='GET' && $route==='/wallet') response(['data'=>$result]);
     failure(503,'NOT_AVAILABLE','This feature is being connected to your central account. Please try again later.');
+} catch (NuFailure $e) {
+    failure($e->status,$e->reason,$e->getMessage());
 } catch (NuCompanionException $e) {
     failure($e->status,$e->reason,$e->getMessage());
 } catch (InvalidArgumentException $e) {
@@ -213,3 +430,4 @@ try {
     error_log('[CENTRAL MOBILE API] '.$e->getMessage());
     failure(503,'UNAVAILABLE','The account service is temporarily unavailable. Please try again shortly.');
 }
+
