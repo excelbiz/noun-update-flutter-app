@@ -1,0 +1,99 @@
+name: Check NOUN Update live HTTPS
+
+on:
+  push:
+    branches: [codex/diagnose-live-https]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the live certificates and mobile API
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import datetime
+          import json
+          import re
+          import subprocess
+          import urllib.parse
+
+          print('Probe UTC:', datetime.datetime.now(datetime.timezone.utc).isoformat())
+
+          def certificate(host, version):
+              result = subprocess.run(
+                  ['timeout', '14', 'openssl', 's_client', '-connect', host + ':443',
+                   '-servername', host, '-verify_hostname', host, '-showcerts', version],
+                  stdin=subprocess.DEVNULL, capture_output=True, text=True)
+              print(host, version, 'OpenSSL exit', result.returncode)
+              for line in (result.stdout + result.stderr).splitlines():
+                  if 'Verify return code' in line or 'verify error:' in line or 'Verification error' in line or 'alert' in line:
+                      print(' ', line.strip())
+              chain = re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', result.stdout, re.S)
+              print('  Certificates presented:', len(chain))
+              if chain:
+                  leaf = subprocess.run(
+                      ['openssl', 'x509', '-noout', '-subject', '-issuer', '-dates',
+                       '-serial', '-sha256', '-fingerprint', '-ext', 'subjectAltName'],
+                      input=chain[0], text=True, capture_output=True, check=True)
+                  print(leaf.stdout.rstrip())
+
+          for host, version in [('nounupdate.com', '-tls1_2'), ('nounupdate.com', '-tls1_3'),
+                                ('www.nounupdate.com', '-tls1_2')]:
+              certificate(host, version)
+
+          base = 'https://nounupdate.com'
+          public = '/api/v1/'
+          router = public + 'index.php?'
+          central = '/api/central/index.php?'
+          def route(prefix, name, **values):
+              return prefix + urllib.parse.urlencode({'route': name, **values})
+
+          endpoints = [
+              ('Website', '/', None),
+              ('API health', public + 'health', None),
+              ('API health direct', route(router, '/health'), None),
+              ('Course Materials', public + 'materials?q=GST101', None),
+              ('Past Questions', route(router, '/past-questions', q='GST101'), None),
+              ('TMA Archive', route(router, '/tma-archive', q='GST101'), None),
+              ('Exam Summaries', route(router, '/exam-summaries', q='GST101'), None),
+              ('Smart Course Summary', route(router, '/course-summaries/catalogue'), None),
+              ('POP papers', route(router, '/pop-practice'), None),
+              ('Mock guest response', route(central, '/mock/courses'), None),
+              ('Login request validation', route(central, '/auth/login'), '{"email":null}'),
+          ]
+
+          def probe(entry):
+              label, path, body = entry
+              args = ['curl', '--silent', '--show-error', '--proto', '=https',
+                      '--connect-timeout', '6', '--max-time', '12', '--max-filesize', '1500000',
+                      '--user-agent', 'NOUNUpdateMobile/central-v1',
+                      '--header', 'Accept: application/json', '--header', 'X-App-Version: 0.10.9',
+                      '--write-out', '\n%{http_code} %{ssl_verify_result}']
+              if body is not None:
+                  args.extend(['--header', 'Content-Type: application/json', '--data', body])
+              r = subprocess.run(args + [base + path], text=True, capture_output=True)
+              raw, _, status = r.stdout.rpartition('\n')
+              detail = r.stderr.strip().splitlines()[:1]
+              if r.returncode == 0:
+                  try:
+                      decoded = json.loads(raw)
+                      data = decoded.get('data', {})
+                      error = decoded.get('error', {})
+                      detail = ({'items': len(data['items'])} if isinstance(data.get('items'), list)
+                                else {'status': data.get('status'), 'version': data.get('version')}
+                                if 'status' in data else {'code': error.get('code')})
+                  except (ValueError, AttributeError):
+                      detail = 'HTML or other response' if raw else 'Empty response'
+              return label, status, r.returncode, detail
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+              for label, status, code, detail in executor.map(probe, endpoints):
+                  print(f'{label} | HTTP/TLS {status} | curl {code} | {detail}')
+          PY
