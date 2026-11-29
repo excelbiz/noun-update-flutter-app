@@ -131,12 +131,17 @@ void main() {
     await tester.tap(find.text('Start examination'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField),'Written answer');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
     final submit=find.text('Submit examination');
     await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
     await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(api.submission,isNull);
-    await tester.tap(find.widgetWithText(FilledButton,'Submit examination').last);
+    final confirm=find.byKey(const Key('confirm-pop-submit'));
+    expect(confirm,findsOneWidget);
+    await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(api.submission?['answers'],['Written answer','','','','','']);
     expect(find.text('Examination Submitted'),findsOneWidget);

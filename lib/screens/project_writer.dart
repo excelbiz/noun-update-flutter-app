@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
+import '../core/project_contact.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -54,7 +54,8 @@ class _ProjectWriterState extends State<ProjectWriter> {
 
   Future<void> _date() async {
     final now = DateUtils.dateOnly(DateTime.now());
-    final selected = await showDatePicker(context:context,initialDate: deadline ?? now,
+    final initial = deadline;
+    final selected = await showDatePicker(context:context,initialDate: initial!=null&&!initial.isBefore(now)?initial:now,
       firstDate:now,lastDate:DateTime(now.year+3));
     if (selected != null && mounted) setState(() => deadline = selected);
   }
@@ -94,8 +95,7 @@ class _ProjectWriterState extends State<ProjectWriter> {
     if (proceed != true || !mounted) return;
     setState(() => opening = true);
     try {
-      final uri=Uri.https('wa.me','/$phone',{'text':message});
-      if (!await launchUrl(uri,mode:LaunchMode.externalApplication) && mounted) {
+      if (!await openProjectContact(phone,message) && mounted) {
         nuMessage(context,'WhatsApp could not open.');
       }
     } catch (_) {

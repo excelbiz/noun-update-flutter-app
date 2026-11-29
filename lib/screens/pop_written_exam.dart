@@ -126,7 +126,8 @@ class _PopWrittenExamState extends State<PopWrittenExam> {
           content: Text('$answered of 6 answers entered. The website marks Question 1 and the first three optional questions you answered, out of 70 marks.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep writing')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Submit examination')),
+            FilledButton(key: const Key('confirm-pop-submit'),
+              onPressed: () => Navigator.pop(context, true), child: const Text('Submit examination')),
           ],
         ),
       );
@@ -223,7 +224,9 @@ class _PopWrittenExamState extends State<PopWrittenExam> {
       if (saveFailed) const Text('Your draft could not be saved on this device.'),
       if (submitting) const LinearProgressIndicator(),
       if (error != null) StudyError(feature: 'POP grading', error: error!, retry: _grade),
-      if (error == null) GlassAction(label: submitting ? 'Grading your examination…' : 'Submit examination',
+      if (remaining==0&&answered==0)
+        OutlinedButton(onPressed:_start,child:const Text('Start a new attempt'))
+      else if (error == null) GlassAction(label: submitting ? 'Grading your examination…' : 'Submit examination',
         icon: Icons.fact_check_outlined, onPressed: submitting || answered == 0 ? null : _grade),
     ]);
   }
