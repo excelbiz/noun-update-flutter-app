@@ -171,17 +171,20 @@ class ApiClient {
       response = await _client.get(_uri(path), headers: await _headers(path)).timeout(const Duration(seconds: 20));
     }
     final result = _decode(response);
-    if (!path.startsWith('/posts/')) return result;
+    final post = path.startsWith('/posts/');
+    if (!post && path != '/calendar') return result;
     final data = result['data'];
     if (data is! Map) return result;
-    final items = data['items'];
+    final key = post ? 'items' : 'events';
+    final items = data[key];
     if (items is List) {
-      return {...result, 'data': {...data, 'items': [
+      return {...result, 'data': {...data, key: [
         for (final item in items)
-          if (item is Map && !isPasAnnouncement(item['title'])) item,
+          if (item is Map && !isPasAnnouncement(item['title']) &&
+              !isPasAnnouncement(item['category'])) item,
       ]}};
     }
-    if (isPasAnnouncement(data['title'])) {
+    if (post && isPasAnnouncement(data['title'])) {
       throw const ApiException('This article is unavailable.', statusCode: 404);
     }
     return result;

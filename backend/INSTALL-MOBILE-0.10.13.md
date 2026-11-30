@@ -65,4 +65,4 @@ Disable **academic_classification_enabled** to pause the new rules endpoint. Res
 
 Run the existing Flutter build workflow from this review branch. It uses the established generated Android runner. For a local build, follow **README.md**, use the locked dependencies, run **flutter analyze --no-fatal-infos** and **flutter test**, then build the APK as documented in **.github/workflows/build-android-apk.yml**. Use separate review and release signing arrangements.
 
-Scholar AI, conversational onboarding, the academic planner and the later learning and student-success modules remain pending. Publishing paid digital services to app stores requires a current review of each store's billing rules and eligibility.
+Scholar AI, conversational onboarding, the academic planner and the later learning and student-success modules remain pending. Store distribution needs a separate billing implementation or a documented applicable exception for paid digital services. [Google Play payments policy](https://support.google.com/googleplay/android-developer/answer/9858738) · [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#payments)

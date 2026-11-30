@@ -18,6 +18,8 @@ foreach(['workspace','account-settings','profile-photo'] as $module){
     mkdir($root.'/nu-mobile/'.$module,0700,true);
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
+mkdir($root.'/nu-mobile/academic',0700,true);
+copy(dirname(__DIR__).'/public_html/nu-mobile/academic/course-code.php',$root.'/nu-mobile/academic/course-code.php');
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
 <?php
 const NU_AUTH_COOKIE='nu_fixture_session';

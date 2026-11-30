@@ -96,6 +96,27 @@ void main() {
     },
   );
 
+  test('calendar category and title suppress PAS events', () async {
+    final client = ApiClient(client: MockClient((request) async {
+      return http.Response(
+        jsonEncode({
+          'data': {
+            'revision': 7,
+            'events': [
+              {'id': 1, 'title': 'PAS deadline'},
+              {'id': 2, 'title': 'Submissions open', 'category': 'PAS'},
+              {'id': 3, 'title': 'TMA deadline'},
+            ],
+          },
+        }),
+        200,
+      );
+    }));
+    final data = (await client.getJson('/calendar'))['data'] as Map;
+    expect(data['revision'], 7);
+    expect((data['events'] as List).map((item) => (item as Map)['id']), [3]);
+  });
+
   test('older website feeds cannot surface PAS announcements', () async {
     final client = ApiClient(
       client: MockClient((request) async {

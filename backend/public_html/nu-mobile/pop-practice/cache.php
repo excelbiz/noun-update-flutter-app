@@ -43,19 +43,33 @@ final class NuWebsitePopBank
     private const DIFFICULTIES = ['easy','moderate','hard'];
     private const SCHEME = "(CASE WHEN JSON_VALID(marking_scheme) THEN marking_scheme ELSE '{}' END)";
 
-    public function __construct(private readonly mysqli $database) {}
+    public function __construct(private readonly mysqli $database, private readonly ?Closure $classify = null) {}
 
-    public static function connect(string $root): self
+    public static function connect(string $root, ?Closure $classify = null): self
     {
         $bootstrap = $root.'/api/_bootstrap.php';
         if (!is_readable($bootstrap)) throw new RuntimeException('Website POP bootstrap unavailable.');
         require_once $bootstrap;
-        return new self(db_connection());
+        return new self(db_connection(),$classify);
     }
 
     public function connection(): mysqli
     {
         return $this->database;
+    }
+
+    private function eligible(string $code, array $components = []): bool
+    {
+        $formats = array_column($components,'format','component_key');
+        if (($formats['theory']??null)==='pop') return true;
+        if (isset($formats['theory'])) return false;
+        if ($components && !isset($formats['assessment'])) return false;
+        // Preserve the existing website bank's eligibility when the rulebook
+        // has no rule. The mobile classification API never uses this check.
+        if (in_array($code,['JIL100','JIL111','JIL112','JIL211','CLL203','CLL231','CLL232','CLL233','CLL234'],true)) return true;
+        if (in_array($code,['GST302','NOU707','NOU807'],true)) return false;
+        return (bool)preg_match('/^[A-Z]{2,5}[0-9]{3}$/D',$code)
+            && !preg_match('/^[A-Z]{3}[1-2][0-9]{2}$/D',$code);
     }
 
     private function rows(string $sql, string ...$params): array
@@ -103,10 +117,15 @@ final class NuWebsitePopBank
                 AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='compulsory' THEN LOWER(TRIM(question_text)) END)>=1
                 AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='optional' THEN LOWER(TRIM(question_text)) END)>=5
             ORDER BY cache.course_code, cache.difficulty LIMIT 180", $code, $code, $difficulty ?: '%');
+        $courses = array_values(array_unique(array_filter(array_map(
+            'nu_exact_course_code',array_column($rows,'course_code')))));
+        $classifications = $this->classify && $courses ? ($this->classify)($courses) : [];
         $items = [];
         foreach ($rows as $row) {
             $key = nu_exact_course_code($row['course_code']);
-            if ($key!==null) $items[] = $this->metadata($key,$row['difficulty'],$row['title']);
+            if ($key!==null && $this->eligible($key,$classifications[$key]??[])) {
+                $items[] = $this->metadata($key,$row['difficulty'],$row['title']);
+            }
         }
         return ['items'=>$items];
     }
@@ -116,6 +135,12 @@ final class NuWebsitePopBank
         if (!preg_match('/^cache-([a-z0-9_-]{5,32})-(easy|moderate|hard)$/D',$id,$match)
             || ($code = nu_exact_course_code($match[1]))===null) {
             throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
+        }
+        if (!$marking) {
+            $classifications = $this->classify ? ($this->classify)([$code]) : [];
+            if (!$this->eligible($code,$classifications[$code]??[])) {
+                throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
+            }
         }
         $difficulty = $match[2];
         $course = $this->rows("SELECT title,units FROM extracted_texts WHERE UPPER(REPLACE(course_code,' ',''))=? ORDER BY title LIMIT 1", $code)[0] ?? null;

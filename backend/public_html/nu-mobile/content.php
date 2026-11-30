@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__.'/academic/classification.php';
 
+function nu_pas_label(mixed $label): bool {
+    return is_string($label)&&(bool)preg_match('/\bpas\b/i',$label);
+}
+
 function nu_services(array $config): array {
     $items=json_decode((string)file_get_contents(__DIR__.'/services.json'),true,512,JSON_THROW_ON_ERROR);
     $enabled=[];$seen=[];

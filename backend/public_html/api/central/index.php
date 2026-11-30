@@ -94,10 +94,22 @@ try {
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
     if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper)) {
-        require_once $root.'/nu-mobile/core.php';
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/workspace/service.php';
         require_once $root.'/nu-mobile/pop-practice/cache.php';
         try {
-            $bank=NuWebsitePopBank::connect($root);
+            $classify=null;
+            if(($nuConfig['academic_classification_enabled']??false)===true){
+                $classify=static function(array $codes)use($nuConfig,$pdo,$accountId):array{
+                    $details=(array)(new NuStudentWorkspace($pdo))->get($accountId)['details'];
+                    $rules=new NuAcademicRulebook(nu_connect($nuConfig['content_db']));
+                    $result=$rules->lookup($codes,NuAssessmentClassifier::semester($nuConfig['academic_timetable_semester']??''),
+                        NuAssessmentClassifier::context($details['Programme']??''),
+                        NuAssessmentClassifier::context($details['Faculty']??''));
+                    return array_column($result['items'],'components','course_code');
+                };
+            }
+            $bank=NuWebsitePopBank::connect($root,$classify);
             response(['data'=>isset($paper[1])?$bank->paper($paper[1]):$bank->catalogue(
                 is_string($_GET['course']??null)?$_GET['course']:'',
                 is_string($_GET['difficulty']??null)?$_GET['difficulty']:'')]);

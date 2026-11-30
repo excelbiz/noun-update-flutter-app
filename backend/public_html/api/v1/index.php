@@ -67,7 +67,13 @@ try {
     if($method==='GET'&&$path==='/calendar'){
         $file=$nuConfig['root'].'/academic-calendar-core/calendar.php';
         if(!is_file($file))throw new NuFailure(503,'UNAVAILABLE','The calendar is temporarily unavailable.');
-        require_once $file;nu_send(nac_public(nac_read()));
+        require_once $file;
+        $calendar=nac_public(nac_read());
+        if(is_array($calendar['events']??null)){
+            $calendar['events']=array_values(array_filter($calendar['events'],static fn($event)=>
+                is_array($event)&&!nu_pas_label($event['title']??null)&&!nu_pas_label($event['category']??null)));
+        }
+        nu_send($calendar);
     }
     if($method==='GET'&&($path==='/materials'||preg_match('#^/materials/[0-9]+/pdf$#D',$path)||preg_match('#^/posts/[a-z]+(?:/[0-9]+)?$#D',$path))){
         $content=nu_connect($nuConfig['content_db']);

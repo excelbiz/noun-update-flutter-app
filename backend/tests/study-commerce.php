@@ -24,6 +24,9 @@ require __DIR__.'/fixtures/study-wallet.php';
 require $base.'/public_html/nu-mobile/bootstrap.php';
 require $base.'/public_html/nu-mobile/study-commerce/exams.php';
 require $base.'/public_html/nu-mobile/pop-practice/grading.php';
+$content->exec(file_get_contents($base.'/sql/academic-classification.sql'));
+(new NuAcademicRulebook($content))->publish(1,12,'Fixture of the reviewed 2026_2 import',
+    NuAcademicRulebook::readCsv($base.'/templates/academic-assessments-2026_2.csv'));
 $wallet->exec('CREATE TABLE nu_cwallet_users (id BIGINT UNSIGNED PRIMARY KEY,status VARCHAR(16)) ENGINE=InnoDB');
 $wallet->exec("INSERT INTO nu_cwallet_users VALUES (70,'active'),(90,'active')");
 $wallet->exec("INSERT INTO nu_cwallet_accounts(wallet_user_id,balance_minor) VALUES(70,300000),(90,1)");
@@ -88,6 +91,7 @@ file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
 $config=static fn(string $db)=>['host'=>'127.0.0.1','name'=>$db,'user'=>'root','pass'=>'test-only-password'];
 file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
     'content_db'=>$config($contentName),'summary_db'=>$config($contentName),'mock_db'=>$config('nu_mobile_mock_test'),
+    'academic_classification_enabled'=>true,'academic_timetable_semester'=>'2026_2',
     'exam_summary_local_files'=>[5=>'file_storage/published.pdf'],'wallet_db'=>$config('nu_unconfigured_legacy_test'),'past_questions_file'=>$temp.'/papers.json','course_summary_price'=>500,
 ],true).';');
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
@@ -161,6 +165,13 @@ try{
     parse_str($qr['query'],$q);
     [$status,$pdf]=request($qr['path'],null,null,$q,true);
     check($status===200&&str_starts_with($pdf,'%PDF-'),'Allowlisted past paper opens as a PDF via the native API');
+
+    [$status,$json]=request('/academic/assessments',null,null,['courses'=>'CIT104,GST302,NOUN-CIT104'],true);
+    $assessments=$json['data']['items']??[];
+    check($status===200&&($assessments[0]['components'][0]['format']??null)==='e_exam'
+        &&array_column($assessments[1]['components']??[],'format')===['presentation','e_exam']
+        &&($assessments[2]['components'][0]['status']??null)==='pending',
+        'Assessment API returns exact and mixed course formats from the published revision');
 
     [$status]=request('/pop-bank',null,null);
     check($status===401,'Website POP bank requires central sign-in');
