@@ -75,21 +75,19 @@ class NativeNotifications extends StatefulWidget {
     required this.onArticle,
     this.userId,
     this.updates,
-    this.initialFilter = 'All',
   });
 
   final ApiClient api;
   final void Function(Map<String, dynamic>) onArticle;
   final String? userId;
   final PublishedUpdates? updates;
-  final String initialFilter;
 
   @override
   State<NativeNotifications> createState() => _NativeNotificationsState();
 }
 
 class _NativeNotificationsState extends State<NativeNotifications> {
-  late String _filter = widget.initialFilter;
+  String _filter = 'All';
   bool _unreadOnly = false;
   late final PublishedUpdates _updates;
   late final NotificationPreferences _preferences;

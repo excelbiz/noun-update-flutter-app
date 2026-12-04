@@ -4,7 +4,41 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
+import '../core/api_client.dart';
 import '../core/website_statuses.dart';
+import 'native_ui.dart';
+
+class StatusFeedPage extends StatefulWidget {
+  const StatusFeedPage({super.key, required this.api, this.initial});
+
+  final ApiClient api;
+  final Future<List<WebsiteStatus>>? initial;
+
+  @override
+  State<StatusFeedPage> createState() => _StatusFeedPageState();
+}
+
+class _StatusFeedPageState extends State<StatusFeedPage> {
+  late Future<List<WebsiteStatus>> _feed =
+      widget.initial ?? widget.api.getWebsiteStatuses();
+
+  @override
+  Widget build(BuildContext context) => NuPage(
+    title: 'Status Views',
+    child: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        StatusUpdates(
+          feed: _feed,
+          refresh: () => setState(() {
+            _feed = widget.api.getWebsiteStatuses();
+          }),
+          showLoading: true,
+        ),
+      ],
+    ),
+  );
+}
 
 class StatusUpdates extends StatefulWidget {
   const StatusUpdates({
@@ -13,12 +47,14 @@ class StatusUpdates extends StatefulWidget {
     required this.refresh,
     this.launcher,
     this.onEmpty,
+    this.showLoading = false,
   });
 
   final Future<List<WebsiteStatus>> feed;
   final VoidCallback refresh;
   final Widget Function(VoidCallback onTap, bool unread)? launcher;
   final VoidCallback? onEmpty;
+  final bool showLoading;
 
   @override
   State<StatusUpdates> createState() => _StatusUpdatesState();
@@ -91,8 +127,11 @@ class _StatusUpdatesState extends State<StatusUpdates> {
           if (items != null && items.isNotEmpty) {
             _open(context, items, unread < 0 ? 0 : unread);
           } else {
-            if (snapshot.hasError) widget.refresh();
-            widget.onEmpty?.call();
+            if (widget.onEmpty != null) {
+              widget.onEmpty!();
+            } else if (snapshot.hasError) {
+              widget.refresh();
+            }
           }
         }, unread >= 0);
       }
@@ -105,6 +144,8 @@ class _StatusUpdatesState extends State<StatusUpdates> {
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Retry status updates'),
               )
+            : widget.showLoading
+            ? const Center(child: CircularProgressIndicator())
             : const SizedBox.shrink();
       }
       return Padding(

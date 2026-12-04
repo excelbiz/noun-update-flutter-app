@@ -43,6 +43,8 @@ class NotificationDestination {
               'guides',
               'scholarships',
               'career',
+              'announcements',
+              'exams',
             }.contains(source) &&
             id != null &&
             id > 0 &&

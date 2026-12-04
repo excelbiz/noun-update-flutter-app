@@ -9,6 +9,7 @@ $pdo->exec('USE nu_mobile_router_test');
 $pdo->exec("CREATE TABLE IF NOT EXISTS nu_accounts (id BIGINT UNSIGNED PRIMARY KEY, email VARCHAR(191) NOT NULL, email_verified_at TIMESTAMP NULL) ENGINE=InnoDB");
 $pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test')");
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_profile_photos');
+$pdo->exec('DROP TABLE IF EXISTS nu_mobile_editorial_posts');
 $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/companion.sql'));
 $root=sys_get_temp_dir().'/nu-central-router-'.bin2hex(random_bytes(8));
 mkdir($root.'/api/central',0700,true);
@@ -19,7 +20,10 @@ foreach(['workspace','account-settings','profile-photo'] as $module){
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
 mkdir($root.'/nu-mobile/academic',0700,true);
-copy(dirname(__DIR__).'/public_html/nu-mobile/academic/course-code.php',$root.'/nu-mobile/academic/course-code.php');
+foreach (['academic/course-code.php','academic/classification.php','content.php','editorial.php'] as $file) {
+    copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
+}
+require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
 <?php
 const NU_AUTH_COOKIE='nu_fixture_session';
@@ -92,6 +96,53 @@ try{
     check($status===503&&$response['error']['code']==='UNAVAILABLE','Wallet access fails closed when its validated database is unavailable');
     [$status,$response]=request('/unknown');
     check($status===503&&$response['error']['code']==='NOT_AVAILABLE','Unsupported routes do not enter the wallet gate');
+    [$status,$response]=request('/posts/announcements','GET',null,false);
+    check($status===503&&$response['error']['code']==='POSTS_UNAVAILABLE','An absent publishing table gives a retryable error');
+    $migration=file_get_contents(dirname(__DIR__).'/sql/mobile-editorial.sql');
+    $pdo->exec($migration);
+    $pdo->exec($migration);
+    $editorial=new NuMobileEditorial($pdo,'https://nounupdate.com');
+    $pdo->beginTransaction();
+    [, $announcement]=$editorial->save(0,0,'announcements','New library hours',"The centre opens at 8 am.\n\nBring your ID.",
+        'https://nounupdate.com/library','/latestnews_images/library.webp',true);
+    [, $exam]=$editorial->save(0,0,'exams','June timetable released','Check the schedule.',null,null,true);
+    [, $draft]=$editorial->save(0,0,'announcements','Internal draft','Awaiting approval.',null,null,false);
+    $pdo->commit();
+    foreach (['announcements'=>$announcement,'exams'=>$exam] as $channel=>$post) {
+        [$status,$response]=request('/posts/'.$channel,'GET',null,false);
+        check($status===200&&array_column($response['data']['items'],'id')===[$post['id']],
+            'Public feed shows only published posts in '.$channel);
+    }
+    [$status,$response]=request('/posts/announcements/'.$announcement['id'],'GET',null,false);
+    $article=$response['data'];
+    check($status===200&&$article['image_url']==='https://nounupdate.com/latestnews_images/library.webp'
+        &&$article['body_blocks'][1]['text']==='Bring your ID.'
+        &&$article['body_blocks'][2]['runs'][0]['href']==='https://nounupdate.com/library',
+        'Published article includes the formatted body, same-site cover and clickable source');
+    [$status]=request('/posts/announcements/'.$draft['id'],'GET',null,false);
+    check($status===404,'Public detail route hides drafts');
+    [$status]=request('/posts/announcements/'.$exam['id'],'GET',null,false);
+    check($status===404,'Public detail route respects the post channel');
+    [$status]=request('/posts/announcements','POST',['title'=>'Attempted public edit'],false);
+    check($status===401,'Public feed cannot be used to write an announcement');
+    $pdo->beginTransaction();
+    [$previous,$unpublished]=$editorial->save($announcement['id'],$announcement['revision'],
+        'announcements','New library hours','Return to the draft.',null,null,false);
+    $pdo->commit();
+    check((bool)$previous['published_at']&&$unpublished['published_at']===null,'The editor can unpublish a live announcement');
+    $pdo->beginTransaction();
+    $rejected=false;
+    try {
+        $editorial->save($announcement['id'],$announcement['revision'],
+            'announcements','Stale edit','Do not publish.',null,null,true);
+    } catch (InvalidArgumentException) {
+        $rejected=true;
+    } finally {
+        $pdo->rollBack();
+    }
+    check($rejected,'A stale editor cannot republish a newer draft');
+    [$status]=request('/posts/announcements/'.$announcement['id'],'GET',null,false);
+    check($status===404,'Unpublished posts disappear from the public API');
     [, $bootstrap]=request('/app/bootstrap');
     check($bootstrap['data']['feature_flags']['profile_photo']===false,'Bootstrap works before the photo migration');
     $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/profile-photo.sql'));

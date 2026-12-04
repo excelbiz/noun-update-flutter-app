@@ -6,22 +6,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
 
 enum PostSource {
-  news('News'),
+  news('General News'),
   blog('Posts'),
   guides('Guides'),
   scholarships('Scholarships'),
-  career('Careers');
+  career('Careers'),
+  announcements('Announcement Posts'),
+  exams('Exam Posts');
 
   const PostSource(this.label);
   final String label;
 
   String get storyLabel => switch (this) {
-        news => 'News',
-        blog => 'Post',
-        guides => 'Guide',
-        scholarships => 'Scholarship',
-        career => 'Career',
-      };
+    news => 'News',
+    blog => 'Post',
+    guides => 'Guide',
+    scholarships => 'Scholarship',
+    career => 'Career',
+    announcements => 'Announcement',
+    exams => 'Exam',
+  };
 }
 
 class PublishedPost {
@@ -36,7 +40,17 @@ class PublishedPost {
   DateTime? get publishedAt =>
       DateTime.tryParse('${data['published_at'] ?? ''}');
 
+  bool get isExamPost {
+    if (source == PostSource.exams) return true;
+    if (source != PostSource.news && source != PostSource.blog) return false;
+    return RegExp(
+      r'\b(?:exams?|examinations?|timetables?)\b',
+      caseSensitive: false,
+    ).hasMatch(title);
+  }
+
   String get notificationCategory {
+    if (source == PostSource.exams) return 'Exams';
     final text = title.toLowerCase();
     if (text.contains('tma')) return 'TMAs';
     if (text.contains('result')) return 'Results';
@@ -53,7 +67,27 @@ class PublishedUpdates extends ChangeNotifier {
   }
 
   final ApiClient api;
-  static const homeSources = [PostSource.news, PostSource.blog];
+  static const homeSources = [
+    PostSource.news,
+    PostSource.blog,
+    PostSource.announcements,
+    PostSource.exams,
+  ];
+
+  static List<PostSource> feedSources(PostSource? source) => switch (source) {
+    null => homeSources,
+    PostSource.exams => [PostSource.exams, PostSource.news, PostSource.blog],
+    _ => [source],
+  };
+
+  List<PublishedPost> feedPosts(PostSource? section) {
+    final entries = posts(feedSources(section));
+    return switch (section) {
+      PostSource.news => entries.where((post) => !post.isExamPost).toList(),
+      PostSource.exams => entries.where((post) => post.isExamPost).toList(),
+      _ => entries,
+    };
+  }
 
   final _posts = <PostSource, List<PublishedPost>>{};
   final _requests = <PostSource, Future<void>>{};
@@ -107,25 +141,28 @@ class PublishedUpdates extends ChangeNotifier {
       }
       final sourceOrder = a.source.index.compareTo(b.source.index);
       if (sourceOrder != 0) return sourceOrder;
-      return (int.tryParse('${b.data['id']}') ?? 0)
-          .compareTo(int.tryParse('${a.data['id']}') ?? 0);
+      return (int.tryParse('${b.data['id']}') ?? 0).compareTo(
+        int.tryParse('${a.data['id']}') ?? 0,
+      );
     });
     return items;
   }
 
   bool loading(Iterable<PostSource> sources) => sources.any(
-        (source) =>
-            !_posts.containsKey(source) && _requests.containsKey(source),
-      );
+    (source) => !_posts.containsKey(source) && _requests.containsKey(source),
+  );
   bool failed(Iterable<PostSource> sources) => sources.any(_failed.contains);
 
-  Future<void> refresh(
-      [Iterable<PostSource> sources = PostSource.values]) async {
+  Future<void> refresh([
+    Iterable<PostSource> sources = PostSource.values,
+  ]) async {
     if (_disposed) return;
     final requests = [
       for (final source in sources)
         _requests.putIfAbsent(
-            source, () => Future.microtask(() => _refreshSource(source))),
+          source,
+          () => Future.microtask(() => _refreshSource(source)),
+        ),
     ];
     _notify();
     await Future.wait(requests);

@@ -46,9 +46,10 @@ class DashboardHeader extends StatelessWidget {
                         child: Row(
                           children: [
                             Image.asset(
-                              '${dashboardAssets}emblem.webp',
-                              width: 32,
+                              'assets/images/noun_update_logo.png',
+                              width: 42,
                               height: 37,
+                              fit: BoxFit.contain,
                               excludeFromSemantics: true,
                             ),
                             const SizedBox(width: 6),
@@ -223,18 +224,17 @@ class DashboardShortcut extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 5),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  fontSize: 10.2,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0,
-                  height: 1.12,
-                  color: color.onSurface,
-                ),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                fontSize: 10.2,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0,
+                height: 1.12,
+                color: color.onSurface,
               ),
             ),
           ],
@@ -317,7 +317,8 @@ class AcademicDashboard extends StatelessWidget {
   const AcademicDashboard({
     super.key,
     required this.avatar,
-    required this.announcements,
+    required this.statusShortcut,
+    required this.quoteDashboard,
     required this.greeting,
     required this.studentDetails,
     required this.courseCount,
@@ -335,7 +336,7 @@ class AcademicDashboard extends StatelessWidget {
     this.notice,
   });
 
-  final Widget avatar, announcements;
+  final Widget avatar, statusShortcut, quoteDashboard;
   final String greeting, studentDetails;
   final int courseCount;
   final TimetableSnapshot? timetable;
@@ -421,37 +422,38 @@ class AcademicDashboard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: announcements),
                   Expanded(
                     child: DashboardShortcut(
-                      label: 'Exams',
-                      icon: Icons.assignment_outlined,
-                      image: 'exams.webp',
-                      onTap: () => onOpen('personalized-timetable'),
+                      label: 'Announcement Posts',
+                      icon: Icons.campaign_outlined,
+                      image: 'announcements.webp',
+                      onTap: () => onNews(PostSource.announcements),
                     ),
                   ),
                   Expanded(
                     child: DashboardShortcut(
-                      label: 'Reminder',
+                      label: 'Exam Posts',
+                      icon: Icons.assignment_outlined,
+                      image: 'exams.webp',
+                      onTap: () => onNews(PostSource.exams),
+                    ),
+                  ),
+                  Expanded(
+                    child: DashboardShortcut(
+                      label: 'Reminders',
                       icon: Icons.calendar_month_outlined,
                       onTap: onReminders,
                     ),
                   ),
                   Expanded(
                     child: DashboardShortcut(
-                      label: 'News',
+                      label: 'General News',
                       icon: Icons.newspaper_outlined,
                       image: 'news.webp',
                       onTap: () => onNews(PostSource.news),
                     ),
                   ),
-                  Expanded(
-                    child: DashboardShortcut(
-                      label: 'Updates',
-                      icon: Icons.sync_rounded,
-                      onTap: () => onNews(null),
-                    ),
-                  ),
+                  Expanded(child: statusShortcut),
                 ],
               ),
               const SizedBox(height: 9),
@@ -547,10 +549,12 @@ class AcademicDashboard extends StatelessWidget {
                   ),
               const SizedBox(height: 2),
               _SectionHeading(
-                title: 'Latest News',
+                title: 'General News',
                 onTap: () => onNews(PostSource.news),
               ),
               _LatestNews(updates: news, onRead: onRead),
+              const SizedBox(height: 15),
+              quoteDashboard,
             ],
           ),
         ),
@@ -1019,7 +1023,7 @@ class _LatestNews extends StatelessWidget {
     listenable: updates,
     builder: (context, _) {
       const sources = [PostSource.news];
-      final posts = updates.posts(sources).take(2).toList();
+      final posts = updates.feedPosts(PostSource.news).take(2).toList();
       if (posts.isEmpty) {
         if (updates.loading(sources))
           return const LinearProgressIndicator(minHeight: 2);

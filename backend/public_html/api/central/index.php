@@ -72,6 +72,19 @@ try {
         if ($token === '') throw new RuntimeException('Central session was not issued.');
         response(['data'=>['access_token'=>$token,'refresh_token'=>'','identity'=>'central']]);
     }
+    if ($method==='GET' && preg_match('#^/posts/(announcements|exams)(?:/([1-9][0-9]{0,9}))?$#D', $route, $post)) {
+        require_once $root.'/nu-mobile/editorial.php';
+        $site = rtrim(getenv('NU_SITE_URL') ?: 'https://nounupdate.com', '/');
+        $page = is_string($_GET['page'] ?? null) ? (int)$_GET['page'] : 1;
+        try {
+            $content = (new NuMobileEditorial($pdo, $site))->read($post[1], $page, isset($post[2]) ? (int)$post[2] : null);
+        } catch (PDOException $e) {
+            error_log('[MOBILE EDITORIAL] Published posts unavailable: '.$e->getCode());
+            failure(503, 'POSTS_UNAVAILABLE', 'These published posts are temporarily unavailable.');
+        }
+        if ($content === null) failure(404, 'POST_NOT_FOUND', 'This post is unavailable.');
+        response(['data' => $content]);
+    }
     if (str_starts_with($route,'/premium') || str_starts_with($route,'/motivation') || $route==='/profile/preferences') {
         require_once $root.'/nu-mobile/companion/service.php';
         $companion=new NuCompanion($pdo,null,static function() use($root): PDO {

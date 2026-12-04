@@ -151,28 +151,55 @@ class _BirthdayBannerState extends State<BirthdayBanner> with WidgetsBindingObse
 }
 
 class MotivationCard extends StatefulWidget {
-  const MotivationCard({super.key,required this.api,this.preview=false});final ApiClient api;final bool preview;
+  const MotivationCard({super.key,required this.api,this.preview=false,this.dashboard=false,this.refreshRevision=0});
+  final ApiClient api;
+  final bool preview,dashboard;
+  final int refreshRevision;
   @override State<MotivationCard> createState()=>_MotivationCardState();
 }
 class _MotivationCardState extends State<MotivationCard> with WidgetsBindingObserver {
   Timer? clock;String? loadedDay;
-  Map<String,dynamic>? quote;bool offline=false,saving=false;
+  Map<String,dynamic>? quote;bool offline=false,saving=false,loading=false,loadFailed=false;
+  int _request=0;
   String get today=>DateTime.now().toUtc().add(const Duration(hours:1)).toIso8601String().substring(0,10);
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);load();clock=Timer.periodic(const Duration(minutes:1),(_){if(loadedDay!=today)load();});}
+  @override void didUpdateWidget(covariant MotivationCard oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(widget.refreshRevision!=oldWidget.refreshRevision)load();
+  }
   @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed&&loadedDay!=today)load();}
   @override void dispose(){clock?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
   Future<void> load()async{
+    final request=++_request;
     loadedDay=today;
-    if(mounted)setState((){if(quote?['date']!=today)quote=null;offline=false;});
-    final prefs=await SharedPreferences.getInstance();
+    if(mounted)setState((){if(quote?['date']!=today)quote=null;offline=false;loading=true;loadFailed=false;});
+    SharedPreferences? prefs;
     try{
+      if(!widget.preview){
+        try{prefs=await SharedPreferences.getInstance();}catch(_){/* The quote can still load without device storage. */}
+      }
       final r=unpack(await widget.api.getJson('/motivation/today'));
       final q=r['quote']==null?null:Map<String,dynamic>.from(r['quote'] as Map);
-      if(!widget.preview){if(q==null){await prefs.remove('nu-daily-motivation');}else{await prefs.setString('nu-daily-motivation',jsonEncode(q));}}
-      if(mounted)setState(()=>quote=q);
+      if(!mounted||request!=_request)return;
+      setState(()=>quote=q);
+      if(prefs!=null){
+        try{
+          if(q==null){await prefs.remove('nu-daily-motivation');}
+          else{await prefs.setString('nu-daily-motivation',jsonEncode(q));}
+        }catch(_){/* Keep the quote available for this session. */}
+      }
     }catch(_){
-      if(widget.preview)return;
-      try{final q=jsonDecode(prefs.getString('nu-daily-motivation')??'null');if(q is Map&&q['date']==today&&mounted)setState((){quote=Map<String,dynamic>.from(q);offline=true;});}catch(_){/* Discard damaged cache. */}
+      if(!mounted||request!=_request||widget.preview)return;
+      try{
+        final q=jsonDecode(prefs?.getString('nu-daily-motivation')??'null');
+        if(q is Map&&q['date']==today){
+          setState((){quote=Map<String,dynamic>.from(q);offline=true;});
+          return;
+        }
+      }catch(_){/* Discard damaged cache. */}
+      setState((){loadFailed=true;offline=quote!=null;});
+    }finally{
+      if(mounted&&request==_request)setState(()=>loading=false);
     }
   }
   void shareQuote(Map<String,dynamic> q)=>pushNu(context,BrandedShareCard(title:'Today’s motivation',message:'${q['quote']}',author:'${q['author']}'));
@@ -183,8 +210,45 @@ class _MotivationCardState extends State<MotivationCard> with WidgetsBindingObse
     catch(e){if(mounted)nuMessage(context,e);}
     finally{if(mounted)setState(()=>saving=false);}
   }
+  Widget _dashboardQuote(Map<String,dynamic>? q){
+    final theme=Theme.of(context);
+    return GlassSurface(
+      padding:const EdgeInsets.fromLTRB(12,8,8,12),
+      radius:14,
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          Icon(Icons.format_quote_rounded,color:theme.colorScheme.primary,size:22),
+          const SizedBox(width:6),
+          Expanded(child:Text('Quote of the Day',style:theme.textTheme.titleMedium)),
+          if(q!=null)PopupMenuButton<String>(
+            tooltip:'Quote actions',
+            onSelected:(action){if(action=='share'){shareQuote(q);}else if(!saving){saveQuote(q);}},
+            itemBuilder:(_)=>[
+              const PopupMenuItem(value:'share',child:Text('Share Quote')),
+              PopupMenuItem(value:'save',enabled:!saving,child:const Text('Save Quote')),
+            ],
+          ),
+        ]),
+        if(q!=null)...[
+          const SizedBox(height:3),
+          Text('“${q['quote']}”',style:theme.textTheme.bodyLarge?.copyWith(fontFamily:'NUReading',height:1.35)),
+          const SizedBox(height:5),
+          Text('${q['author']}',style:theme.textTheme.labelMedium?.copyWith(color:theme.colorScheme.primary)),
+          if(offline)const Text('Saved for today · Offline',style:TextStyle(fontSize:11)),
+        ]else if(loading)
+          const LinearProgressIndicator(minHeight:2)
+        else if(loadFailed)
+          Row(children:[const Expanded(child:Text('Today’s quote could not load.')),
+            TextButton(onPressed:load,child:const Text('Retry'))])
+        else
+          const Padding(padding:EdgeInsets.only(top:4),child:Text('No quote published for today.')),
+      ]),
+    );
+  }
   @override Widget build(BuildContext context){
-    final q=quote;if(q==null||q['date']!=today)return const SizedBox.shrink();
+    final q=quote?['date']==today?quote:null;
+    if(widget.dashboard)return _dashboardQuote(q);
+    if(q==null)return const SizedBox.shrink();
     final editorial=SkinTokens.of(context).skin==AppSkin.elegantEditorial;
     if(SkinTokens.of(context).skin==AppSkin.boldPremium)return SkinQuotePanel(child:Column(children:[
       Text('“${q['quote']}”',textAlign:TextAlign.center,style:const TextStyle(fontFamily:'NUReading',fontSize:17,fontStyle:FontStyle.italic,height:1.25,fontWeight:FontWeight.w600)),

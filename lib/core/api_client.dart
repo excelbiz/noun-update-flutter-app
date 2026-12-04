@@ -128,6 +128,7 @@ class ApiClient {
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
+      ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
       ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
   }
@@ -399,7 +400,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.14',
+      'X-App-Version': '0.10.15',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

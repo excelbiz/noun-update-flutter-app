@@ -49,6 +49,7 @@ import 'appearance_settings.dart';
 import 'student_workspace.dart';
 import 'published_article.dart';
 import 'scholar_study.dart';
+import 'basic_reminders.dart';
 
 export 'published_article.dart' show ArticlePage;
 
@@ -101,6 +102,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  late Future<Map<String,dynamic>> _dashboardCalendar=_loadDashboardCalendar();
  late final PublishedUpdates _published;
  Future<List<WebsiteStatus>>? _statusFeed;
+ int _dashboardQuoteRefresh=0;
  Future<void> _refreshStatusUpdates({bool rebuild=true}) async {
   if(widget.preview)return;
   final next=api.getWebsiteStatuses();
@@ -207,6 +209,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    _startNotificationPoll();
    _refreshNotifications();
    unawaited(_refreshStatusUpdates());
+   setState(()=>_dashboardQuoteRefresh++);
    if(profile!=null)_loadAccount();
   }else{
    _notificationPoll?.cancel();
@@ -531,19 +534,27 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
   }
  }
- Widget _dashboardAnnouncements(){
+ Widget _dashboardStatus(){
   Widget shortcut(VoidCallback onTap,bool unread)=>DashboardShortcut(
-   label:'Announcements',icon:Icons.campaign_outlined,image:'announcements.webp',unread:unread,onTap:onTap,
+   label:'Status Views',icon:Icons.donut_large_rounded,unread:unread,onTap:onTap,
   );
+  void openStatus()=>pushNu(context,StatusFeedPage(api:api,initial:_statusFeed));
   final feed=_statusFeed;
-  return feed==null?shortcut(()=>_showUpdates(),false):StatusUpdates(
+  return feed==null?shortcut(openStatus,false):StatusUpdates(
    feed:feed,refresh:()=>unawaited(_refreshStatusUpdates()),
-   launcher:shortcut,onEmpty:()=>_showUpdates(),
+   launcher:shortcut,onEmpty:openStatus,
   );
  }
+ void _openReminders()=>pushNu(context,BasicReminders(
+  scope:workspace.scope,calendar:_dashboardCalendar,
+  nextExam:dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull,
+  loadCalendar:_loadDashboardCalendar,
+  onCalendar:()=>_service({'id':'calendar','label':'Academic Calendar'}),
+  onTimetable:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
+ ));
  Future<void> _refreshDashboard() async {
   final calendar=_loadDashboardCalendar();
-  setState((){_dashboardCalendar=calendar;});
+  setState((){_dashboardCalendar=calendar;_dashboardQuoteRefresh++;});
   await Future.wait([
    _published.refresh(),_loadAccount(),_refreshStatusUpdates(),
    calendar.then<void>((_) {},onError:(Object _,StackTrace __) {}),
@@ -564,12 +575,14 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     )),
    ],
   )),
-  announcements:_dashboardAnnouncements(),
+  statusShortcut:_dashboardStatus(),
+  quoteDashboard:MotivationCard(api:api,preview:widget.preview,dashboard:true,
+    refreshRevision:_dashboardQuoteRefresh),
   greeting:_dashboardGreeting,studentDetails:_dashboardStudentDetails,
   courseCount:workspace.courses.length,timetable:timetable,calendar:_dashboardCalendar,
   news:_published,bottomInset:dockInset,onRefresh:_refreshDashboard,
   onOpen:_dashboardAction,onRead:_openStory,onNews:_showUpdates,
-  onReminders:()=>_openNotifications(reminders:true),
+  onReminders:_openReminders,
   timetableLoading:timetableLoading,timetableUnavailable:timetableError!=null,
   notice:Column(children:[
    WorkspaceConflictNotice(workspace:workspace),
@@ -587,8 +600,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  Widget _publishedFeed({bool withFilters=false,double dockInset=0})=>ListenableBuilder(listenable:_published,builder:(context,_){
   final source=withFilters?_updatesSource:null;
-  final sources=source==null?PublishedUpdates.homeSources:[source];
-  final posts=_published.posts(sources);
+  final sources=PublishedUpdates.feedSources(source);
+  final posts=_published.feedPosts(source);
   return RefreshIndicator(
    onRefresh:()=>_published.refresh(sources),
    child:ListView.builder(
@@ -599,7 +612,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     itemBuilder:(context,index){
      if(index==0)return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       if(withFilters)...[
-       const NuTitle('News & posts'),
+       if(!_glass)NuTitle(source?.label??'News & posts'),
        Wrap(spacing:7,runSpacing:5,children:[
         for(final option in <PostSource?>[null,...PostSource.values])ChoiceChip(
          showCheckmark:false,label:Text(option?.label??'Latest'),selected:option==source,
@@ -615,7 +628,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      return Padding(padding:const EdgeInsets.only(bottom:12),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
        PublishedStoryCard(post:post,featured:index==1,onTap:()=>_openStory(post)),
-       if(withFilters&&index==4&&!widget.preview)NewsBannerAd(api:api,accountId:profile?['id']?.toString()),
+       if(withFilters&&(source==null||source==PostSource.news)&&index==4&&!widget.preview)NewsBannerAd(api:api,accountId:profile?['id']?.toString()),
       ]));
     },
    ),
@@ -713,13 +726,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(compact&&SkinTokens.of(context).skin==AppSkin.elegantEditorial){final r=rows.first;return EditorialPanel(onTap:()=>pushNu(context,ArticlePage(api:api,item:r)),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[const Icon(Icons.campaign_rounded,color:editorialRed,size:31),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Latest Update',style:editorialText(context,size:13,weight:FontWeight.w700)),const SizedBox(height:5),Text('${r['title']}',maxLines:2,overflow:TextOverflow.ellipsis,style:editorialText(context,size:13)),const SizedBox(height:5),Text('Check the latest published notice.',style:editorialText(context,size:10))])),const Icon(Icons.chevron_right,color:editorialRed)]));}
   return Column(children:[for(final r in compact?rows.take(3):rows)NuPanel(padding:0,child:ListTile(contentPadding:const EdgeInsets.all(14),leading:const GlossIcon(Icons.campaign_rounded,size:44),title:Text('${r['title']}',maxLines:3,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:14)),subtitle:Text('${r['published_at']}',style:const TextStyle(fontSize:11)),onTap:()=>pushNu(context,ArticlePage(api:api,item:r))))]);
  });
- Widget _notifications({bool reminders=false})=>NativeNotifications(api:api,userId:profile?['id']?.toString(),
-  updates:_published,onArticle:_openArticle,initialFilter:reminders?'Exams':'All');
- Future<void> _openNotifications({bool reminders=false})async{
+ Widget _notifications()=>NativeNotifications(api:api,userId:profile?['id']?.toString(),
+  updates:_published,onArticle:_openArticle);
+ Future<void> _openNotifications()async{
   _refreshNotifications();
   if(_inboxOpen)return;
   _inboxOpen=true;
-  try{await pushNu(context,NuPage(title:reminders?'Reminders':'Notifications',child:_notifications(reminders:reminders)));}
+  try{await pushNu(context,NuPage(title:'Notifications',child:_notifications()));}
   finally{_inboxOpen=false;}
  }
  Widget _standardProfile()=>ListView(key:const PageStorageKey('profile'),padding:const EdgeInsets.all(20),children:[const NuTitle('Profile',subtitle:'Your student life, organised.'),NuPanel(padding:0,child:Column(children:[_row('Student details',workspace.details['Programme']??'Programme, level, centre and semester',Icons.badge_outlined,_setup),_row('My Courses','${workspace.courses.length} registered courses',Icons.school_outlined,_courses)])),
@@ -846,7 +859,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   ):AppBar(
    leading:IconButton(tooltip:'Back to Home',onPressed:()=>setState(()=>tab=0),
     icon:const Icon(Icons.chevron_left_rounded,size:28),color:Theme.of(context).colorScheme.primary),
-   title:Text(switch(tab){1=>'Study',2=>'Tools',3=>'Updates',6=>'Scholar AI',7=>'Academic Calendar',_=>'My Account'}),
+   title:Text(switch(tab){1=>'Study',2=>'Tools',3=>_updatesSource?.label??'News & posts',6=>'Scholar AI',7=>'Academic Calendar',_=>'My Account'}),
    actions:[
     if(tab==1)IconButton(tooltip:'Search tools',onPressed:()=>_dashboardAction('search'),icon:const Icon(Icons.search)),
     NotificationBell(updates:_published,onTap:_openNotifications),

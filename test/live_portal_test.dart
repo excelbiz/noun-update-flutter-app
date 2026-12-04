@@ -88,7 +88,7 @@ class ServiceBundle extends CachingAssetBundle {
 
 class IllustratedFeedApi extends DirectoryApi {
   IllustratedFeedApi(List<dynamic> services) : super(services, signedIn: true);
-  bool hasNewPost = false, offline = false;
+  bool hasNewPost = false, offline = false, hasStatus = true;
   int newsRequests = 0;
   late final Uint8List avatar;
   static const campus = 'https://nounupdate.com/latestnews_images/campus.webp';
@@ -96,8 +96,8 @@ class IllustratedFeedApi extends DirectoryApi {
   final now = DateTime.now();
 
   @override
-  Future<List<WebsiteStatus>> getWebsiteStatuses() async => const [
-    WebsiteStatus(id: 'notice-1', title: 'NOUN Update',
+  Future<List<WebsiteStatus>> getWebsiteStatuses() async => [
+    if (hasStatus) const WebsiteStatus(id: 'notice-1', title: 'NOUN Update',
       caption: 'Revision support is live', postedAt: '', kind: StatusMedia.text),
   ];
 
@@ -118,6 +118,9 @@ class IllustratedFeedApi extends DirectoryApi {
       {'title': 'Semester examinations', 'category': 'Examinations',
         'start_at': now.subtract(const Duration(days: 10)).toIso8601String(),
         'end_at': now.add(const Duration(days: 25)).toIso8601String()},
+      {'title': 'Course registration', 'category': 'Registration',
+        'start_at': now.subtract(const Duration(days: 2)).toIso8601String(),
+        'end_at': now.add(const Duration(days: 3)).toIso8601String()},
     ]}};
     if (path.startsWith('/timetable?')) return {'data': {
       'current_period': period.sessionKey,
@@ -138,6 +141,24 @@ class IllustratedFeedApi extends DirectoryApi {
       'excerpt': 'Confirm your timetable and get your study materials ready for the week ahead.',
       'published_at': '2026-11-28 10:30:00', 'image_url': campus,
     };
+    final announcement = {
+      'id': 451, 'category': 'announcements', 'title': 'New library hours',
+      'excerpt': 'The library opens at 8 am.',
+      'published_at': now.toUtc().toIso8601String(),
+    };
+    final exam = {
+      'id': 452, 'category': 'exams', 'title': 'New examination instructions',
+      'published_at': now.toUtc().toIso8601String(),
+    };
+    if (path == '/posts/announcements') return {'data': {'items': [announcement]}};
+    if (path == '/posts/announcements/451') {
+      return {'data': {...announcement, 'content_text': 'Bring your student ID.'}};
+    }
+    if (path == '/posts/exams') return {'data': {'items': [exam]}};
+    if (path == '/motivation/today') return {'data': {'quote': {
+      'id': 20, 'quote': 'Progress grows with practice.', 'author': 'NOUN Update',
+      'date': DateTime.now().toUtc().add(const Duration(hours: 1)).toIso8601String().substring(0,10),
+    }}};
     if (path == '/posts/news') {
       newsRequests++;
       if (offline) throw const ApiException('Connection interrupted');
@@ -494,8 +515,10 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets('Academic Home shows live news, announcements and unread updates', (tester) async {
-    SharedPreferences.setMockInitialValues({'nu-read-notices-12': ['news:31']});
+  testWidgets('Academic Home connects status, editorial posts, reminders and the daily quote', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'nu-read-notices-12': ['news:31', 'announcements:451', 'exams:452'],
+    });
     FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
     await Appearance.instance.load();
     await Appearance.instance.change(mode: ThemeMode.light);
@@ -523,6 +546,11 @@ void main() {
       )));
       await tester.pumpAndSettle();
       final bell = find.byTooltip('Notifications');
+      Finder shortcut(String label) => find.descendant(of: find.byType(DashboardShortcut), matching: find.text(label));
+      Future<void> closeFeed() async {
+        await tester.tap(find.byTooltip('Back to Home'));
+        await tester.pumpAndSettle();
+      }
       Finder badge(int count) => find.byWidgetPredicate((widget) =>
         widget is Semantics && widget.properties.value == '$count unread updates');
       final avatar = find.byTooltip('Open My Account');
@@ -532,7 +560,10 @@ void main() {
         (widget) => widget is Image && widget.image is MemoryImage,
       )), findsOneWidget);
       final story = find.text('What to check before exam week');
+      final general = find.text('TMA submission dates for 300 level');
       expect(find.byType(AcademicDashboard), findsOneWidget);
+      expect(find.byWidgetPredicate((widget) => widget is Image && widget.image is AssetImage &&
+        (widget.image as AssetImage).assetName == 'assets/images/noun_update_logo.png'), findsOneWidget);
       expect(find.text('₦4,850.00'), findsOneWidget);
       expect(find.text('Academic Phase: Examination'), findsOneWidget);
       expect(find.text('E-Exam'), findsOneWidget);
@@ -549,19 +580,42 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byWidgetPredicate((widget) =>
         widget is RawImage && (widget.image?.width ?? 0) >= 180), findsAtLeastNWidgets(1));
-      expect(find.text('Latest News'), findsOneWidget);
+      expect(shortcut('General News'), findsOneWidget);
       await capture(tester, key, 'academic-dashboard-light');
       await Appearance.instance.change(mode: ThemeMode.dark);
       await tester.pumpAndSettle();
       await capture(tester, key, 'academic-dashboard-dark');
 
-      await tester.tap(find.text('Announcements'));
+      await tester.tap(shortcut('Status Views'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 430));
       expect(find.byType(StatusViewer), findsOneWidget);
       expect(find.text('Revision support is live'), findsOneWidget);
       await tester.tap(find.byTooltip('Close status'));
       await tester.pumpAndSettle();
+
+      await tester.tap(shortcut('Announcement Posts'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Announcement Posts'), findsOneWidget);
+      expect(find.text('New examination instructions'), findsNothing);
+      await tester.tap(find.text('New library hours'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bring your student ID.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await closeFeed();
+
+      await tester.tap(shortcut('General News'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'General News'), findsOneWidget);
+      expect(general, findsOneWidget);
+      expect(story, findsNothing);
+      await closeFeed();
+
+      await tester.tap(shortcut('Exam Posts'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Exam Posts'), findsOneWidget);
+      expect(find.text('New examination instructions'), findsOneWidget);
       await tester.scrollUntilVisible(story, 120, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       await tester.tap(story.hitTestable());
@@ -570,7 +624,31 @@ void main() {
       expect(find.text('Make a short revision plan and check your timetable.'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
+      await closeFeed();
       expect(badge(1), findsOneWidget);
+
+      await tester.tap(shortcut('Reminders'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Reminders'), findsOneWidget);
+      expect(find.text('Next exam · CHM310'), findsOneWidget);
+      expect(find.text('Course registration closes'), findsOneWidget);
+      await tester.tap(find.text('Add reminder'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'Review test notes');
+      await tester.tap(find.text('Save reminder'));
+      await tester.pumpAndSettle();
+      expect(find.text('Review test notes'), findsOneWidget);
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Completed ·'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(shortcut('Reminders'));
+      await tester.pumpAndSettle();
+      expect(find.text('Review test notes'), findsOneWidget);
+      expect(find.textContaining('Completed ·'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
       await tester.tap(bell);
       await tester.pumpAndSettle();
@@ -582,10 +660,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
       expect((await SharedPreferences.getInstance()).getStringList('nu-read-notices-12'),
-        unorderedEquals(['news:31', 'news:32', 'blog:41']));
+        unorderedEquals(['news:31', 'news:32', 'blog:41', 'announcements:451', 'exams:452']));
 
       api.offline = true;
       api.hasNewPost = true;
+      api.hasStatus = false;
       final requests = api.newsRequests;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump(const Duration(seconds: 61));
@@ -593,9 +672,17 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(badge(1), findsOneWidget);
+      await tester.tap(shortcut('Status Views'));
+      await tester.pumpAndSettle();
+      expect(find.text('No active status updates'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       // A failed fetch does not discard the cached news.
-      await tester.scrollUntilVisible(story, 130, scrollable: find.byType(Scrollable).first);
-      expect(story, findsOneWidget);
+      await tester.scrollUntilVisible(general, 130, scrollable: find.byType(Scrollable).first);
+      expect(general, findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Quote of the Day'), 130, scrollable: find.byType(Scrollable).first);
+      expect(find.text('“Progress grows with practice.”'), findsOneWidget);
+      expect(find.byTooltip('Quote actions'), findsOneWidget);
 
       api.offline = false;
       final resumedRequests = api.newsRequests;
@@ -606,8 +693,8 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 1.65;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(story, 130, scrollable: find.byType(Scrollable).first);
-      expect(story, findsOneWidget);
+      await tester.scrollUntilVisible(general, 130, scrollable: find.byType(Scrollable).first);
+      expect(general, findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
