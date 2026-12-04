@@ -1,6 +1,6 @@
 import '../widgets/glass_components.dart';
 import '../widgets/glass_dock.dart';
-import '../widgets/home_news_carousel.dart';
+import '../widgets/academic_dashboard.dart';
 import '../widgets/news_banner_ad.dart';
 import '../widgets/status_updates.dart';
 import 'dart:async';
@@ -48,6 +48,7 @@ import 'native_saved_resources.dart';
 import 'appearance_settings.dart';
 import 'student_workspace.dart';
 import 'published_article.dart';
+import 'scholar_study.dart';
 
 export 'published_article.dart' show ArticlePage;
 
@@ -75,7 +76,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Object? timetableError;
  bool timetableLoading=false;
  int _timetableLoad=0;
- Future<void> _workspace(String scope,{Map<String,dynamic>? bootstrapRemote})async{final request=++_workspaceLoad,generation=api.sessionGeneration;final next=StudentWorkspace(scope,api:api);await next.load(bootstrapRemote:bootstrapRemote);if(mounted&&request==_workspaceLoad&&generation==api.sessionGeneration){setState(()=>workspace=next);await _refreshTimetable();}}
+ Future<void> _workspace(String scope,{Map<String,dynamic>? bootstrapRemote})async{final request=++_workspaceLoad,generation=api.sessionGeneration;final next=StudentWorkspace(scope,api:api);await next.load(bootstrapRemote:bootstrapRemote);if(mounted&&request==_workspaceLoad&&generation==api.sessionGeneration){setState((){
+  if(workspace.scope!=next.scope){timetable=null;timetableError=null;timetableLoading=false;}
+  workspace=next;
+ });await _refreshTimetable();}}
  void _courses()=>pushNu(context,MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label}))).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
  void _setup()=>pushNu(context,StudentSetup(workspace:workspace)).then((_) {if(mounted)setState((){});});
  void _saved()=>pushNu(context,NativeSavedResourcesPage(api:api,userId:profile?['id']?.toString(),onOpen:(item){
@@ -94,6 +98,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  int tab=0;bool busy=false,walletFundingAvailable=false;String search='';
  String? accountError,pendingReference;
  late Future<Map<String,dynamic>> feed=_feed();
+ late Future<Map<String,dynamic>> _dashboardCalendar=_loadDashboardCalendar();
  late final PublishedUpdates _published;
  Future<List<WebsiteStatus>>? _statusFeed;
  Future<void> _refreshStatusUpdates({bool rebuild=true}) async {
@@ -127,8 +132,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     workspace.courses=List<String>.from(sample['courses'] as List? ?? []);
     profile=sample['profile'] as Map<String,dynamic>?;
     wallet=sample['wallet'] as Map<String,dynamic>?;
+    final academic=sample['timetable'];
     final exam=sample['next_exam'];
-    if(exam is Map)timetable=TimetableSnapshot(currentPeriod:'sample',sourcePeriod:'sample',periodMismatch:false,items:[],missingCourses:[],nextExam:TimetableEntry.fromJson(Map<String,dynamic>.from(exam)));
+    if(academic is Map)timetable=TimetableSnapshot.fromJson(Map<String,dynamic>.from(academic));
+    else if(exam is Map)timetable=TimetableSnapshot(currentPeriod:'sample',sourcePeriod:'sample',periodMismatch:false,items:[],missingCourses:[],nextExam:TimetableEntry.fromJson(Map<String,dynamic>.from(exam)));
    }
   }
   _published=PublishedUpdates(api:api,userId:profile?['id']?.toString());
@@ -206,6 +213,14 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
  }
  Future<Map<String,dynamic>> _feed()=>api.getJson('/posts/news').then(unpack);
+ Future<Map<String,dynamic>> _loadDashboardCalendar(){
+  final sample=widget.previewData?['calendar'];
+  if(sample is Map)return Future.value(Map<String,dynamic>.from(sample));
+  final request=api.getJson('/calendar').then(unpack);
+  // The calendar can finish after navigating away from Home.
+  unawaited(request.then<void>((_) {},onError:(Object _,StackTrace __) {}));
+  return request;
+ }
  Future<void> _refreshTimetable()async{
   if(widget.preview)return;
   final request=++_timetableLoad,targetWorkspace=workspace;
@@ -344,12 +359,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.calendar=>NativeCalendar(api),StudentRoute.fees=>NativeFees(api),
    StudentRoute.pastQuestions=>NativePastQuestions(api:api,courses:List<String>.from(workspace.courses)),
    StudentRoute.tmaArchive=>NativePastQuestions(api:api,kind:ArchiveKind.tma,
-    courses:List<String>.from(workspace.courses),onSolver:(code)=>pushNu(context,NativeTmaSolver(
-     api:api,signedIn:profile!=null,course:code,onSignIn:_signInForStudy,
-     onAnswer:()=>unawaited(_loadAccount()),onWallet:(){
-      _openWallet();
-      unawaited(_loadAccount());
-     }))),
+    courses:List<String>.from(workspace.courses),onSolver:(code)=>pushNu(context,_tmaSolver(code))),
+   StudentRoute.tmaSolver=>_tmaSolver(),
+   StudentRoute.result=>ResultCheck(updates:_published,onRead:_openStory,
+    onCgpa:()=>pushNu(context,const NativeCgpa())),
 
    StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses,
@@ -361,6 +374,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   };
   pushNu(context,page).then((_)async{if(!mounted)return;await _loadAccount();await _refreshTimetable();});
  }
+ NativeTmaSolver _tmaSolver([String code=''])=>NativeTmaSolver(
+  api:api,signedIn:profile!=null,course:code,onSignIn:_signInForStudy,
+  onAnswer:()=>unawaited(_loadAccount()),
+  onWallet:(){_openWallet();unawaited(_loadAccount());},
+ );
  Widget _grid(List<Map<String,dynamic>> entries,{bool compact=false})=>LayoutBuilder(builder:(context,box){
   final scale=MediaQuery.textScalerOf(context).scale(14)/14;
   final columns=compact?(_glass?(scale>=1.35?2:3):box.maxWidth>=350&&scale<1.3?5:4):(box.maxWidth>=330&&scale<1.3?3:2);
@@ -494,67 +512,70 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     ],
    ]);
  });
- Widget _glassHome(double dockInset){
-  const shortcuts=[
-    ('mock','Mock e-Exam'),('courses','Course Materials'),('past-questions','Past Questions'),
-    ('exam-summary','Exam Summary'),('personalized-timetable','Timetable'),('study-hub','Study Hub'),
-    ('calendar','Academic Calendar'),('project-seminar','Hire a Writer'),
-  ];
-  final enabled={for(final row in services)row['id']:row};
-  return RefreshIndicator(onRefresh:()async{
-    await Future.wait([_published.refresh(),_loadAccount(),_refreshStatusUpdates()]);
-    await _refreshTimetable();
-   },
-   child:ListView(key:const PageStorageKey('glass-home'),physics:const AlwaysScrollableScrollPhysics(),
-     padding:EdgeInsets.only(bottom:20+dockInset),children:[
-    _homeStories(),
-    Padding(padding:const EdgeInsets.fromLTRB(13,7,13,0),child:Column(
-     crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    _statusUpdates(),
-    WorkspaceConflictNotice(workspace:workspace),
-    BirthdayBanner(name:'${profile?['name']??'Student'}'),
-    const GlassHero(title:'Prepare Smarter\nfor your POP & E-Exam',
-      subtitle:'Materials · Summaries · Mock · Past Questions',artwork:BookStackArt(),compact:true),
-    const SizedBox(height:8),
-    _grid([for(final item in shortcuts)
-      if(enabled.containsKey(item.$1)||studentRoute(item.$1)!=null)
-        {...?enabled[item.$1],'id':item.$1,'label':item.$2}],compact:true),
-    const SizedBox(height:12),
-    GlassRow(icon:Icons.edit_note_rounded,title:popTitle,subtitle:'Written practice for POP courses',
-      onTap:()=>_service({'id':'pop-practice','label':popTitle})),
-    GlassRow(icon:Icons.event_outlined,title:'Next timetable entry',subtitle:_nextExamSubtitle,
-      onTap:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'})),
-    GlassRow(icon:Icons.school_outlined,title:'My Courses',subtitle:'${workspace.courses.length} registered courses',onTap:_courses),
-    if(workspace.details.isEmpty)NuPanel(padding:0,child:_row('Set up your student details','Programme, level and study centre',Icons.badge_outlined,_setup)),
-    MotivationCard(api:api,preview:widget.preview),
-    ])),
-  ]));
- }
- Widget _homeStories()=>ListenableBuilder(listenable:_published,builder:(context,_){
-  const sources=PublishedUpdates.homeSources;
-  final latest=_published.posts(sources);
-  final highlights=latest.take(3).toList();
-  if(highlights.isNotEmpty&&highlights.every((post)=>post.source==highlights.first.source)){
-   final other=latest.where((post)=>post.source!=highlights.first.source).firstOrNull;
-   if(other!=null)highlights[highlights.length-1]=other;
-  }
+ String get _dashboardGreeting{
+  final name=(workspace.details['Name']??profile?['name']??'').toString().trim().split(RegExp(r'\s+')).first;
   final hour=DateTime.now().hour;
-  final firstName=(profile?['name']??workspace.details['Name']??'').toString().trim()
-    .split(RegExp(r'\s+')).first;
-  return HomeNewsCarousel(
-   greeting:hour<12?'Good Morning':hour<18?'Good Afternoon':'Good Evening',
-   firstName:firstName.isEmpty?null:firstName,
-   subtitle:_studentMeta.isEmpty?'Study · Prepare · Succeed at NOUN':_studentMeta,
-   posts:highlights,
-   onRead:_openStory,
-   onAll:_showUpdates,
-   empty:_published.loading(sources)
-    ?const Padding(padding:EdgeInsets.symmetric(vertical:18),child:LinearProgressIndicator(minHeight:2))
-    :_published.failed(sources)
-     ?AsyncError('News and posts could not load.',()=>_published.refresh(sources))
-     :const GlassSurface(padding:EdgeInsets.all(12),child:Text('No published stories yet.')),
+  final salutation=hour<12?'Good Morning':hour<18?'Good Afternoon':'Good Evening';
+  return '$salutation${name.isEmpty?'':', $name'}';
+ }
+ String get _dashboardStudentDetails{
+  final programme=workspace.details['Programme']??'';
+  final rawLevel=workspace.details['Level']??'';
+  final level=RegExp(r'^([1-9]00)(?:\s*(?:l|level))?$',caseSensitive:false).firstMatch(rawLevel);
+  return [programme,level==null?rawLevel:'${level[1]} Level'].where((value)=>value.trim().isNotEmpty).join('  •  ');
+ }
+ void _dashboardAction(String id){
+  switch(id){
+   case 'scholar-ai':setState(()=>tab=6);
+   case 'academic-calendar-tab':setState(()=>tab=7);
+   default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
+  }
+ }
+ Widget _dashboardAnnouncements(){
+  Widget shortcut(VoidCallback onTap,bool unread)=>DashboardShortcut(
+   label:'Announcements',icon:Icons.campaign_outlined,image:'announcements.webp',unread:unread,onTap:onTap,
   );
- });
+  final feed=_statusFeed;
+  return feed==null?shortcut(()=>_showUpdates(),false):StatusUpdates(
+   feed:feed,refresh:()=>unawaited(_refreshStatusUpdates()),
+   launcher:shortcut,onEmpty:()=>_showUpdates(),
+  );
+ }
+ Future<void> _refreshDashboard() async {
+  final calendar=_loadDashboardCalendar();
+  setState((){_dashboardCalendar=calendar;});
+  await Future.wait([
+   _published.refresh(),_loadAccount(),_refreshStatusUpdates(),
+   calendar.then<void>((_) {},onError:(Object _,StackTrace __) {}),
+  ]);
+  if(mounted)await _refreshTimetable();
+ }
+ Widget _glassHome(double dockInset)=>AcademicDashboard(
+  avatar:Tooltip(message:'Open My Account',child:Stack(
+   clipBehavior:Clip.none,
+   children:[
+    AccountPhoto(photos:photos,name:profile==null?'':_studentName,size:46,
+     onTap:()=>setState(()=>tab=4)),
+    if(profile!=null)PositionedDirectional(end:0,bottom:1,child:Container(
+     width:12,height:12,
+     decoration:BoxDecoration(shape:BoxShape.circle,
+      color:Theme.of(context).colorScheme.primary,
+      border:Border.all(color:Theme.of(context).scaffoldBackgroundColor,width:1.6)),
+    )),
+   ],
+  )),
+  announcements:_dashboardAnnouncements(),
+  greeting:_dashboardGreeting,studentDetails:_dashboardStudentDetails,
+  courseCount:workspace.courses.length,timetable:timetable,calendar:_dashboardCalendar,
+  news:_published,bottomInset:dockInset,onRefresh:_refreshDashboard,
+  onOpen:_dashboardAction,onRead:_openStory,onNews:_showUpdates,
+  onReminders:()=>_openNotifications(reminders:true),
+  timetableLoading:timetableLoading,timetableUnavailable:timetableError!=null,
+  notice:Column(children:[
+   WorkspaceConflictNotice(workspace:workspace),
+   BirthdayBanner(name:'${profile?['name']??'Student'}'),
+  ]),
+ );
  void _openStory(PublishedPost post){
   unawaited(_published.markRead([post]));
   _openArticle(post.data);
@@ -637,6 +658,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
       photoAsset:'assets/images/skins/glass-student.webp'),
     const SizedBox(height:10),
     GlassRow(icon:Icons.menu_book_outlined,title:'My Courses',subtitle:'Your workspace and registered courses',onTap:_courses),
+    GlassRow(icon:Icons.grid_view_outlined,title:'All tools',onTap:()=>_dashboardAction('search')),
     const NuTitle('Study resources'),
     _grid(_studyServices,compact:true),
     const NuTitle('Your collection'),
@@ -691,13 +713,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(compact&&SkinTokens.of(context).skin==AppSkin.elegantEditorial){final r=rows.first;return EditorialPanel(onTap:()=>pushNu(context,ArticlePage(api:api,item:r)),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[const Icon(Icons.campaign_rounded,color:editorialRed,size:31),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Latest Update',style:editorialText(context,size:13,weight:FontWeight.w700)),const SizedBox(height:5),Text('${r['title']}',maxLines:2,overflow:TextOverflow.ellipsis,style:editorialText(context,size:13)),const SizedBox(height:5),Text('Check the latest published notice.',style:editorialText(context,size:10))])),const Icon(Icons.chevron_right,color:editorialRed)]));}
   return Column(children:[for(final r in compact?rows.take(3):rows)NuPanel(padding:0,child:ListTile(contentPadding:const EdgeInsets.all(14),leading:const GlossIcon(Icons.campaign_rounded,size:44),title:Text('${r['title']}',maxLines:3,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:14)),subtitle:Text('${r['published_at']}',style:const TextStyle(fontSize:11)),onTap:()=>pushNu(context,ArticlePage(api:api,item:r))))]);
  });
- Widget _notifications()=>NativeNotifications(api:api,userId:profile?['id']?.toString(),
-  updates:_published,onArticle:_openArticle);
- Future<void> _openNotifications()async{
+ Widget _notifications({bool reminders=false})=>NativeNotifications(api:api,userId:profile?['id']?.toString(),
+  updates:_published,onArticle:_openArticle,initialFilter:reminders?'Exams':'All');
+ Future<void> _openNotifications({bool reminders=false})async{
   _refreshNotifications();
   if(_inboxOpen)return;
   _inboxOpen=true;
-  try{await pushNu(context,NuPage(title:'Notifications',child:_notifications()));}
+  try{await pushNu(context,NuPage(title:reminders?'Reminders':'Notifications',child:_notifications(reminders:reminders)));}
   finally{_inboxOpen=false;}
  }
  Widget _standardProfile()=>ListView(key:const PageStorageKey('profile'),padding:const EdgeInsets.all(20),children:[const NuTitle('Profile',subtitle:'Your student life, organised.'),NuPanel(padding:0,child:Column(children:[_row('Student details',workspace.details['Programme']??'Programme, level, centre and semester',Icons.badge_outlined,_setup),_row('My Courses','${workspace.courses.length} registered courses',Icons.school_outlined,_courses)])),
@@ -814,24 +836,22 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Future<void> _fundDialog()async{await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Add funds'),content:TextField(controller:amount,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],decoration:const InputDecoration(labelText:'Amount (₦)')),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:(){Navigator.pop(c);_run(_fund);},child:const Text('Continue'))]));}
  @override Widget build(BuildContext context){
   final premium=SkinTokens.of(context).skin.isPremium;
-  final appBar=_glass?AppBar(
-   backgroundColor:tab==0?homeMastheadColor:null,
-   foregroundColor:tab==0?Colors.white:null,
-   titleTextStyle:tab==0?Theme.of(context).appBarTheme.titleTextStyle?.copyWith(color:Colors.white):null,
-   systemOverlayStyle:tab==0?Theme.of(context).appBarTheme.systemOverlayStyle?.copyWith(
-    statusBarIconBrightness:Brightness.light,statusBarBrightness:Brightness.dark):null,
-   leading:tab==0?IconButton(tooltip:'Open navigation menu',onPressed:()=>_scaffoldKey.currentState?.openDrawer(),icon:const Icon(Icons.menu_rounded)):
-     IconButton(tooltip:'Back to Home',onPressed:()=>setState(()=>tab=0),icon:const Icon(Icons.arrow_back_rounded)),
-   title:tab==0?const Row(mainAxisSize:MainAxisSize.min,children:[BrandLogo(size:29),SizedBox(width:7),Flexible(child:Text('NOUN Update',maxLines:1,overflow:TextOverflow.ellipsis))]):
-     Text(switch(tab){1=>'Study',2=>'Tools',3=>'Updates',_=>'My Account'}),
+  final appBar=_glass?(tab==0?AppBar(
+   toolbarHeight:46,titleSpacing:0,automaticallyImplyLeading:false,
+   title:ListenableBuilder(listenable:_walletUpdates,builder:(context,_)=>DashboardHeader(
+    wallet:wallet==null?'Wallet':_balanceVisible?editorialMoney(wallet!['balance_kobo']):'••••',
+    onMenu:()=>_scaffoldKey.currentState?.openDrawer(),onWallet:_openWallet,
+    notifications:NotificationBell(updates:_published,onTap:_openNotifications,compactDot:true),
+   )),
+  ):AppBar(
+   leading:IconButton(tooltip:'Back to Home',onPressed:()=>setState(()=>tab=0),
+    icon:const Icon(Icons.chevron_left_rounded,size:28),color:Theme.of(context).colorScheme.primary),
+   title:Text(switch(tab){1=>'Study',2=>'Tools',3=>'Updates',6=>'Scholar AI',7=>'Academic Calendar',_=>'My Account'}),
    actions:[
-    NotificationBell(updates:_published,onTap:_openNotifications,onDarkMasthead:tab==0),
-    if(tab==0)Padding(padding:const EdgeInsets.only(right:5),child:Tooltip(
-     message:'Open My Account',
-     child:AccountPhoto(photos:photos,name:profile==null?'':_studentName,size:34,
-       onTap:()=>setState(()=>tab=4)),
-    )),
-   ]):_tech?TechTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',scale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):_bold?BoldTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',textScale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialTopBar(page:tab,textScale:MediaQuery.textScalerOf(context).scale(14)/14,greeting:_editorialGreeting,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):premium?PremiumTopBar(onTools:()=>setState(()=>tab=2),onRefresh:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),onNotifications:_openNotifications):AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:38),const SizedBox(width:10),Expanded(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('Your academic companion',style:TextStyle(fontSize:9,color:const Color(0xffc9e9dc)))])))]),actions:[IconButton(tooltip:'Search tools',onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.search)),IconButton(tooltip:'Refresh',onPressed:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),icon:const Icon(Icons.refresh,size:21)),IconButton(tooltip:'Notifications',onPressed:_openNotifications,icon:const Icon(Icons.notifications_none_rounded))]);
+    if(tab==1)IconButton(tooltip:'Search tools',onPressed:()=>_dashboardAction('search'),icon:const Icon(Icons.search)),
+    NotificationBell(updates:_published,onTap:_openNotifications),
+   ],
+  )):_tech?TechTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',scale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):_bold?BoldTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',textScale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialTopBar(page:tab,textScale:MediaQuery.textScalerOf(context).scale(14)/14,greeting:_editorialGreeting,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):premium?PremiumTopBar(onTools:()=>setState(()=>tab=2),onRefresh:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),onNotifications:_openNotifications):AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:38),const SizedBox(width:10),Expanded(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('Your academic companion',style:TextStyle(fontSize:9,color:const Color(0xffc9e9dc)))])))]),actions:[IconButton(tooltip:'Search tools',onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.search)),IconButton(tooltip:'Refresh',onPressed:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),icon:const Icon(Icons.refresh,size:21)),IconButton(tooltip:'Notifications',onPressed:_openNotifications,icon:const Icon(Icons.notifications_none_rounded))]);
   if(_glass){
    return ListenableBuilder(listenable:Appearance.instance,builder:(context,_){
    // Collapse the overlay while the keyboard is present, and leave enough
@@ -842,19 +862,24 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    return Scaffold(key:_scaffoldKey,drawer:_glassDrawer(),appBar:appBar,extendBody:translucent,
    body:SkinBackdrop(child:SafeArea(top:false,bottom:!translucent,child:Column(children:[
     if(busy)const LinearProgressIndicator(minHeight:2),
-    Expanded(child:switch(tab){0=>_home(dockInset:dockInset),1=>_study(dockInset:dockInset),2=>_tools(dockInset:dockInset),3=>_updates(dockInset:dockInset),_=>_profile(dockInset:dockInset)}),
+    Expanded(child:switch(tab){
+     0=>_home(dockInset:dockInset),1=>_study(dockInset:dockInset),
+     2=>_tools(dockInset:dockInset),3=>_updates(dockInset:dockInset),
+     6=>ScholarStudy(nextExam:dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull,
+      hasCourses:workspace.courses.isNotEmpty,onOpen:_dashboardAction,bottomInset:dockInset),
+     7=>NativeCalendar(api,embedded:true,initialCalendar:_dashboardCalendar,bottomInset:dockInset),
+     _=>_profile(dockInset:dockInset),
+    }),
    ]))),bottomNavigationBar:keyboard?null:GlassDock(
     translucent:translucent,
-    selected:switch(tab){0=>GlassDockTab.home,1=>GlassDockTab.study,4=>GlassDockTab.account,_=>null},
-    onSelected:(destination){
-     switch(destination){
-      case GlassDockTab.home:setState(()=>tab=0);
-      case GlassDockTab.courses:_courses();
-      case GlassDockTab.study:setState(()=>tab=1);
-      case GlassDockTab.timetable:_service({'id':'personalized-timetable','label':'Personalised Timetable'});
-      case GlassDockTab.account:setState(()=>tab=4);
-     }
+    selected:switch(tab){
+     0=>GlassDockTab.home,1=>GlassDockTab.study,4=>GlassDockTab.account,
+     6=>GlassDockTab.ai,7=>GlassDockTab.calendar,_=>null,
     },
+    onSelected:(destination)=>setState(()=>tab=switch(destination){
+     GlassDockTab.home=>0,GlassDockTab.study=>1,GlassDockTab.account=>4,
+     GlassDockTab.ai=>6,GlassDockTab.calendar=>7,
+    }),
    ));
    });
   }

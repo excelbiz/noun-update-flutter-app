@@ -32,17 +32,18 @@ const greenGlassButtonGradient=LinearGradient(
 ThemeData buildGreenGlass({Brightness brightness = Brightness.light, String? fontFamily = 'NUSans'}) {
   final dark = brightness == Brightness.dark;
   final base = buildAppTheme(brightness: brightness, fontFamily: fontFamily);
-  final primary = Color(dark ? 0xff6bec90 : 0xff087435);
-  final background = Color(dark ? 0xff031710 : 0xfff9fdfd);
-  final surface = Color(dark ? 0xff082b1d : 0xfffcfffe);
-  final ink = Color(dark ? 0xfff0faf3 : 0xff101f19);
-  final border = Color(dark ? 0xff255340 : 0xffcfe6df);
-  final tint = Color(dark ? 0xff19523a : 0xffd7f1e4);
+  final primary = Color(dark ? 0xff8de6ae : 0xff075c3b);
+  final background = Color(dark ? 0xff10201a : 0xfff4f6f4);
+  final surface = Color(dark ? 0xff172a21 : 0xfffcfdfc);
+  final ink = Color(dark ? 0xfff0faf3 : 0xff101a15);
+  final border = Color(dark ? 0xff355344 : 0xffdbe8df);
+  final tint = Color(dark ? 0xff244633 : 0xffd9f2e2);
   final scheme = ColorScheme.fromSeed(seedColor: primary, brightness: brightness).copyWith(
     primary: primary, onPrimary: dark ? const Color(0xff032215) : Colors.white,
     primaryContainer: tint, onPrimaryContainer: ink,
+    secondaryContainer: Color(dark ? 0xff254b35 : 0xffc6f6d5),
     surface: surface, surfaceContainerLow: surface,
-    surfaceContainer: dark ? const Color(0xff103722) : const Color(0xffedf8f5),
+    surfaceContainer: dark ? const Color(0xff203d2e) : const Color(0xffecf5ee),
     onSurface: ink, onSurfaceVariant: Color(dark ? 0xffadd1bf : 0xff3c5a4b),
     outlineVariant: border,
     error:Color(dark?0xffff9d9d:0xffad272f),
@@ -53,7 +54,7 @@ ThemeData buildGreenGlass({Brightness brightness = Brightness.light, String? fon
     colorScheme: scheme,
     scaffoldBackgroundColor: background,
     extensions: [
-      GreenGlass(background, Color(dark ? 0xff08271a : 0xffeaf7f6), tint),
+      GreenGlass(background, Color(dark ? 0xff14271e : 0xfff1f6f1), tint),
       SkinTokens(skin: AppSkin.defaultNoun, background: background, surface: surface,
         primary: primary, gold: Color(dark ? 0xffffd45e : 0xff785600), ink: ink, radius: 15),
     ],
@@ -66,7 +67,7 @@ ThemeData buildGreenGlass({Brightness brightness = Brightness.light, String? fon
         systemNavigationBarColor:surface,
         systemNavigationBarIconBrightness:dark?Brightness.light:Brightness.dark,
       ),
-      toolbarHeight: 49, centerTitle: true, elevation: 0, scrolledUnderElevation: 0, surfaceTintColor: Colors.transparent),
+      toolbarHeight: 51, centerTitle: true, elevation: 0, scrolledUnderElevation: 0, surfaceTintColor: Colors.transparent),
     navigationBarTheme: base.navigationBarTheme.copyWith(backgroundColor: surface,
       iconTheme:WidgetStateProperty.resolveWith((states)=>IconThemeData(size:22,
         color:states.contains(WidgetState.selected)?primary:scheme.onSurfaceVariant)),
@@ -76,10 +77,10 @@ ThemeData buildGreenGlass({Brightness brightness = Brightness.light, String? fon
         color: states.contains(WidgetState.selected) ? primary : scheme.onSurfaceVariant))),
     chipTheme: base.chipTheme.copyWith(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      selectedColor: const Color(0xff008442),
+      selectedColor: scheme.secondaryContainer,
       backgroundColor: scheme.surfaceContainer,
       labelStyle: base.textTheme.labelLarge?.copyWith(color: scheme.onSurface, fontSize: 12),
-      secondaryLabelStyle: base.textTheme.labelLarge?.copyWith(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+      secondaryLabelStyle: base.textTheme.labelLarge?.copyWith(color: primary, fontSize: 12, fontWeight: FontWeight.w700),
     ),
     cardTheme: CardThemeData(color: surface, elevation: 0, margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15), side: BorderSide(color: border))),

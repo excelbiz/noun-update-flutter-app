@@ -7,10 +7,18 @@ import 'package:video_player/video_player.dart';
 import '../core/website_statuses.dart';
 
 class StatusUpdates extends StatefulWidget {
-  const StatusUpdates({super.key, required this.feed, required this.refresh});
+  const StatusUpdates({
+    super.key,
+    required this.feed,
+    required this.refresh,
+    this.launcher,
+    this.onEmpty,
+  });
 
   final Future<List<WebsiteStatus>> feed;
   final VoidCallback refresh;
+  final Widget Function(VoidCallback onTap, bool unread)? launcher;
+  final VoidCallback? onEmpty;
 
   @override
   State<StatusUpdates> createState() => _StatusUpdatesState();
@@ -60,11 +68,34 @@ class _StatusUpdatesState extends State<StatusUpdates> {
     }
   }
 
+  void _open(BuildContext context, List<WebsiteStatus> items, int index) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) =>
+            StatusViewer(items: items, start: index, onView: _markSeen),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<List<WebsiteStatus>>(
     future: widget.feed,
     builder: (context, snapshot) {
       final items = snapshot.data;
+      final launcher = widget.launcher;
+      if (launcher != null) {
+        final unread =
+            items?.indexWhere((item) => !_seen.contains(item.seenKey)) ?? -1;
+        return launcher(() {
+          if (items != null && items.isNotEmpty) {
+            _open(context, items, unread < 0 ? 0 : unread);
+          } else {
+            if (snapshot.hasError) widget.refresh();
+            widget.onEmpty?.call();
+          }
+        }, unread >= 0);
+      }
       final theme = Theme.of(context);
       final scheme = theme.colorScheme;
       if (items == null) {
@@ -103,16 +134,7 @@ class _StatusUpdatesState extends State<StatusUpdates> {
                             ? scheme.outlineVariant
                             : scheme.primary,
                         seen: _seen.contains(items[index].seenKey),
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            fullscreenDialog: true,
-                            builder: (_) => StatusViewer(
-                              items: items,
-                              start: index,
-                              onView: _markSeen,
-                            ),
-                          ),
-                        ),
+                        onTap: () => _open(context, items, index),
                       ),
                   ],
                 ),

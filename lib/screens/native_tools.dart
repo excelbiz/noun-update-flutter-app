@@ -641,12 +641,24 @@ class _NativeFeesState extends State<NativeFees>{List<Map<String,dynamic>> optio
  Widget select(String name,String? value,List<String> values,void Function(String?) changed)=>Padding(padding:EdgeInsets.only(bottom:12),child:DropdownButtonFormField<String>(initialValue:value,isExpanded:true,decoration:InputDecoration(labelText:name),items:values.toSet().map((v)=>DropdownMenuItem(value:v,child:Text(v,overflow:TextOverflow.ellipsis))).toList(),onChanged:changed));
  @override Widget build(BuildContext context)=>NuPage(title:'Fee Checker',child:ListView(padding:EdgeInsets.all(18),children:[NuTitle('Plan your registration',subtitle:'Course and fee records from NOUN Update.'),select('Programme',program,options.map((x)=>'${x['program']}').toList(),(v)=>setState((){program=v;level=null;semester=null;result=null;})),KeyedSubtree(key:ValueKey(program),child:select('Level',level,options.where((x)=>x['program']==program).map((x)=>'${x['level']}').toList(),(v)=>setState((){level=v;semester=null;result=null;}))),KeyedSubtree(key:ValueKey('$program-$level'),child:select('Semester',semester,options.where((x)=>x['program']==program&&'${x['level']}'==level).map((x)=>'${x['semester']}').toList(),(v)=>setState(()=>semester=v))),FilledButton(onPressed:busy?null:calculate,child:Text('Check fees')),if(busy)LinearProgressIndicator(),if(error!=null)AsyncError(error!,load),if(result!=null)...[NuTitle('Fee summary'),NuPanel(color:nuMint,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('DATABASE-LISTED TOTAL'),Text(result!['total_kobo']==null?'Semester fee needs confirmation':naira(result!['total_kobo']),style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,color:Theme.of(context).colorScheme.primary)),Text('Course fees ${naira(result!['course_kobo'])} · Exam fees ${naira(result!['exam_kobo'])}'),Text('${result!['units']} units'),SizedBox(height:10),Text('${result!['notice']}',style:TextStyle(fontSize:12))])),for(final r in records(result!['items']))NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${r['code']} · ${r['title']}',style:TextStyle(fontWeight:FontWeight.w700)),Text('${r['units']} units · ${r['status']}'),Text('Course ${naira(r['course_kobo'])} · Exam ${naira(r['exam_kobo'])}'),if(r['examinable']==false)Text('Not examinable',style:TextStyle(color:Theme.of(context).colorScheme.primary))]))]]));}
 
-class NativeCalendar extends StatefulWidget{const NativeCalendar(this.api,{super.key});final ApiClient api;@override State<NativeCalendar> createState()=>_NativeCalendarState();}
+class NativeCalendar extends StatefulWidget {
+ const NativeCalendar(this.api,{super.key,this.embedded=false,this.initialCalendar,this.bottomInset=0});
+ final ApiClient api;
+ final bool embedded;
+ final double bottomInset;
+ final Future<Map<String,dynamic>>? initialCalendar;
+ @override State<NativeCalendar> createState()=>_NativeCalendarState();
+}
 class _NativeCalendarState extends State<NativeCalendar>{
  late Future<Map<String,dynamic>> data;
  String query='',period='All';
- @override void initState(){super.initState();reload();}
- void reload(){data=widget.api.getJson('/calendar').then(unpack);}
+ @override void initState(){super.initState();data=widget.initialCalendar??_fetch();}
+ @override void didUpdateWidget(covariant NativeCalendar oldWidget){
+  super.didUpdateWidget(oldWidget);
+  if(widget.initialCalendar!=null&&oldWidget.initialCalendar!=widget.initialCalendar)data=widget.initialCalendar!;
+ }
+ Future<Map<String,dynamic>> _fetch()=>widget.api.getJson('/calendar').then(unpack);
+ void reload(){data=_fetch();}
  Widget _eventRow(BuildContext context,Map<String,dynamic> ev,int index,int total){
   final label=[date(context,ev['start_at']),if(ev['end_at']!=null)date(context,ev['end_at'])].join(' – ');
   if(GreenGlass.of(context)==null)return GlassRow(icon:Icons.event_available_outlined,title:'${ev['title']}',
@@ -688,7 +700,8 @@ class _NativeCalendarState extends State<NativeCalendar>{
    if('${event['description']??event['notes']??''}'.trim().isNotEmpty)
     NuPanel(child:SelectableText('${event['description']??event['notes']}')),
  ])));
- @override Widget build(BuildContext context)=>NuPage(title:'Academic Calendar',child:FutureBuilder(
+ @override Widget build(BuildContext context){
+  final content=FutureBuilder(
   future:data,builder:(context,snapshot){
    if(snapshot.hasError)return Center(child:AsyncError(snapshot.error!,()=>setState(reload)));
    if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
@@ -696,7 +709,11 @@ class _NativeCalendarState extends State<NativeCalendar>{
    final periods=all.map(session).where((v)=>v.isNotEmpty).toSet().toList()..sort();
    final events=all.where((ev)=>(period=='All'||session(ev)==period)&&
     '${ev['title']} ${ev['category']}'.toLowerCase().contains(query)).toList();
-   return ListView(padding:const EdgeInsets.fromLTRB(15,8,15,25),children:[
+   return RefreshIndicator(onRefresh:() async {
+    setState(reload);
+    try{await data;}catch(_){/* The page shows a retry action. */}
+   },child:ListView(physics:const AlwaysScrollableScrollPhysics(),
+    padding:EdgeInsets.fromLTRB(15,8,15,25+widget.bottomInset),children:[
     if(periods.isNotEmpty)...[
      GlassSegments(labels:['All',...periods],selected:['All',...periods].indexOf(period),
        onSelected:(i)=>setState(()=>period=['All',...periods][i])),
@@ -707,8 +724,10 @@ class _NativeCalendarState extends State<NativeCalendar>{
     const SizedBox(height:10),
     for(var i=0;i<events.length;i++)_eventRow(context,events[i],i,events.length),
     if(events.isEmpty)const NuPanel(child:Text('No dates match this search.')),
-   ]);
-  }));
+   ]));
+  });
+  return widget.embedded?content:NuPage(title:'Academic Calendar',child:content);
+ }
 }
 
 class FocusTimer extends StatefulWidget{const FocusTimer({super.key});@override State<FocusTimer> createState()=>_FocusTimerState();}

@@ -35,6 +35,7 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
         StudentRoute.mock ||
         StudentRoute.pastQuestions ||
         StudentRoute.tmaArchive ||
+        StudentRoute.tmaSolver ||
         StudentRoute.courseSummary ||
         StudentRoute.examSummary ||
         StudentRoute.popPractice =>
@@ -46,6 +47,7 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
         StudentRoute.timetable ||
         StudentRoute.calendar ||
         StudentRoute.fees ||
+        StudentRoute.result ||
         StudentRoute.cgpa =>
           'Planning',
         _ => 'Account & help',

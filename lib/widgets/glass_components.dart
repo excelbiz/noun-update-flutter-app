@@ -17,13 +17,14 @@ class GlassSurface extends StatelessWidget {
     final dark=s.brightness==Brightness.dark;
     final curve=BorderRadius.circular(radius);
     final a=highlight?Color.lerp(s.surface,s.primaryContainer,.78)!:s.surface;
-    final b=Color.lerp(a,tone??s.surfaceContainer,highlight ? .52:.56)!;
+    final dashboardStyle=GreenGlass.of(context)!=null;
+    final b=Color.lerp(a,tone??s.surfaceContainer,dashboardStyle ? .73 : (highlight ? .52 : .56))!;
     final border=highlight?Color.lerp(s.outlineVariant,s.primary,.25)!:s.outlineVariant;
     return DecoratedBox(decoration:BoxDecoration(borderRadius:curve,
       gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[a,b]),
-      border:Border.all(color:border,width:.8),
+      border:Border.all(color:dashboardStyle?border.withValues(alpha:dark ? .74 : .58):border,width:.8),
       boxShadow:[
-        BoxShadow(color:Color(dark?0x58001109:0x15005736),blurRadius:7,offset:const Offset(0,3)),
+        BoxShadow(color:Color(dark?0x58001109:0x100f3222),blurRadius:6,offset:const Offset(0,2)),
         if(!dark)const BoxShadow(color:Color(0xc4ffffff),blurRadius:1,offset:Offset(0,-1)),
       ]),
       child:Material(type:MaterialType.transparency,borderRadius:curve,
@@ -37,6 +38,10 @@ class GlassFeatureIcon extends StatelessWidget {
   final Color tone;
   @override Widget build(BuildContext context) {
     final dark=Theme.of(context).brightness==Brightness.dark;
+    final colors=Theme.of(context).colorScheme;
+    if(GreenGlass.of(context)!=null)return ExcludeSemantics(
+      child:SizedBox.square(dimension:36,child:Icon(icon,size:26,color:colors.primary)),
+    );
     final vivid=dark?Color.lerp(tone,Colors.white,.34)!:tone;
     return ExcludeSemantics(child:SizedBox.square(dimension:36,child:Stack(alignment:Alignment.center,children:[
       Container(width:32,height:30,decoration:BoxDecoration(borderRadius:BorderRadius.circular(8),
@@ -65,7 +70,9 @@ class GlassHero extends StatelessWidget {
     ]),child:ClipRRect(borderRadius:radius,child:DecoratedBox(decoration:BoxDecoration(
       gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:dark?
         const [Color(0xff117941),Color(0xff074c2b),Color(0xff021f15)]:
-        const [Color(0xff10a343),Color(0xff087333),Color(0xff014328)])),
+        GreenGlass.of(context)!=null
+         ? const [Color(0xff138352),Color(0xff075d40),Color(0xff003c2b)]
+         : const [Color(0xff10a343),Color(0xff087333),Color(0xff014328)])),
       child:Stack(children:[
         if(photoAsset!=null)Positioned.fill(child:Align(alignment:Alignment.centerRight,
           child:FractionallySizedBox(widthFactor:.68,heightFactor:1,child:Image.asset(photoAsset!,
@@ -74,7 +81,7 @@ class GlassHero extends StatelessWidget {
         if(photoAsset!=null)const Positioned.fill(child:DecoratedBox(decoration:BoxDecoration(
           gradient:LinearGradient(colors:[Color(0xff00452f),Color(0xcf00452f),Color(0x0000452f)],
             stops:[0,.46,.81])))),
-        if(photoAsset==null)const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
+        if(photoAsset==null&&GreenGlass.of(context)==null)const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
         Padding(padding:compact?const EdgeInsets.fromLTRB(12,10,8,12):const EdgeInsets.fromLTRB(15,15,12,16),
           child:Row(children:[
             if(artOnLeft&&artwork!=null)...[SizedBox(width:63,height:62,child:artwork),const SizedBox(width:8)],
@@ -102,6 +109,11 @@ class GlassLineIcon extends StatelessWidget {
     final s=Theme.of(context).colorScheme;
     final dark=s.brightness==Brightness.dark;
     final colour=tone??s.primary;
+    if(GreenGlass.of(context)!=null)return ExcludeSemantics(child:Container(
+      width:size,height:size,
+      decoration:BoxDecoration(color:s.secondaryContainer,borderRadius:BorderRadius.circular(size*.26)),
+      child:Icon(icon,size:size*.63,color:colour),
+    ));
     return ExcludeSemantics(child:Container(width:size,height:size,
       decoration:BoxDecoration(borderRadius:BorderRadius.circular(10),
         gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[

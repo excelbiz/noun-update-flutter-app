@@ -17,7 +17,10 @@ import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/core/study_state_store.dart';
 import 'package:noun_update_student_app/widgets/native_ui.dart';
 import 'package:noun_update_student_app/widgets/glass_dock.dart';
-import 'package:noun_update_student_app/widgets/home_news_carousel.dart';
+import 'package:noun_update_student_app/widgets/academic_dashboard.dart';
+import 'package:noun_update_student_app/widgets/status_updates.dart';
+import 'package:noun_update_student_app/core/academic_period.dart';
+import 'package:noun_update_student_app/core/website_statuses.dart';
 import 'package:noun_update_student_app/screens/student_workspace.dart';
 import 'package:noun_update_student_app/app/noun_update_app.dart';
 import 'package:noun_update_student_app/screens/appearance_settings.dart';
@@ -90,12 +93,45 @@ class IllustratedFeedApi extends DirectoryApi {
   late final Uint8List avatar;
   static const campus = 'https://nounupdate.com/latestnews_images/campus.webp';
   static const study = 'https://nounupdate.com/blog_images/study.webp';
+  final now = DateTime.now();
+
+  @override
+  Future<List<WebsiteStatus>> getWebsiteStatuses() async => const [
+    WebsiteStatus(id: 'notice-1', title: 'NOUN Update',
+      caption: 'Revision support is live', postedAt: '', kind: StatusMedia.text),
+  ];
 
   @override
   Future<Map<String, dynamic>> getJson(String path) async {
+    final period = AcademicPeriod.forDate(now);
     if (path == '/app/bootstrap') return {'data': {
-      'profile': {'id': '12', 'name': 'Preview Student', 'photo_revision': 'sample-photo'},
+      'profile': {'id': '12', 'name': 'Jacob', 'photo_revision': 'sample-photo'},
       'feature_flags': {'profile_photo': true},
+      'wallet': {'balance_kobo': 485000, 'transactions': []},
+      'workspace': {'exists': true, 'revision': 1,
+        'details': {'Name': 'Jacob', 'Programme': 'B.Sc Chemistry', 'Level': '300',
+          'Session': period.sessionKey, 'Semester': period.semesterLabel},
+        'courses': ['CHM310', 'CHM314', 'CHM302', 'CHM306', 'GST302', 'CHM318'],
+      },
+    }};
+    if (path == '/calendar') return {'data': {'events': [
+      {'title': 'Semester examinations', 'category': 'Examinations',
+        'start_at': now.subtract(const Duration(days: 10)).toIso8601String(),
+        'end_at': now.add(const Duration(days: 25)).toIso8601String()},
+    ]}};
+    if (path.startsWith('/timetable?')) return {'data': {
+      'current_period': period.sessionKey,
+      'source_period': period.sessionKey,
+      'items': [
+        {'course_code': 'CHM310', 'course_title': 'Organic Chemistry II',
+          'time': '10:00 AM – 12:00 PM',
+          'exam_datetime': now.add(const Duration(days: 12)).toIso8601String(),
+          'assessment_format': 'e_exam'},
+        {'course_code': 'CHM314', 'course_title': 'Physical Chemistry II',
+          'time': '2:00 PM – 4:00 PM',
+          'exam_datetime': now.add(const Duration(days: 15)).toIso8601String(),
+          'assessment_format': 'pop'},
+      ],
     }};
     final news = {
       'id': 32, 'category': 'news', 'title': 'What to check before exam week',
@@ -106,9 +142,9 @@ class IllustratedFeedApi extends DirectoryApi {
       newsRequests++;
       if (offline) throw const ApiException('Connection interrupted');
       return {'data': {'items': [news, {
-        'id': 31, 'title': 'Get to know the academic calendar',
+        'id': 31, 'title': 'TMA submission dates for 300 level',
         'excerpt': 'Plan your semester around important dates.',
-        'published_at': '2026-11-26 08:00:00', 'image_url': campus,
+        'published_at': '2026-11-26 08:00:00',
       }]}};
     }
     if (path == '/posts/blog') {
@@ -235,6 +271,8 @@ void main() {
     final icons=File('${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
     if(!icons.existsSync())throw StateError('Material icon font missing from preview environment');
     await (FontLoader('MaterialIcons')..addFont(Future.value(ByteData.sublistView(icons.readAsBytesSync())))).load();
+    await (FontLoader('packages/cupertino_icons/CupertinoIcons')
+      ..addFont(rootBundle.load('packages/cupertino_icons/assets/CupertinoIcons.ttf'))).load();
   });
   for (final scenario in [(320.0,1.0,false),(390.0,1.0,false),(430.0,1.0,false),(320.0,1.5,false),(390.0,1.0,true),(320.0,1.5,true)]) {
     final width=scenario.$1,scale=scenario.$2;final dark=scenario.$3;
@@ -396,37 +434,31 @@ void main() {
     );
     bool isSelected(String label) => tester.getSemantics(tab(label))
         .hasFlag(ui.SemanticsFlag.isSelected);
-    final studyIcon = find.descendant(
-      of: find.byType(GlassDock),
-      matching: find.byIcon(Icons.school_rounded),
-    );
-
     await render();
     expect(isSelected('Home'), isTrue);
     await capture(tester, key, 'green-glass-dock-home-light');
-    final initialWidth = tester.getRect(studyIcon).width;
-    final press = await tester.startGesture(tester.getCenter(studyIcon));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 120));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getRect(studyIcon).width, lessThan(initialWidth));
-    await press.up();
+    await tester.tap(tab('Study'));
     await tester.pumpAndSettle();
     expect(find.text('Study smarter'), findsOneWidget);
     expect(isSelected('Study'), isTrue);
     await capture(tester, key, 'green-glass-dock-study-light');
 
-    await tester.tap(tab('Courses'));
+    await tester.tap(find.text('My Courses').hitTestable().first);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'My Courses'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(isSelected('Study'), isTrue);
 
-    await tester.tap(tab('Timetable'));
+    await tester.tap(tab('Calendar'));
     await tester.pumpAndSettle();
-    expect(find.byType(NativeTimetable), findsOneWidget);
-    await tester.pageBack();
+    expect(find.byType(NativeCalendar), findsOneWidget);
+    expect(isSelected('Calendar'), isTrue);
+    await tester.tap(tab('AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your next study step'), findsOneWidget);
+    expect(isSelected('AI'), isTrue);
+    await tester.tap(tab('Study'));
     await tester.pumpAndSettle();
 
     await render(dark: true);
@@ -447,17 +479,14 @@ void main() {
     expect(tester.widget<Scaffold>(find.byType(Scaffold).first).extendBody, isFalse);
     tester.view.physicalSize = const Size(320, 690);
     await render(dark: true, reduced: true);
-    final staticWidth = tester.getRect(studyIcon).width;
-    final reducedPress = await tester.startGesture(tester.getCenter(studyIcon));
-    await tester.pump(const Duration(milliseconds: 120));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getRect(studyIcon).width, closeTo(staticWidth, .01));
-    await reducedPress.up();
-    await tester.pumpAndSettle();
+    final animation = tester.widgetList<AnimatedContainer>(
+      find.descendant(of: find.byType(GlassDock), matching: find.byType(AnimatedContainer)),
+    );
+    expect(animation.every((widget) => widget.duration == Duration.zero), isTrue);
 
-    await tester.tap(tab('Account'));
+    await tester.tap(tab('Profile'));
     await tester.pumpAndSettle();
-    expect(isSelected('Account'), isTrue);
+    expect(isSelected('Profile'), isTrue);
     expect(find.widgetWithText(AppBar, 'My Account'), findsOneWidget);
     await tester.tap(tab('Home'));
     await tester.pumpAndSettle();
@@ -465,12 +494,12 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets('Home news carousel supports swipes and article links while keeping the unread bell current', (tester) async {
+  testWidgets('Academic Home shows live news, announcements and unread updates', (tester) async {
     SharedPreferences.setMockInitialValues({'nu-read-notices-12': ['news:31']});
     FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
     await Appearance.instance.load();
     await Appearance.instance.change(mode: ThemeMode.light);
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(390, 897);
     tester.view.devicePixelRatio = 1;
     tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
     addTearDown(tester.view.resetPhysicalSize);
@@ -494,18 +523,21 @@ void main() {
       )));
       await tester.pumpAndSettle();
       final bell = find.byTooltip('Notifications');
-      Finder badge(int count) => find.descendant(of: bell, matching: find.text('$count'));
+      Finder badge(int count) => find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.value == '$count unread updates');
       final avatar = find.byTooltip('Open My Account');
-      expect(tester.getCenter(bell).dy, closeTo(tester.getCenter(avatar).dy, 1));
-      expect(tester.getCenter(avatar).dx, greaterThan(tester.getCenter(bell).dx));
+      expect(tester.getCenter(bell).dy, lessThan(tester.getCenter(avatar).dy));
+      expect(tester.getCenter(avatar).dx, lessThan(tester.getCenter(bell).dx));
       expect(find.descendant(of: avatar, matching: find.byWidgetPredicate(
         (widget) => widget is Image && widget.image is MemoryImage,
       )), findsOneWidget);
       final story = find.text('What to check before exam week');
-      expect(tester.getTopLeft(story).dy,
-        lessThan(tester.getTopLeft(find.text('Prepare Smarter\nfor your POP & E-Exam')).dy));
-      final carousel = find.byType(HomeNewsCarousel);
-      expect(find.byTooltip('Update 1 of 3'), findsOneWidget);
+      expect(find.byType(AcademicDashboard), findsOneWidget);
+      expect(find.text('₦4,850.00'), findsOneWidget);
+      expect(find.text('Academic Phase: Examination'), findsOneWidget);
+      expect(find.text('E-Exam'), findsOneWidget);
+      expect(find.text('POP'), findsOneWidget);
+      expect(find.text('Upcoming Exams'), findsOneWidget);
       expect(badge(2), findsOneWidget);
 
       await tester.runAsync(() async {
@@ -516,23 +548,23 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.byWidgetPredicate((widget) =>
-        widget is RawImage && (widget.image?.width ?? 0) >= 240), findsAtLeastNWidgets(1));
-      await capture(tester, key, 'green-glass-gold-news-light');
+        widget is RawImage && (widget.image?.width ?? 0) >= 180), findsAtLeastNWidgets(1));
+      expect(find.text('Latest News'), findsOneWidget);
+      await capture(tester, key, 'academic-dashboard-light');
       await Appearance.instance.change(mode: ThemeMode.dark);
       await tester.pumpAndSettle();
-      await capture(tester, key, 'green-glass-gold-news-dark');
+      await capture(tester, key, 'academic-dashboard-dark');
 
-      await tester.tap(find.byTooltip('Next update'));
+      await tester.tap(find.text('Announcements'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 430));
+      expect(find.byType(StatusViewer), findsOneWidget);
+      expect(find.text('Revision support is live'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close status'));
       await tester.pumpAndSettle();
-      expect(find.text('Build a study routine that works for you').hitTestable(), findsOneWidget);
-      expect(badge(2), findsOneWidget);
-      await tester.drag(carousel, const Offset(-320, 0));
+      await tester.scrollUntilVisible(story, 120, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
-      expect(find.text('Get to know the academic calendar').hitTestable(), findsOneWidget);
-      await tester.tap(find.byTooltip('Update 1 of 3'));
-      await tester.pumpAndSettle();
-      expect(story.hitTestable(), findsOneWidget);
-      await tester.tap(find.text('Read Details').hitTestable().first);
+      await tester.tap(story.hitTestable());
       await tester.pumpAndSettle();
       expect(find.byType(ArticlePage), findsOneWidget);
       expect(find.text('Make a short revision plan and check your timetable.'), findsOneWidget);
@@ -561,10 +593,9 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(badge(1), findsOneWidget);
-      await tester.tap(find.byTooltip('Next update'));
-      await tester.pumpAndSettle();
       // A failed fetch does not discard the cached news.
-      expect(story.hitTestable(), findsOneWidget);
+      await tester.scrollUntilVisible(story, 130, scrollable: find.byType(Scrollable).first);
+      expect(story, findsOneWidget);
 
       api.offline = false;
       final resumedRequests = api.newsRequests;
@@ -575,7 +606,8 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 1.65;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpAndSettle();
-      expect(find.text('Read Details').hitTestable(), findsOneWidget);
+      await tester.scrollUntilVisible(story, 130, scrollable: find.byType(Scrollable).first);
+      expect(story, findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -708,7 +740,7 @@ void main() {
     await Appearance.instance.change(mode:ThemeMode.dark);await tester.pumpAndSettle();
     await capture(tester,key,'green-glass-dashboard-signed-in-dark');
     await Appearance.instance.change(mode:ThemeMode.light);await tester.pumpAndSettle();
-    await tester.tap(find.text('Account'));await tester.pumpAndSettle();
+    await tester.tap(find.text('Profile'));await tester.pumpAndSettle();
     expect(find.text('Preview Student'),findsOneWidget);
     await capture(tester,key,'green-glass-account-light');
     await Appearance.instance.change(mode:ThemeMode.dark);await tester.pumpAndSettle();

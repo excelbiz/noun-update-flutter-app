@@ -1,6 +1,6 @@
 /// IDs are data, never URLs. The same resolver handles bundled and remote rows.
 enum StudentRoute {
-  materials, courseSummary, examSummary, studyHub, timetable, calendar, popPractice, mock, pastQuestions, tmaArchive,
+  materials, courseSummary, examSummary, studyHub, timetable, calendar, popPractice, mock, pastQuestions, tmaArchive, tmaSolver, result,
   fees, cgpa, wallet, courses, home, account, tools, premium, feed, info, projectWriter,
 }
 
@@ -12,6 +12,8 @@ StudentRoute? studentRoute(String id) => switch (id) {
   'personalized-timetable' || 'personalised-timetable' => StudentRoute.timetable,
   'past-questions' => StudentRoute.pastQuestions,
   'tma-archive' => StudentRoute.tmaArchive,
+  'tma-solver' => StudentRoute.tmaSolver,
+  'result' => StudentRoute.result,
   'mock' => StudentRoute.mock,
   'calendar' => StudentRoute.calendar,
   'exam-practice.html' || 'pop-practice' => StudentRoute.popPractice,

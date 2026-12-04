@@ -16,11 +16,12 @@ class NotificationBell extends StatelessWidget {
       {super.key,
       required this.updates,
       required this.onTap,
-      this.onDarkMasthead = false});
+      this.onDarkMasthead = false,
+      this.compactDot = false});
 
   final PublishedUpdates updates;
   final VoidCallback onTap;
-  final bool onDarkMasthead;
+  final bool onDarkMasthead, compactDot;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -41,15 +42,15 @@ class NotificationBell extends StatelessWidget {
                 child: Badge(
                   key: ValueKey(count),
                   isLabelVisible: count > 0,
-                  backgroundColor: scheme.errorContainer,
+                  backgroundColor: compactDot ? scheme.error : scheme.errorContainer,
                   textColor: scheme.onErrorContainer,
                   textStyle: theme.textTheme.labelSmall
                       ?.copyWith(fontSize: 10, fontWeight: FontWeight.w800),
                   offset: const Offset(4, -4),
-                  label: ExcludeSemantics(
+                  label: compactDot ? null : ExcludeSemantics(
                       child: Text(count > 99 ? '99+' : '$count')),
                   child: Icon(
-                    count == 0
+                    count == 0 || compactDot
                         ? Icons.notifications_none_rounded
                         : Icons.notifications_rounded,
                     size: 23,
@@ -74,19 +75,21 @@ class NativeNotifications extends StatefulWidget {
     required this.onArticle,
     this.userId,
     this.updates,
+    this.initialFilter = 'All',
   });
 
   final ApiClient api;
   final void Function(Map<String, dynamic>) onArticle;
   final String? userId;
   final PublishedUpdates? updates;
+  final String initialFilter;
 
   @override
   State<NativeNotifications> createState() => _NativeNotificationsState();
 }
 
 class _NativeNotificationsState extends State<NativeNotifications> {
-  String _filter = 'All';
+  late String _filter = widget.initialFilter;
   bool _unreadOnly = false;
   late final PublishedUpdates _updates;
   late final NotificationPreferences _preferences;
