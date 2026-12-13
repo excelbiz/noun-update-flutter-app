@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
-import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
 import 'native_tools.dart';
+import 'protected_paper_reader.dart';
 
 class ExamShop extends StatefulWidget {
   const ExamShop(
@@ -363,6 +363,20 @@ class _OrderReaderState extends State<_OrderReader> {
       .getJson(website ? '/exam-summaries/website' : widget.id == null ? '/orders' : '/orders/${widget.id}')
       .then(unpack);
   void retry() => setState(() => order = load());
+
+  void openItem(Map<String, dynamic> row) {
+    if (widget.id == null && !website) {
+      pushNu(context, OrderPage(api: widget.api, id: '${row['id']}'));
+      return;
+    }
+    final title = '${row['name']}';
+    final readerPath = row['reader_path'];
+    pushNu(context, readerPath is String
+        ? ProtectedPaperReader.summary(api: widget.api, path: readerPath, title: title)
+        : NativePdf(api: widget.api,
+            path: website ? '${row['pdf_path']}' : '/downloads/${row['id']}/pdf', title: title));
+  }
+
   @override
   Widget build(BuildContext context) {
     final id = widget.id;
@@ -394,8 +408,6 @@ class _OrderReaderState extends State<_OrderReader> {
                         if(!website)setState(() {website=true;order=load();});
                       }),
                     ]),
-                    if(website)TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/my-account.php')),
-                      icon:const Icon(Icons.open_in_new),label:const Text('Open website account')),
                   ],
                   if (snapshot.hasError)
                     StudyError(
@@ -420,16 +432,10 @@ class _OrderReaderState extends State<_OrderReader> {
                             : '${row['name']}',
                         subtitle: id == null && !website
                             ? '${naira(row['total_kobo'])}  ·  ${row['created_at']}'
-                            : 'PDF  ·  Open in reader',
-                        onTap: () => id == null && !website
-                            ? pushNu(context,
-                                OrderPage(api: widget.api, id: '${row['id']}'))
-                            : pushNu(
-                                context,
-                                NativePdf(
-                                    api: widget.api,
-                                    path: website ? '${row['pdf_path']}' : '/downloads/${row['id']}/pdf',
-                                    title: '${row['name']}')),
+                            : row['reader_path'] is String
+                                ? 'Protected summary  ·  Read in app'
+                                : 'PDF  ·  Open in reader',
+                        onTap: () => openItem(row),
                       ),
                     ),
                 ]);

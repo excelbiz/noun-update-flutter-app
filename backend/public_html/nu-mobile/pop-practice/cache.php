@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__).'/academic/course-code.php';
+require_once __DIR__.'/website-engine.php';
 
 function mobilePopExportPaper(array $course, string $difficulty, array $cached, bool $marking = false): ?array
 {
@@ -83,6 +84,39 @@ final class NuWebsitePopBank
     {
         return $this->rows('SELECT id,course_code,score,total_marks,difficulty,exam_details,exam_date
             FROM user_exam_history WHERE LOWER(user_email)=LOWER(?) ORDER BY exam_date DESC,id DESC LIMIT 500',$email);
+    }
+
+    public function prepare(int $accountId, mixed $course, mixed $level, ?Closure $generate = null): array
+    {
+        $code = is_string($course) ? nu_exact_course_code($course) : null;
+        if ($code === null || !in_array($level,self::DIFFICULTIES,true)) {
+            throw new NuFailure(422,'INVALID_POP_REQUEST','Select a POP course and a difficulty.');
+        }
+        $id = 'cache-'.strtolower($code).'-'.$level;
+        try { return $this->paper($id); }
+        catch (NuFailure $error) {
+            if ($error->reason!=='POP_CACHE_INCOMPLETE') throw $error;
+        }
+        $lock = 'nu-mobile-pop-'.sha1($id);
+        if ((int)($this->rows('SELECT GET_LOCK(?,0) AS acquired',$lock)[0]['acquired']??0)!==1) {
+            throw new NuFailure(409,'POP_PREPARING','This paper is already being prepared. Try opening it again shortly.');
+        }
+        try {
+            try { return $this->paper($id); }
+            catch (NuFailure $error) { if ($error->reason!=='POP_CACHE_INCOMPLETE') throw $error; }
+            $hour = (string)intdiv(time(),3600);
+            $limit = $this->database->prepare('INSERT INTO nu_mobile_pop_preparation_limits(account_id,window_hour,requests)
+                VALUES(?,?,1) ON DUPLICATE KEY UPDATE requests=IF(window_hour=VALUES(window_hour),requests+1,1),window_hour=VALUES(window_hour)');
+            if (!$limit || !$limit->execute([(string)$accountId,$hour])) throw new RuntimeException('POP preparation storage unavailable.');
+            $limit->close();
+            $requests = (int)($this->rows('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=?',(string)$accountId)[0]['requests']??0);
+            if ($requests>4) throw new NuFailure(429,'POP_PREPARATION_LIMIT','You can still open saved papers. Try preparing a new one later.');
+            if ($generate) $generate($code,$level);
+            else NuWebsitePopEngine::prepare($code,$level);
+            return $this->paper($id);
+        } finally {
+            $this->rows('SELECT RELEASE_LOCK(?)',$lock);
+        }
     }
 
     private function metadata(string $code, string $difficulty, string $title): array

@@ -147,29 +147,6 @@ final class NuPopGrading
 
     private static function website(array $questions): array
     {
-        if (!function_exists('curl_init')) self::badResult();
-        if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
-        $curl = curl_init('https://nounupdate.com/api/generate-exam.php');
-        $response = '';
-        curl_setopt_array($curl,[
-            CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>json_encode(['questions'=>$questions],JSON_THROW_ON_ERROR),
-            CURLOPT_HTTPHEADER=>['Accept: application/json','Content-Type: application/json','Origin: https://nounupdate.com'],
-            CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
-            CURLOPT_CONNECTTIMEOUT=>4, CURLOPT_TIMEOUT=>85,
-            CURLOPT_WRITEFUNCTION=>static function ($handle, string $chunk) use (&$response): int {
-                if (strlen($response)+strlen($chunk)>64000) return 0;
-                $response .= $chunk;
-                return strlen($chunk);
-            },
-        ]);
-        $ok = curl_exec($curl);
-        $status = (int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
-        curl_close($curl);
-        $data = $ok === true && $status === 200 ? json_decode($response,true,24) : null;
-        if (!is_array($data)) {
-            error_log('[POP MOBILE] Website grader HTTP '.$status);
-            throw new NuFailure(502,'POP_GRADER_UNAVAILABLE','The website grader could not finish. Your answers are still in the app.');
-        }
-        return $data;
+        return NuWebsitePopEngine::grade($questions);
     }
 }

@@ -122,12 +122,14 @@ try {
     $accountId=(int)$account['id'];
     if ($route !== '/auth/logout') keepMobileSession($pdo, $match[1]);
     if (preg_match('#^/premium-papers/(?:catalog|purchases|[1-9][0-9]{0,9}/(?:pdf|read|buy|page/[1-9][0-9]?))$#D', $route)) {
+        if (str_ends_with($route,'/pdf')) failure(410,'PAPER_READER_ONLY','Read this paper in the protected app reader.');
         if ($method !== (str_ends_with($route,'/buy')?'POST':'GET')) failure(405,'METHOD_NOT_ALLOWED','This Premium Papers request is not supported.');
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/premium-papers.php';
         nu_mobile_premium_papers($pdo,$accountId,$route,$root,$nuConfig,$body);
     }
-    if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper)) {
+    $preparePop = $method==='POST' && $route==='/pop-bank/prepare';
+    if ($preparePop || ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper))) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/workspace/service.php';
         require_once $root.'/nu-mobile/pop-practice/cache.php';
@@ -144,6 +146,7 @@ try {
                 };
             }
             $bank=NuWebsitePopBank::connect($root,$classify);
+            if ($preparePop) response(['data'=>$bank->prepare($accountId,$body['course_code']??null,$body['difficulty']??null)]);
             response(['data'=>isset($paper[1])?$bank->paper($paper[1]):$bank->catalogue(
                 is_string($_GET['course']??null)?$_GET['course']:'',
                 is_string($_GET['difficulty']??null)?$_GET['difficulty']:'')]);
@@ -180,15 +183,22 @@ try {
         $status=(new NuCompanion($pdo))->entitlement($accountId);
         response(['data'=>['news_banner'=>($status['status']??null)==='inactive']]);
     }
-    if (($method==='GET'&&$route==='/tma-solver/config')||($method==='POST'&&$route==='/tma-solver/answer')) {
+    if (str_starts_with($route,'/tma-solver/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
-        if (($nuConfig['tma_solver_enabled']??false)!==true) {
-            failure(503,'TMA_SOLVER_SETUP','The mobile connection to the website solver is not enabled yet. The archive remains free.');
+        if (($nuConfig['tma_solver_enabled']??true)!==true) {
+            failure(503,'TMA_SOLVER_SETUP','The TMA answer service is disabled on the server.');
         }
         require_once $root.'/nu-mobile/tma/solver.php';
-        $relay=new NuTmaRelay(NU_AUTH_COOKIE,$match[1],(string)($_SERVER['HTTP_USER_AGENT']??''));
-        $solver=new NuMobileTmaSolver(Closure::fromCallable($relay),(int)($nuConfig['tma_expected_price_minor']??3000));
-        response(['data'=>$method==='GET'?$solver->configuration():$solver->answer($body)]);
+        $solver=new NuMobileTmaSolver($root,isset($nuConfig['tma_expected_price_minor'])?(int)$nuConfig['tma_expected_price_minor']:null);
+        if ($method==='GET'&&$route==='/tma-solver/config') response(['data'=>$solver->configuration()]);
+        if ($method==='POST'&&$route==='/tma-solver/answer') $solver->dispatch($body);
+        if ($method==='GET'&&preg_match('#^/tma-solver/history(?:/([1-9][0-9]{0,17}))?$#D',$route,$saved)) {
+            require_once $root.'/includes/central-wallet-bootstrap.php';
+            $walletUser=(int)nu_auth_wallet_user_id($account);
+            if ($walletUser<1) failure(409,'WALLET_LINK_REQUIRED','Link your Central Wallet to open saved answers.');
+            response(['data'=>$solver->history($walletUser,isset($saved[1])?(int)$saved[1]:null)]);
+        }
+        failure(405,'METHOD_NOT_ALLOWED','This TMA Solver request is not supported.');
     }
     if ($route==='/wallet/methods'||$route==='/wallet/fund'||preg_match('#^/wallet/fund/([A-Za-z0-9_-]{8,100})/verify$#D',$route,$fundingReference)) {
         if ($method!==($route==='/wallet/methods'?'GET':'POST')) failure(405,'METHOD_NOT_ALLOWED','This wallet request is not supported.');
@@ -256,7 +266,7 @@ try {
         }
         failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
     }
-    if ($route==='/exam-summaries/website'||preg_match('#^/exam-summaries/website/([1-9][0-9]{0,17})/([1-9][0-9]{0,2})/pdf$#D',$route,$websiteFile)) {
+    if ($route==='/exam-summaries/website'||preg_match('#^/exam-summaries/website/([1-9][0-9]{0,17})/([1-9][0-9]{0,2})/(pdf|read|page/([1-9][0-9]{0,3}))$#D',$route,$websiteFile)) {
         if ($method!=='GET') failure(405,'METHOD_NOT_ALLOWED','This website purchase request is not supported.');
         $email=verifiedAccountEmail($pdo,$accountId);
         if ($email===null) failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify the email address used for your website purchases.');
@@ -264,6 +274,12 @@ try {
         require_once $root.'/nu-mobile/study-commerce/website-orders.php';
         $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig);
         if ($route==='/exam-summaries/website') response(['data'=>['items'=>$websiteOrders->catalogue()]]);
+        if ($websiteFile[3]!=='pdf') {
+            $page=isset($websiteFile[4])?(int)$websiteFile[4]:null;
+            $result=$websiteOrders->read((int)$websiteFile[1],(int)$websiteFile[2],$accountId,$page,$_GET['revision']??null);
+            if (is_string($result)) nu_mobile_reader_image($result);
+            response(['data'=>$result]);
+        }
         $pdf=$websiteOrders->document((int)$websiteFile[1],(int)$websiteFile[2]);
         header('Cache-Control: private, no-store');
         header('Content-Type: application/pdf');
@@ -311,6 +327,12 @@ try {
                 $body['quote_id']??null,$walletUser,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
             if($method==='GET'&&$route==='/orders')response(['data'=>$exams->listOrders()]);
             if($method==='GET'&&preg_match('#^/orders/([1-9][0-9]{0,17})$#D',$route,$m))response(['data'=>$exams->order((int)$m[1])]);
+            if ($method==='GET' && preg_match('#^/downloads/([1-9][0-9]{0,17})/(?:read|page/([1-9][0-9]{0,3}))$#D',$route,$m)) {
+                $page=isset($m[2])?(int)$m[2]:null;
+                $result=$exams->read((int)$m[1],$page,$_GET['revision']??null);
+                if (is_string($result)) nu_mobile_reader_image($result);
+                response(['data'=>$result]);
+            }
             if(preg_match('#^/downloads/([1-9][0-9]{0,17})(/pdf)?$#D',$route,$m)){
                 if($method==='POST'&&!isset($m[2])){
                     $pdf=$exams->document((int)$m[1],true);

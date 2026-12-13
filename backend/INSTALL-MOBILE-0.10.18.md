@@ -1,0 +1,28 @@
+# NOUN Update 0.10.18 Android preview
+
+## Install the website update
+
+1. Back up the cPanel files being replaced. Copy the contents of the package’s `public_html/` into your existing `public_html/`. Keep `nu-mobile/config.local.php`, the existing website controllers, and their private credentials.
+2. In phpMyAdmin, import `sql/pop-mobile-grading.sql` into the same database that holds `ai_question_cache` and `user_exam_history`. It adds the preparation limit table and retains the submission table. Confirm the website’s `api/generate-exam.php` can generate and grade a paper through HTTPS on this host.
+3. Confirm `mock_db` in `nu-mobile/config.local.php` points to the website’s Mock database. Set `mock_attempt_db` only if app attempts already live in a separate database. Import `sql/mock-native.sql` into the database storing app attempts if the table is missing.
+4. Confirm `api/premium-tma/answer.php` and the private `premium-tma-core.php` are your working website files. Set `tma_solver_enabled` to `true` if your existing config disabled mobile access. The app reads the price directly from the billing core. If your config contains `tma_expected_price_minor`, it must match the core’s price in kobo.
+5. Set `premium_paper_python` to the absolute path of the server Python executable with PyMuPDF and Pillow. Both study readers share it, or use `study_pdf_python` to select a different executable. The PHP process needs `proc_open` and read access to the reviewed Premium Past Questions files and the Exam Summary master files. The summary reader uses `includes/summary-private-storage.php` to find the site’s private `masters` directory.
+6. For an initial install, import `sql/study-commerce.sql` and `sql/mobile-wallet-funding.sql` into the existing Central Wallet database. Import `sql/mobile-paper-access.sql` into the database used by `ppq_db()`. The same database needs the wallet tables and `nu_mobile_study_rate` from `sql/study-commerce.sql`. Enable Premium Papers in [Mobile App Management](https://nounupdate.com/power-space/mobile-app-management.php#papers) after testing access.
+
+Run the read-only connectivity check from cPanel Terminal using an available POP course and an Exam Summary catalogue ID. Keep the script outside `public_html`.
+
+```bash
+php /path/to/study-preflight.php /path/to/public_html MTH301 123
+```
+
+## Verify before rollout
+
+| Feature | Expected result |
+| --- | --- |
+| Mock E-Exam | Search for a course, choose a practice or timed exam, resume an attempt, then see the result and history in the app. A smaller question bank is available in Practice Mode. |
+| POP Exam Practice | Choose a course and difficulty, type answers, and submit. The app shows **Examination Submitted** with the percentage and marks out of 70. Confirm the signed-in student’s result reaches website history. |
+| TMA Solver | Choose a course and assignment, enter a question, review the website price, and confirm. Open the result and **Saved answers** in the app. Confirm the wallet entry and reopen the answer without a second charge. |
+| Exam Summaries | Quote one regular PDF and one Level 2 summary. Pay with a test wallet and open both in the app. Check **Website purchases** with the verified email used on the website. |
+| Premium Past Questions | Buy reading access or open a prior website purchase. Read without a document password. Verify screenshot and screen recording protection on the target Android device. The reader displays watermarked pages without download, print, share, or copy controls. |
+| Status Views | A text or photo update stays visible until the student moves on. A video can play through to the end. |
+| Wallet funding | Fund through the configured payment provider and confirm the balance refreshes after verified payment. |

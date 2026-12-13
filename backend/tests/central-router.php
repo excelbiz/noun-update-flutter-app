@@ -15,8 +15,11 @@ $pdo->exec('DROP TABLE IF EXISTS nu_mobile_profile_photos');
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_editorial_posts');
 $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/companion.sql'));
 $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_REMOVE(features_json,'$.premium_papers_browse') WHERE id=1");
-$root=sys_get_temp_dir().'/nu-central-router-'.bin2hex(random_bytes(8));
+$temp=sys_get_temp_dir().'/nu-central-router-'.bin2hex(random_bytes(8));
+$root=$temp.'/public_html';
 mkdir($root.'/api/central',0700,true);
+mkdir($root.'/api/premium-tma',0700,true);
+mkdir($temp.'/nounupdate-private/masters',0700,true);
 mkdir($root.'/includes',0700,true);
 mkdir($root.'/admin/mobile',0700,true);
 mkdir($root.'/power-space',0700,true);
@@ -31,9 +34,11 @@ foreach(['workspace','account-settings','profile-photo','companion'] as $module)
 }
 mkdir($root.'/nu-mobile/academic',0700,true);
 mkdir($root.'/nu-mobile/study-commerce',0700,true);
+mkdir($root.'/nu-mobile/tma',0700,true);
 foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
-    'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php'] as $file) {
+    'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php',
+    'tma/solver.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
 require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
@@ -54,6 +59,7 @@ function nu_current_account(bool $touch=true): ?array {
         default=>null,
     };
 }
+function nu_auth_wallet_user_id(array $account): int { return $account['id']+100; }
 PHP);
 file_put_contents($root.'/includes/central-wallet-auth.php', <<<'PHP'
 <?php
@@ -254,7 +260,7 @@ try{
     check($status===503&&$data['error']['code']==='PAPERS_UNAVAILABLE','Missing website paper service fails gracefully');
     foreach (['nu_account_wallet_links','nu_ppq_courses','nu_ppq_papers','nu_ppq_purchases','nu_ppq_delivery','orders',
         'nu_cwallet_users','nu_cwallet_accounts','nu_cwallet_orders','nu_cwallet_ledger','nu_mobile_paper_views',
-        'nu_mobile_study_rate','nu_mobile_funding_requests','wallet_payment_intents'] as $table) {
+        'nu_mobile_study_rate','nu_mobile_funding_requests','wallet_payment_intents','nutma_answer_requests'] as $table) {
         $pdo->exec("DROP TABLE IF EXISTS $table");
     }
     $pdo->exec('CREATE TABLE nu_account_wallet_links(account_id INT PRIMARY KEY, wallet_user_id INT NOT NULL);
@@ -289,14 +295,14 @@ PHP);
     [$status,$data]=request('/premium-papers/catalog',query:['q'=>'account']);
     $items=$data['data']['items']??[];
     check($status===200&&array_column($items,'id')===[11]
-        &&$items[0]['price_kobo']===20000&&$items[0]['protected_ready']===true,
-        'Catalogue searches published papers and uses the canonical price and delivery state');
+        &&$items[0]['price_kobo']===20000&&$items[0]['purchased']===true,
+        'Catalogue searches published papers and recognises the existing website purchase');
     [$status,$data]=request('/premium-papers/purchases',identity:'b');
     check($status===200&&$data['data']['items']===[],'Another account cannot list the purchased paper');
     [$status]=request('/premium-papers/11/pdf',identity:'b');
-    check($status===404,'Another account cannot download a protected paper');
-    [$status,$data]=request('/premium-papers/11/pdf');
-    check($status===200&&$data==='%PDF-fixture','The buyer receives the website’s protected delivery');
+    check($status===410,'The old mobile PDF route no longer returns a file');
+    [$status]=request('/premium-papers/11/pdf');
+    check($status===410,'Existing website purchases also use protected mobile reading');
     [$status]=request('/premium-papers/purchases','POST',['paper_ids'=>[11]]);
     check($status===405,'The browse adapter cannot accept payment or create an entitlement');
 
@@ -314,6 +320,8 @@ PHP);
         [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$log,'a']],$unused);
     check(is_resource($generator)&&proc_close($generator)===0,'A clean two-page practice fixture exists for protected reading');
     file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export(['premium_paper_python'=>$python],true).';');
+    [$status,$result]=request('/premium-papers/11/read');
+    check($status===200&&$result['data']['pages']===2,'An existing website purchase opens in the reader without a second payment');
     [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>100]);
     check($status===409&&$result['error']['code']==='PAPER_PRICE_CHANGED','The server rejects an unexpected paper price');
     [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>20000]);
@@ -330,7 +338,7 @@ PHP);
     [$status]=request('/premium-papers/13/page/1',identity:'b',query:['revision'=>$revision]);
     check($status===403,'Another account cannot read or fetch the buyer’s pages');
     [$status]=request('/premium-papers/13/pdf');
-    check($status===404,'Reader access does not grant a portable PDF');
+    check($status===410,'Reading access is served as protected pages only');
 
     $pdo->exec('CREATE TABLE orders(id INT PRIMARY KEY,customer_email VARCHAR(191),amount_paid DECIMAL(10,2),purchased_files TEXT)');
     $pdo->exec('UPDATE nu_accounts SET email_verified_at=NOW()');
@@ -342,11 +350,73 @@ PHP);
     check($status===200&&str_starts_with($websitePdf,'%PDF-'),'Website purchasers receive their own protected file');
     [$status]=request('/exam-summaries/website/1/1/pdf',identity:'b');
     check($status===404,'A website purchase cannot be accessed from a different verified email');
+    $master=str_repeat('c',48);
+    copy($root.'/file_storage/fixture.pdf',$temp.'/nounupdate-private/masters/'.$master.'.pdf');
+    file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
+        .var_export($temp.'/nounupdate-private',true).'; }');
+    $pdo->prepare('UPDATE orders SET purchased_files=? WHERE id=1')->execute([json_encode([
+        ['file_name'=>'Website summary','file_path'=>'file_storage/fixture.pdf'],
+        ['file_name'=>'Protected website summary','file_path'=>$master,'file_id'=>82,'storage_type'=>'private_local','security_level'=>2],
+    ],JSON_THROW_ON_ERROR)]);
+    [$status,$result]=request('/exam-summaries/website');
+    $reader=$result['data']['items'][1]['reader_path']??'';
+    check($status===200&&$reader==='/exam-summaries/website/1/2'&&!str_contains(json_encode($result),$master),
+        'A paid website summary uses the reader without disclosing its master key');
+    [$status,$result]=request($reader.'/read');
+    $revision=$result['data']['revision']??'';
+    check($status===200&&$result['data']['pages']===2,'Private website summary opens with its original page count');
+    [$status,$jpeg]=request($reader.'/page/2',query:['revision'=>$revision]);
+    check($status===200&&str_starts_with($jpeg,"\xff\xd8\xff"),'A private summary returns the requested page');
+    [$status]=request($reader.'/pdf');
+    check($status===409,'Private summary master PDFs cannot be returned by the legacy route');
 
     $pdo->exec("CREATE TABLE wallet_payment_intents(id INT AUTO_INCREMENT PRIMARY KEY,intent_reference VARCHAR(100) UNIQUE,
         wallet_user_id INT,provider VARCHAR(20),purpose VARCHAR(20),status VARCHAR(20),currency CHAR(3),
         metadata_json JSON,expires_at DATETIME,credited_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     file_put_contents($root.'/includes/central-wallet-bootstrap.php','<?php function nu_cwallet_pdo(): PDO { return nu_auth_pdo(); }');
+    $pdo->exec("CREATE TABLE nutma_answer_requests(id INT PRIMARY KEY,wallet_user_id INT,course_code VARCHAR(20),
+        tma CHAR(1),state VARCHAR(20),encrypted_answer TEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
+    $tmaAnswer=['answer_text'=>'Fixture TMA answer','answer_label'=>'B','confidence_score'=>91,'material_page'=>12];
+    $pdo->prepare("INSERT INTO nutma_answer_requests(id,wallet_user_id,course_code,tma,state,encrypted_answer)
+        VALUES(25,101,'GST101','2','complete',?)")->execute([json_encode($tmaAnswer,JSON_THROW_ON_ERROR)]);
+    file_put_contents($temp.'/nounupdate-private/premium-tma-core.php', <<<'PHP'
+<?php
+const NUTMA_PRICE_MINOR=3000;
+function nutma_decrypt(string $data): array { return json_decode($data,true,32,JSON_THROW_ON_ERROR); }
+function nutma_public_answer(array $data): array { return $data; }
+PHP);
+    file_put_contents($root.'/api/premium-tma/answer.php', <<<'PHP'
+<?php
+$body=json_decode(file_get_contents('php://input'),true,32,JSON_THROW_ON_ERROR);
+$account=nu_current_account();
+if (!$account || nu_auth_wallet_user_id($account)!==101 || $body['tma']!=='2'
+    || !hash_equals($_SESSION['nutma_csrf'],$_SERVER['HTTP_X_TMA_CSRF'])
+    || (int)$_SERVER['HTTP_X_NOUN_TMA_EXPECTED_PRICE_MINOR']!==NUTMA_PRICE_MINOR) {
+    http_response_code(403);
+    echo '{"ok":false}';
+    exit;
+}
+http_response_code(200);
+echo '{"ok":true,"already_paid":true,"charged_minor":0,"answer":{"answer_text":"Fixture TMA answer","material_page":12}}';
+exit;
+PHP);
+    [$status,$result]=request('/tma-solver/config');
+    check($status===200&&$result['data']['amount_minor']===3000,'The mobile price uses the same website billing core');
+    $input=['course_code'=>'GST101','tma'=>'2','question'=>'What is this fixture question?',
+        'question_type'=>'auto','options'=>"Option A\nOption B",'expected_price_minor'=>2000];
+    [$status,$result]=request('/tma-solver/answer','POST',$input);
+    check($status===409&&$result['error']['code']==='TMA_PRICE_CHANGED','The mobile adapter rejects a stale TMA price');
+    $input['expected_price_minor']=3000;
+    [$status,$result,$headers]=request('/tma-solver/answer','POST',$input);
+    check($status===200&&$result['data']['answer']['material_page']===12&&$result['data']['charged_minor']===0
+        &&!array_filter($headers,static fn($header)=>str_starts_with($header,'Set-Cookie:')),
+        'The in-app answer uses the authenticated website controller and returns its saved order');
+    [$status,$result]=request('/tma-solver/history');
+    check($status===200&&array_column($result['data']['items'],'id')===[25],'Saved TMA answers follow the same wallet identity');
+    [$status,$result]=request('/tma-solver/history/25');
+    check($status===200&&$result['data']['answer']['answer_text']==='Fixture TMA answer','A prior TMA answer opens without payment');
+    [$status]=request('/tma-solver/history/25',identity:'b');
+    check($status===404,'TMA history is private to the original wallet');
     file_put_contents($root.'/includes/wallet-funding-service.php', <<<'PHP'
 <?php
 final class WalletFundingService {
@@ -421,8 +491,8 @@ PHP);
     throw $error;
 }finally{
     proc_terminate($process);proc_close($process);
-    $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($temp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
     foreach($files as $file){$file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());}
-    rmdir($root);
+    rmdir($temp);
 }
 

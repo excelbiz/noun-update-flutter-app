@@ -128,11 +128,11 @@ class ApiClient {
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
-      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(pdf|read|buy|page/[1-9][0-9]?))$').hasMatch(route)
-      ||route=='/exam-summaries/website'||_websiteSummaryPdf.hasMatch(route)
+      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(read|buy|page/[1-9][0-9]?))$').hasMatch(route)
+      ||route=='/exam-summaries/website'||_websiteSummaryFile.hasMatch(route)
       ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
-      ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
+      ||RegExp(r'^/downloads/[1-9][0-9]{0,17}(?:/pdf|/read|/page/[1-9][0-9]{0,3})?$').hasMatch(route);
   }
 
   Uri _uri(String path) {
@@ -215,6 +215,8 @@ class ApiClient {
     String? idempotencyKey,
   }) async {
     final generation=_sessionGeneration;
+    final timeout = Duration(seconds: path.startsWith('/course-summary') ? 300
+      : path == '/tma-solver/answer' ? 225 : path.startsWith('/pop-bank/') ? 160 : 60);
     final headers = await _headers(path);
     if (idempotencyKey != null) {
       headers['Idempotency-Key'] = idempotencyKey;
@@ -225,15 +227,13 @@ class ApiClient {
           headers: headers,
           body: jsonEncode(body),
         )
-        .timeout(Duration(seconds: path.startsWith('/course-summary') ? 300
-          : path.startsWith('/pop-bank/') ? 100 : 60));
+        .timeout(timeout);
     if (response.statusCode == 401 && _central(path) && !path.startsWith('/auth/') && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       final retryHeaders = await _headers(path);
       if (idempotencyKey != null) retryHeaders['Idempotency-Key'] = idempotencyKey;
       response = await _client.post(_uri(path), headers: retryHeaders,
-        body: jsonEncode(body)).timeout(Duration(seconds: path.startsWith('/course-summary') ? 300
-          : path.startsWith('/pop-bank/') ? 100 : 60));
+        body: jsonEncode(body)).timeout(timeout);
     }
     return _decode(response);
   }
@@ -320,34 +320,37 @@ class ApiClient {
     _decode(response);
   }
 
-  static final _websiteSummaryPdf=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/pdf$');
-  static bool isPrivatePdfPath(String path) => _websiteSummaryPdf.hasMatch(path) ||
-      RegExp(r'^/(downloads/[1-9][0-9]*|premium-papers/[1-9][0-9]{0,9})/pdf$').hasMatch(path);
+  static final _websiteSummaryFile=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/(?:pdf|read|page/[1-9][0-9]{0,3})$');
+  static bool isPrivatePdfPath(String path) => (_websiteSummaryFile.hasMatch(path) && path.endsWith('/pdf')) ||
+      RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(path);
 
-  Future<Uint8List> getProtectedPaperPage(int paper, int page, String revision) async {
-    if (paper<1 || paper>9999999999 || page<1 || page>40 || !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
-      throw const ApiException('Invalid paper page.');
+  Future<Uint8List> getProtectedPage(String readerPath, int page, String revision) async {
+    final validReader = RegExp(r'^/(?:premium-papers/[1-9][0-9]{0,9}|downloads/[1-9][0-9]{0,17})$').hasMatch(readerPath)
+        || _websiteSummaryFile.hasMatch('$readerPath/read');
+    final maxPages = readerPath.startsWith('/premium-papers/') ? 40 : 1200;
+    if (!validReader || page < 1 || page > maxPages || !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
+      throw const ApiException('Invalid document page.');
     }
     final session=_sessionGeneration;
-    final path='/premium-papers/$paper/page/$page?revision=$revision';
+    final path='$readerPath/page/$page?revision=$revision';
     final request=http.Request('GET',_uri(path))..followRedirects=false;
     request.headers.addAll(await _headers(path));
     request.headers['Accept']='image/jpeg';
     if (!request.headers.containsKey('Authorization') || session!=_sessionGeneration) {
-      throw const ApiException('Sign in to read this paper.',statusCode:401);
+      throw const ApiException('Sign in to read this document.',statusCode:401);
     }
     final response=await _client.send(request).timeout(const Duration(seconds:18));
     final bytes=BytesBuilder(copy:false);
     final limit=response.statusCode==200?1600000:16000;
     await for (final chunk in response.stream.timeout(const Duration(seconds:8))) {
-      if (bytes.length+chunk.length>limit) throw const ApiException('This paper page could not be opened.');
+      if (bytes.length+chunk.length>limit) throw const ApiException('This page could not be opened.');
       bytes.add(chunk);
     }
     if (session!=_sessionGeneration) throw const ApiException('Your account changed. Reopen your library.',code:'SESSION_CHANGED');
     final data=bytes.takeBytes();
     if (response.statusCode!=200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
     if (data.length<4 || data[0]!=255 || data[1]!=216 || response.headers['content-type']!='image/jpeg') {
-      throw const ApiException('This paper page could not be opened.');
+      throw const ApiException('This page could not be opened.');
     }
     return data;
   }
@@ -450,7 +453,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.17',
+      'X-App-Version': '0.10.18',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

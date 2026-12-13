@@ -36,15 +36,6 @@ class WebsiteStatus {
         (posted == null || now.isBefore(posted.add(const Duration(hours: 24))));
   }
 
-  Duration get readingTime {
-    final words = caption.trim().split(RegExp(r'\s+')).length;
-    final seconds = switch (kind) {
-      StatusMedia.image when isPoster => (20 + words ~/ 3).clamp(20, 30),
-      StatusMedia.image => (10 + words ~/ 3).clamp(10, 15),
-      _ => (15 + words ~/ 3).clamp(15, 30),
-    };
-    return Duration(seconds: seconds);
-  }
 }
 
 DateTime? _statusDate(String text) {

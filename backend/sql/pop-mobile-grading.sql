@@ -8,3 +8,8 @@ CREATE TABLE IF NOT EXISTS nu_mobile_pop_submissions (
     PRIMARY KEY (account_id, request_key),
     KEY recent_account (account_id, last_attempt_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS nu_mobile_pop_preparation_limits (
+    account_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    window_hour BIGINT UNSIGNED NOT NULL,
+    requests INT UNSIGNED NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

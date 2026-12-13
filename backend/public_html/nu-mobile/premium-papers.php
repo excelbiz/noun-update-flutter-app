@@ -7,7 +7,7 @@ require_once __DIR__.'/paper-reader.php';
 /** Read website purchases and sell access to the in-app reader. */
 function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, string $root, array $config, array $body): never
 {
-    $individual = preg_match('#^/premium-papers/([1-9][0-9]{0,9})/(pdf|read|buy|page/([1-9][0-9]?))$#D', $route, $paper) === 1;
+    $individual = preg_match('#^/premium-papers/([1-9][0-9]{0,9})/(read|buy|page/([1-9][0-9]?))$#D', $route, $paper) === 1;
     try {
         $features = json_decode((string)$accounts->query('SELECT features_json FROM nu_mobile_configuration WHERE id=1')->fetchColumn(), true);
         if (($features['premium_papers_browse'] ?? false) !== true) {
@@ -23,12 +23,11 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
         $walletId = (int)$walletLink->fetchColumn();
         $db = ppq_db();
         $buyer = new NuStudyWallet($db,$accountId,$walletId);
-        $reader = new NuMobilePaperReader((string)($config['premium_paper_python']??''));
+        $reader = new NuMobilePaperReader($config);
         $viewTable = $buyer->row("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
             AND TABLE_NAME='nu_mobile_paper_views' AND ENGINE='InnoDB'")!==null;
         $viewSales = $reader->available() && $walletId>0 && $viewTable
             && $buyer->checkoutReady(['nu_mobile_paper_views','nu_mobile_study_rate']);
-        $exportIds = is_array($config['premium_paper_pdf_sale_ids']??null) ? $config['premium_paper_pdf_sale_ids'] : [];
         $viewJoin = $viewTable ? 'LEFT JOIN nu_mobile_paper_views v ON v.wallet_user_id=? AND v.paper_id=a.id' : '';
         $viewColumn = $viewTable ? 'v.paper_id' : 'NULL';
         $walletArgs = $viewTable ? [$walletId,$walletId] : [$walletId];
@@ -36,20 +35,12 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
         if ($individual) {
             if ($walletId < 1) failure(403, 'WALLET_LINK_REQUIRED', 'Link your Central Wallet to open or purchase papers.');
             $id = (int)$paper[1];
-            $item=$buyer->row("SELECT a.*,c.eligible,b.paper_id AS pdf_purchase,d.paper_id AS protected_id,$viewColumn AS view_purchase
+            $item=$buyer->row("SELECT a.*,c.eligible,b.paper_id AS website_purchase,$viewColumn AS view_purchase
                 FROM nu_ppq_papers a LEFT JOIN nu_ppq_courses c ON c.semester=a.semester AND c.course_code=a.course_code
                 LEFT JOIN nu_ppq_purchases b ON b.paper_id=a.id AND b.wallet_user_id=?
-                LEFT JOIN nu_ppq_delivery d ON d.paper_id=b.paper_id AND d.wallet_user_id=b.wallet_user_id
                 $viewJoin WHERE a.id=? AND a.active=1",[...$walletArgs,$id]);
             if (!$item) failure(404,'PAPER_NOT_AVAILABLE','This paper is unavailable.');
-            if ($paper[2]==='pdf') {
-                $delivery = $item['protected_id']!==null ? ppq_delivery($db,$walletId,$id) : null;
-                if (!$delivery) failure(404,'PAPER_DOWNLOAD_REQUIRED','A paid PDF copy is required to download this paper.');
-                header('Cache-Control: private, no-store');
-                ppq_download($delivery);
-                exit;
-            }
-            $owned = $item['pdf_purchase']!==null || $item['view_purchase']!==null;
+            $owned = $item['website_purchase']!==null || $item['view_purchase']!==null;
             if ($paper[2]==='buy') {
                 if ($owned) response(['data'=>['purchased'=>true,'charged_kobo'=>0]]);
                 if (!$viewSales || (int)$item['eligible']!==1) failure(503,'PAPER_SALES_UNAVAILABLE','In-app reading purchases are unavailable for this paper.');
@@ -82,11 +73,7 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
             if (($_GET['revision']??null)!==$revision) failure(409,'PAPER_CHANGED','This paper changed. Reopen it to read the current copy.');
             $buyer->rate('paper-pages',180);
             $image=$reader->page($item,(int)$paper[3],$walletId);
-            header('Cache-Control: private, no-store');
-            header('Content-Type: image/jpeg');
-            header('Content-Length: '.strlen($image));
-            echo $image;
-            exit;
+            nu_mobile_reader_image($image);
         }
 
         $page = is_string($_GET['page'] ?? null) ? (int)$_GET['page'] : 1;
@@ -111,18 +98,17 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
         }
         $order = $purchases ? ($viewTable ? 'COALESCE(b.created_at,v.created_at) DESC, a.id DESC' : 'b.created_at DESC, a.id DESC') : 'a.course_code, a.id';
         $stmt = $db->prepare("SELECT a.id, a.semester, a.course_code, c.title, a.price_minor,
-                a.page_count, a.question_count, b.paper_id AS pdf_purchase, d.paper_id AS protected_id,
+                a.page_count, a.question_count, b.paper_id AS website_purchase,
                 $viewColumn AS view_purchase
             FROM nu_ppq_papers a
             LEFT JOIN nu_ppq_courses c ON c.semester=a.semester AND c.course_code=a.course_code
             LEFT JOIN nu_ppq_purchases b ON b.paper_id=a.id AND b.wallet_user_id=?
-            LEFT JOIN nu_ppq_delivery d ON d.wallet_user_id=b.wallet_user_id AND d.paper_id=b.paper_id
             $viewJoin
             WHERE a.active=1 $filters ORDER BY $order LIMIT 25 OFFSET $offset");
         $stmt->execute($arguments);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        $items = array_map(static function(array $row) use ($viewSales,$reader,$exportIds): array {
-            $owned = $row['pdf_purchase']!==null || $row['view_purchase']!==null;
+        $items = array_map(static function(array $row) use ($viewSales,$reader): array {
+            $owned = $row['website_purchase']!==null || $row['view_purchase']!==null;
             return [
                 'id' => (int)$row['id'], 'course_code' => $row['course_code'],
                 'title' => $row['title'] ?? $row['course_code'], 'semester' => $row['semester'],
@@ -130,8 +116,6 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
                 'questions' => (int)$row['question_count'], 'purchased' => $owned,
                 'view_ready' => $owned && $reader->available(),
                 'view_for_sale' => !$owned && $viewSales && (int)$row['price_minor']>0,
-                'pdf_for_sale' => $row['pdf_purchase']===null && in_array((int)$row['id'],$exportIds,true),
-                'protected_ready' => $row['protected_id'] !== null,
             ];
         }, array_slice($rows, 0, 24));
         response(['data' => ['enabled' => true, 'semesters' => $semesters, 'items' => $items, 'has_more' => count($rows) > 24]]);

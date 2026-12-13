@@ -1,11 +1,9 @@
 import 'dart:async';
 
-import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
-import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import 'protected_paper_reader.dart';
@@ -30,7 +28,7 @@ class PremiumPapers extends StatefulWidget {
   State<PremiumPapers> createState() => _PremiumPapersState();
 }
 
-class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserver {
+class _PremiumPapersState extends State<PremiumPapers> {
   bool get _supportsReader => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   late bool _signedIn = widget.signedIn;
   bool _purchases = false;
@@ -39,7 +37,6 @@ class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserv
   bool _more = false;
   bool _enabled = true;
   bool _acting = false;
-  bool _refreshOnReturn = false;
   String _query = '';
   String? _semester, _error;
   int _page = 1;
@@ -51,7 +48,6 @@ class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserv
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     if (_signedIn) unawaited(_load());
   }
 
@@ -63,18 +59,10 @@ class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserv
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _cancel();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state==AppLifecycleState.resumed && _refreshOnReturn && _signedIn) {
-      _refreshOnReturn=false;
-      unawaited(_load());
-    }
-  }
 
   Future<void> _login() async {
     if (_signingIn) return;
@@ -176,70 +164,28 @@ class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserv
   }
 
   Future<void> _paperActions(Map<String, dynamic> paper, int id, String title) async {
-    if (_acting) return;
-    final price = paper['price_kobo'] as int?;
-    final reading = _supportsReader && paper['view_ready'] == true;
-    final buying = _supportsReader && paper['view_for_sale'] == true && price != null && price > 0;
-    final download = paper['protected_ready'] == true;
-    final pdfForSale = paper['pdf_for_sale'] == true && price != null && price > 0;
-    final action = await showModalBottomSheet<String>(context:context,showDragHandle:true,builder:(sheet)=>SafeArea(
-      child:Padding(padding:const EdgeInsets.fromLTRB(18,0,18,16),child:Column(
-        mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          Text(title,style:Theme.of(sheet).textTheme.titleLarge),
-          if(reading) ListTile(leading:const Icon(Icons.menu_book_outlined),title:const Text('Read in app'),
-            onTap:()=>Navigator.pop(sheet,'read')),
-          if(buying) ListTile(leading:const Icon(Icons.account_balance_wallet_outlined),title:Text('Buy in-app reading · ${naira(price)}'),
-            onTap:()=>Navigator.pop(sheet,'buy')),
-          if(download) ListTile(leading:const Icon(Icons.download_outlined),title:const Text('Download your paid PDF'),
-            onTap:()=>Navigator.pop(sheet,'download')),
-          if(pdfForSale) ListTile(leading:const Icon(Icons.open_in_new),title:Text('Buy a downloadable PDF · ${naira(price)}'),
-            subtitle:const Text('Complete the separate purchase on the website.'),onTap:()=>Navigator.pop(sheet,'website')),
-          if(!reading&&!buying&&!download&&!pdfForSale)
-            Padding(padding:const EdgeInsets.symmetric(vertical:14),child:Text(_supportsReader
-              ? 'This paper is temporarily unavailable.' : 'Protected in-app reading is available on Android.')),
-        ],
-      )),
-    ));
-    if (!mounted || action==null || _acting) return;
-    if (action=='read') {
+    if (_acting || !_supportsReader) return;
+    if (paper['view_ready'] == true) {
       await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title));
       return;
     }
-    if (action=='website') {
-      final url=Uri.https('nounupdate.com','/premium-past-questions.php',{
-        'semester':'${paper['semester']}','q':'${paper['course_code']}',
-      });
-      _refreshOnReturn=true;
-      if (!await openContentLink(url) && mounted) {
-        _refreshOnReturn=false;
-        nuMessage(context,'Could not open the website checkout.');
-      }
-      return;
-    }
-    if (action=='buy') {
-      final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
-        title:Text('Read $title'),content:Text('Pay ${naira(price)} from your Central Wallet for in-app reading access.'),
-        actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
-          FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Confirm payment'))],
-      ));
-      if (!mounted || confirmed!=true || _acting) return;
-    }
+    final price = paper['price_kobo'] as int?;
+    if (paper['view_for_sale'] != true || price == null || price <= 0) return;
     final session=widget.api.sessionGeneration;
+    final confirmed=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+      title:Text('Read $title'),content:Text('Pay ${naira(price)} from your Central Wallet for protected reading access in the app.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Confirm payment'))],
+    ));
+    if (!mounted || confirmed!=true || _acting || session!=widget.api.sessionGeneration) return;
     setState(()=>_acting=true);
     try {
-      if (action=='download') {
-        final bytes=await widget.api.getPdf('/premium-papers/$id/pdf');
-        if (!mounted || session!=widget.api.sessionGeneration) return;
-        final name=title.replaceAll(RegExp(r'[^A-Za-z0-9 _.-]'),'').trim();
-        await FileSaver.instance.saveAs(name:name,bytes:bytes,fileExtension:'pdf',mimeType:MimeType.pdf);
-      } else {
-        await widget.api.postJson('/premium-papers/$id/buy',{'expected_price_kobo':price});
-        await widget.onWalletChanged();
-        if (!mounted || session!=widget.api.sessionGeneration) return;
-        await _load();
-        if (mounted && session==widget.api.sessionGeneration) {
-          await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title));
-        }
+      await widget.api.postJson('/premium-papers/$id/buy',{'expected_price_kobo':price});
+      await widget.onWalletChanged();
+      if (!mounted || session!=widget.api.sessionGeneration) return;
+      await _load();
+      if (mounted && session==widget.api.sessionGeneration) {
+        await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title));
       }
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -262,14 +208,14 @@ class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserv
     final title = '${paper['title'] ?? code}';
     final price = paper['price_kobo'] as num?;
     final ready = _supportsReader && paper['view_ready'] == true;
-    final status = ready ? 'Read in app' : paper['protected_ready']==true
-        ? 'Paid PDF copy' : _supportsReader && paper['view_for_sale']==true && price!=null
-        ? '${naira(price)} in-app reading' : paper['pdf_for_sale']==true ? 'PDF available for purchase' : 'Temporarily unavailable';
+    final forSale = _supportsReader && paper['view_for_sale']==true && price!=null;
+    final status = ready ? 'Read in app' : forSale ? '${naira(price)} in-app reading'
+        : !_supportsReader ? 'Protected reading is available on Android' : 'Temporarily unavailable';
     return GlassRow(
       icon: ready ? Icons.lock_outline : Icons.description_outlined,
       title: title == code ? code : '$code · $title',
       subtitle: "${paper['semester']} POP · $status",
-      onTap: id==null || id<1 || _acting ? null : () => _paperActions(paper,id,'$code ${paper['semester']} POP'),
+      onTap: id==null || id<1 || _acting || (!ready && !forSale) ? null : () => _paperActions(paper,id,'$code ${paper['semester']} POP'),
     );
   }
 

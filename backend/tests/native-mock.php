@@ -21,7 +21,7 @@ $pdo->exec("INSERT INTO user_semester_courses VALUES(12,2,'2026_2'),(13,2,'2026_
 $q=$pdo->prepare('INSERT INTO questions(course_id,question_type,question_text,options,answer,explanation) VALUES(?,?,?,?,?,?)');
 foreach([[1,70],[2,100],[3,5]] as [$course,$count])for($i=1;$i<=$count;$i++){
     $fill=$i%2===0;
-    $q->execute([$course,$fill?'fill-in':'mcq',"Question $i", $fill?null:'["First","Second","Third","Fourth"]',
+    $q->execute([$course,$fill?'fill_in_the_blank':'mcq',"Question $i", $fill?null:'["First","Second","Third","Fourth"]',
         $fill?'Green':'B','Worked explanation']);
 }
 $checks=0;
@@ -33,6 +33,10 @@ $ambiguous=new NuMobileMock($pdo,63,'ambiguous@example.test');
 ok($me->courses('CIT842')[0]['available']===true&&$other->courses('CIT842')[0]['available']===false,'Course activation is checked against the verified site identity');
 ok(rejects(fn()=>$other->start(2,'timed'),403)&&rejects(fn()=>$ambiguous->start(2,'timed'),403),'Unverified and ambiguous identities cannot start a paid course');
 ok(rejects(fn()=>$other->start(3,'timed'),409),'Too few verified questions prevents a shortened timed attempt');
+$short=$other->start(3,'practice');
+ok($short['total']===5&&$short['deadline']===null&&in_array('fill-in',array_column($short['questions'],'type'),true),
+    'Practice can use a shorter bank with the website fill-in labels');
+$other->change($short['id'],'finish',[]);
 $start=$other->start(1,'timed');$id=$start['id'];
 ok($start['total']===70&&$start['deadline']-$start['server_now']===3600,'Two-unit course uses 70 questions and a 60-minute server deadline');
 ok(!array_key_exists('answer',$start['questions'][0])&&!array_key_exists('explanation',$start['questions'][0]),'Active question payload gives no answer key or explanation');
@@ -46,7 +50,7 @@ ok($save['status']==='active'&&$other->active()['current']===1
 $result=$other->change($id,'finish',[]);
 ok($result['score']===1&&$result['skipped']===69&&$result['review'][0]['status']==='correct',
     'Existing grading handles option keys and case-normalised fill-in responses');
-ok($other->change($id,'finish',[])['score']===1&&count($other->history())===1,'Repeated finish requests do not create duplicate results');
+ok($other->change($id,'finish',[])['score']===1&&count($other->history())===2,'Repeated finish requests do not create duplicate results');
 $long=$me->start(2,'timed');
 ok($long['total']===100&&$long['deadline']-$long['server_now']===5400,'Three-unit course uses 100 questions and 90 minutes');
 $pdo->prepare('UPDATE nu_mobile_mock_runs SET deadline=? WHERE id=?')->execute([time()-1,$long['id']]);

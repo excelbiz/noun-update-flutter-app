@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
 import '../core/assessments.dart';
-import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -221,8 +220,9 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                       await _load();
                     }
                   }),
-              TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/mock')),
-                icon:const Icon(Icons.open_in_new),label:const Text('Open website Mock E-Exam')),
+              if (_error is ApiException && (_error as ApiException).code == 'MOCK_BANK' && _mode == 'timed')
+                TextButton(onPressed: () => setState(() { _mode = 'practice'; _error = null; }),
+                  child: const Text('Switch to Practice Mode')),
               const SizedBox(height: 9),
             ],
             const _MockLabel('Select Course'),

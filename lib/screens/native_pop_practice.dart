@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
-import '../core/content_links.dart';
 import '../core/assessments.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
@@ -32,7 +31,8 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   final course = TextEditingController();
   String difficulty = '';
   late String scope;
-  bool signingIn = false;
+  bool signingIn = false, preparing = false;
+  Object? preparationError;
   bool get signedIn => RegExp(r'^\d+$').hasMatch(scope);
   late Future<List<Map<String, dynamic>>> papers;
 
@@ -102,7 +102,35 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       return;
     }
     final next = _load(code, difficulty);
-    setState(() { papers = next; });
+    setState(() { papers = next; preparationError = null; });
+  }
+
+  Future<void> prepare() async {
+    if (preparing) return;
+    final code=exactCourseCode(course.text);
+    if (code==null) {nuMessage(context,'Enter a course code such as MTH301.');return;}
+    if (!signedIn) await signIn();
+    if (!mounted || !signedIn || preparing) return;
+    final session=widget.api.sessionGeneration;
+    setState(() {preparing=true;preparationError=null;});
+    try {
+      final data=unpack(await widget.api.postJson('/pop-bank/prepare',{
+        'course_code':code,'difficulty':difficulty.isEmpty?'moderate':difficulty,
+      }));
+      if (!mounted || session!=widget.api.sessionGeneration) return;
+      final id=data['id'], revision=data['revision'];
+      if (id is! String || !_paperId.hasMatch(id) || revision is! String || !_paperId.hasMatch(revision)
+          || records(data['questions']).length!=6 || data['duration_minutes'] is! int) {
+        throw const ApiException('The prepared paper is incomplete.');
+      }
+      setState(()=>preparing=false);
+      await pushNu(context,PopWrittenExam(api:widget.api,scope:scope,paper:data));
+      if(mounted && session==widget.api.sessionGeneration) search();
+    } catch (error) {
+      if (mounted && session==widget.api.sessionGeneration) setState(()=>preparationError=error);
+    } finally {
+      if (mounted && preparing) setState(()=>preparing=false);
+    }
   }
 
   @override
@@ -115,7 +143,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   Widget build(BuildContext context) => NuPage(
     title: popTitle,
     child: ListView(padding: const EdgeInsets.fromLTRB(15, 10, 15, 28), children: [
-      const GlassHero(title: 'Practise with pen and paper', subtitle: 'Written practice for POP courses',
+      const GlassHero(title: 'Practise a written exam', subtitle: 'Prepare a paper, type answers and review your marks',
         icon: Icons.edit_note_rounded),
       const NuTitle('Find a practice paper', subtitle: 'Choose a POP course and difficulty to open a written exam.'),
       if (widget.courses.isNotEmpty)
@@ -135,7 +163,11 @@ class _NativePopPracticeState extends State<NativePopPractice> {
           DropdownMenuItem(value: option.key, child: Text(option.value))],
         onChanged: (value) { setState(() => difficulty = value ?? ''); search(); }),
       const SizedBox(height: 10),
-      GlassAction(label: 'Find POP papers', icon: Icons.search, onPressed: search),
+      GlassAction(label: preparing?'Preparing your paper…':'Start written practice',icon:Icons.edit_note,
+        onPressed:preparing||signingIn?null:prepare),
+      if(preparing) const LinearProgressIndicator(semanticsLabel:'Preparing POP practice paper'),
+      if(preparationError!=null) StudyError(feature:'Written practice',error:preparationError!,retry:prepare),
+      TextButton.icon(onPressed:preparing?null:search, icon:const Icon(Icons.search),label:const Text('Find saved POP papers')),
       const NuTitle('POP practice papers'),
       if (!signedIn && widget.onSignIn != null)
         GlassAction(label: 'Sign in to find website practice papers', icon: Icons.login,
@@ -150,12 +182,10 @@ class _NativePopPracticeState extends State<NativePopPractice> {
             else StudyNotice(
               title: 'No written practice papers found',
               message: signedIn
-                  ? 'No complete saved paper matches these filters. Try another POP course or difficulty.'
-                  : 'Sign in to search the website question bank.',
+                  ? 'Choose a course and start written practice to prepare a paper in the app.'
+                  : 'Sign in to use the POP question bank.',
             ),
             const SizedBox(height: 8),
-            TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/exam-practice.html')),
-              icon:const Icon(Icons.open_in_new),label:const Text('Open website exam practice')),
             GlassRow(
               icon: Icons.history_edu_outlined, title: 'Browse published Past Questions',
               subtitle: 'Find available exam papers while more written practice is published.',

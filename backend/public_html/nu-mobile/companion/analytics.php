@@ -8,7 +8,13 @@ final class NuPremiumAnalytics {
     public static function mockPdoFromEnvironment(): ?PDO {
         $dsn=trim((string)(getenv('NU_MOCK_DB_DSN')?:''));
         $user=(string)(getenv('NU_MOCK_DB_USER')?:'');
-        $pass=(string)(getenv('NU_MOCK_DB_PASSWORD')?:'');
+        $pass=(string)(getenv('NU_MOCK_DB_PASSWORD')?:getenv('NU_MOCK_DB_PASS')?:'');
+        if ($dsn==='') {
+            $name=(string)(getenv('NU_MOCK_DB_NAME')?:'');
+            $host=(string)(getenv('NU_MOCK_DB_HOST')?:'localhost');
+            if ($name!=='' && $user!=='' && preg_match('/\A[A-Za-z0-9_-]+\z/',$name)
+                && preg_match('/\A[A-Za-z0-9.-]+\z/',$host)) $dsn='mysql:host='.$host.';dbname='.$name.';charset=utf8mb4';
+        }
         if($dsn==='')return null;
         try{
             return new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_STRINGIFY_FETCHES=>false]);

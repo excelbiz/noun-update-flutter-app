@@ -1,126 +1,125 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Use the website solver as the only answer and billing engine. Its existing
- * session cookie, CSRF protection, wallet checks and purchase dedupe still run.
- * No HTTP redirect is followed and nothing is sent to a third-party host.
- */
-final class NuTmaRelay {
-    private CurlHandle $curl;
-    private string $controller='/api/premium-tma/answer.php';
-    private const ORIGIN='https://nounupdate.com';
-    public function __construct(string $cookieName,string $token,string $userAgent) {
-        if(!function_exists('curl_init')||!preg_match('/^[a-zA-Z0-9_\-]{1,80}$/D',$cookieName)
-            ||!preg_match('/^[a-f0-9]{64}$/D',$token)||strpbrk($userAgent,"\r\n\0")!==false) {
-            throw new NuFailure(503,'TMA_SOLVER_SETUP','The TMA Solver connection is not ready.');
-        }
-        if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
-        $this->curl=curl_init();
-        curl_setopt_array($this->curl,[
-            CURLOPT_COOKIEFILE=>'',CURLOPT_COOKIE=>$cookieName.'='.$token,
-            CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_FOLLOWLOCATION=>false,
-            // Central Auth revokes a token if the browser fingerprint changes.
-            CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_USERAGENT=>$userAgent,
-        ]);
+/** Runs the existing website answer controller inside the authenticated mobile request. */
+final class NuMobileTmaSolver
+{
+    private readonly string $controller;
+    private readonly string $privateDirectory;
+
+    public function __construct(string $root, private readonly ?int $requiredPrice = null)
+    {
+        $this->controller = $root.'/api/premium-tma/answer.php';
+        $this->privateDirectory = dirname($root).'/nounupdate-private';
     }
 
-    public function __invoke(string $intent,?array $body=null,string $csrf='',int $price=0): array {
-        $result=$this->request($intent,$body,$csrf,$price);
-        if ($intent==='quote'&&in_array($result[0],[404,405],true)&&$this->controller==='/api/premium-tma/answer.php') {
-            $this->controller='/api/premium-tma/mobile.php';
-            return $this->request('quote',null,'',0);
+    public function configuration(): array
+    {
+        $core = $this->privateDirectory.'/premium-tma-core.php';
+        if (!is_readable($core) || !is_readable($this->controller)) {
+            throw new NuFailure(503, 'TMA_SOLVER_SETUP', 'The TMA answer service is temporarily unavailable.');
         }
-        return $result;
+        require_once $core;
+        $price = defined('NUTMA_PRICE_MINOR') ? NUTMA_PRICE_MINOR : null;
+        if (!is_int($price) || $price < 1 || $price > 1000000
+            || ($this->requiredPrice !== null && $price !== $this->requiredPrice)) {
+            throw new NuFailure(503, 'TMA_PRICE_SETUP', 'The current solver price could not be verified.');
+        }
+        return ['enabled' => true, 'amount_minor' => $price, 'currency' => 'NGN'];
     }
 
-    private function request(string $intent,?array $body,string $csrf,int $price): array {
-        $path=match($intent){
-            'quote'=>$this->controller.'?mobile_quote=1',
-            'portal'=>'/premium-tma-portal',
-            'answer'=>$this->controller,
-        };
-        $raw='';
-        $options=[
-            CURLOPT_URL=>self::ORIGIN.$path,
-            CURLOPT_HTTPHEADER=>$intent==='answer'?[
-                'Accept: application/json','Content-Type: application/json',
-                'Origin: '.self::ORIGIN,'Referer: '.self::ORIGIN.'/premium-tma-portal',
-                'X-TMA-CSRF: '.$csrf,'X-NOUN-TMA-Expected-Price-Minor: '.$price,
-            ]:['Accept: '.($intent==='portal'?'text/html':'application/json')],
-            CURLOPT_TIMEOUT=>$intent==='answer'?46:7,
-            CURLOPT_WRITEFUNCTION=>static function($ch,string $part)use(&$raw):int {
-                if(strlen($raw)+strlen($part)>750000)return 0;
-                $raw.=$part;return strlen($part);
-            },
-        ];
-        if ($intent==='answer') {
-            $options[CURLOPT_POST]=true;
-            $options[CURLOPT_POSTFIELDS]=json_encode($body,JSON_THROW_ON_ERROR);
-        } else {
-            $options[CURLOPT_HTTPGET]=true;
+    public static function validateSubmission(array $input, int $price): void
+    {
+        $code = self::validate($input, 'course_code', 5, 12);
+        if (!preg_match('/^[A-Z]{2,8}[0-9]{3,4}$/D', $code)) {
+            throw new NuFailure(422, 'TMA_COURSE', 'Enter a course code like GST101.');
         }
-        curl_setopt_array($this->curl,$options);
-        $ok=curl_exec($this->curl);
-        $status=(int)curl_getinfo($this->curl,CURLINFO_RESPONSE_CODE);
-        if ($ok!==true) return [0,''];
-        return [$status,$raw];
-    }
-}
-
-final class NuMobileTmaSolver {
-    public function __construct(private Closure $relay, private ?int $requiredPrice=null) {}
-
-    public function configuration(): array {
-        [$status,$raw]=($this->relay)('quote');
-        $data=json_decode($raw,true,16);
-        if ($status===401) {
-            throw new NuFailure(503,'TMA_SESSION_SETUP','The website solver could not verify the mobile sign-in.');
+        self::validate($input, 'question', 12, 3200);
+        if (!in_array($input['tma'] ?? null, ['1','2','3'], true)) {
+            throw new NuFailure(422, 'TMA_ASSIGNMENT', 'Select TMA 1, 2 or 3.');
         }
-        if ($status===503 && ($data['code']??null)==='controller_needs_price_hook') {
-            throw new NuFailure(503,'TMA_PRICE_HOOK','The live TMA controller needs the mobile price hook.');
+        $type = $input['question_type'] ?? null;
+        if (!in_array($type, ['auto','fitg'], true)) {
+            throw new NuFailure(422, 'TMA_INPUT', 'Choose a valid question type.');
         }
-        if ($status!==200||!is_array($data)||($data['ok']??null)!==true||($data['mobile_price_guard']??null)!==1
-            ||!is_int($data['amount_minor']??null)||$data['amount_minor']<1||$data['amount_minor']>1000000
-            ||($data['currency']??null)!=='NGN') {
-            throw new NuFailure(503,'TMA_SOLVER_SETUP','The website solver is not accepting mobile requests yet. The archive remains free.');
-        }
-        if ($this->requiredPrice!==null && $data['amount_minor']!==$this->requiredPrice) {
-            throw new NuFailure(503,'TMA_PRICE_SETUP','The website solver price needs to be confirmed by NOUN Update.');
-        }
-        return ['enabled'=>true,'amount_minor'=>$data['amount_minor'],'currency'=>'NGN'];
-    }
-
-    public function answer(array $input): array {
-        $code=$this->validate($input,'course_code',5,12);
-        if(!preg_match('/^[A-Z]{2,8}[0-9]{3,4}$/D',$code))throw new NuFailure(422,'TMA_COURSE','Enter a course code like GST101.');
-        $question=$this->validate($input,'question',12,3200);
-        $type=$input['question_type']??null;
-        $tma=$input['tma']??null;
-        if(!in_array($tma,['1','2','3'],true)) {
-            throw new NuFailure(422,'TMA_ASSIGNMENT','Select TMA 1, 2 or 3.');
-        }
-        if(!in_array($type,['auto','fitg'],true)) {
-            throw new NuFailure(422,'TMA_INPUT','Choose a valid question type.');
-        }
-        $options=$type==='fitg'?'':$this->validate($input,'options',3,3200);
-        if ($type==='auto') {
-            $choices=preg_split('/\R/u',$options,-1,PREG_SPLIT_NO_EMPTY)?:[];
-            $choices=array_values(array_filter($choices,static fn(string $s)=>trim($s)!==''));
-            if (count($choices)<2||count($choices)>8) {
-                throw new NuFailure(422,'TMA_OPTIONS','Put two to eight answer options on separate lines.');
+        if ($type === 'auto') {
+            $options = self::validate($input, 'options', 3, 3200);
+            $choices = array_filter(preg_split('/\R/u', $options) ?: [], static fn(string $s): bool => trim($s) !== '');
+            if (count($choices) < 2 || count($choices) > 8) {
+                throw new NuFailure(422, 'TMA_OPTIONS', 'Put two to eight answer options on separate lines.');
             }
+        } elseif (($input['options'] ?? '') !== '') {
+            throw new NuFailure(422, 'TMA_OPTIONS', 'Clear the options for a fill-in question.');
         }
-        // No portal request or wallet charge is possible without the quote
-        // handshake. The web controller rechecks it before a debit.
-        $price=$this->configuration()['amount_minor'];
-        if (($input['expected_price_minor']??null)!==$price) {
-            throw new NuFailure(409,'TMA_PRICE_CHANGED','Review the current price before checking this answer.');
+        if (($input['expected_price_minor'] ?? null) !== $price) {
+            throw new NuFailure(409, 'TMA_PRICE_CHANGED', 'Review the current price before checking this answer.');
         }
-        [$status,$portal]=($this->relay)('portal');
-        $csrf=$status===200?self::extractCsrf($portal):null;
-        if ($csrf===null)throw new NuFailure(503,'TMA_SOLVER_SETUP','The website solver could not start a secure session. No answer was requested.');
-        [$status,$raw]=($this->relay)('answer',['course_code'=>$code,'tma'=>$tma,'question_type'=>$type,'question'=>$question,'options'=>$options],$csrf,$price);
+    }
+
+    public function dispatch(array $input): never
+    {
+        $price = $this->configuration()['amount_minor'];
+        self::validateSubmission($input, $price);
+
+        // The Central API has already authenticated the bearer. Supply a
+        // private, request-scoped CSRF pair to the existing controller.
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        session_id('');
+        if (!session_start(['use_cookies'=>0, 'use_only_cookies'=>1, 'use_strict_mode'=>1, 'cache_limiter'=>''])) {
+            throw new NuFailure(503, 'TMA_SOLVER_SETUP', 'The solver could not start an answer session.');
+        }
+        $session = session_id();
+        register_shutdown_function(static function () use ($session): void {
+            if (session_status() === PHP_SESSION_ACTIVE && session_id() === $session) session_destroy();
+        });
+        $csrf = bin2hex(random_bytes(32));
+        $_SESSION['nutma_csrf'] = $csrf;
+        $_SERVER['HTTP_X_TMA_CSRF'] = $csrf;
+        $_SERVER['HTTP_X_NOUN_TMA_EXPECTED_PRICE_MINOR'] = (string)$price;
+
+        // The website controller owns the wallet debit and exits with JSON.
+        // Translate that response without an HTTP round trip or a browser.
+        ob_start(static function (string $body) use ($price): string {
+            try {
+                $payload = ['data'=>self::result((int)http_response_code(), $body, $price)];
+            } catch (NuFailure $error) {
+                http_response_code($error->status);
+                $payload = ['error'=>['code'=>$error->reason,'message'=>$error->getMessage()]];
+            }
+            return json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        });
+        require $this->controller;
+        exit;
+    }
+
+    public function history(int $walletId, ?int $answerId = null): array
+    {
+        $price = $this->configuration()['amount_minor'];
+        $db = nu_cwallet_pdo();
+        if ($answerId !== null) {
+            $query = $db->prepare("SELECT id,course_code,tma,encrypted_answer FROM nutma_answer_requests
+                WHERE id=? AND wallet_user_id=? AND state='complete' AND encrypted_answer IS NOT NULL");
+            $query->execute([$answerId,$walletId]);
+            $row = $query->fetch(PDO::FETCH_ASSOC);
+            if (!$row || !$row['encrypted_answer']) {
+                throw new NuFailure(404, 'TMA_ANSWER_MISSING', 'This saved answer is unavailable.');
+            }
+            $data = json_encode(['ok'=>true, 'already_paid'=>true, 'charged_minor'=>0,
+                'answer'=>nutma_public_answer(nutma_decrypt((string)$row['encrypted_answer']))],
+                JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+            return self::result(200, $data, $price) + ['course_code'=>$row['course_code'], 'tma'=>(string)$row['tma']];
+        }
+        $query = $db->prepare("SELECT id,course_code,tma,created_at FROM nutma_answer_requests
+            WHERE wallet_user_id=? AND state='complete' AND encrypted_answer IS NOT NULL
+            ORDER BY id DESC LIMIT 40");
+        $query->execute([$walletId]);
+        return ['items' => array_map(static fn(array $row): array => [
+            'id'=>(int)$row['id'], 'course_code'=>$row['course_code'], 'tma'=>(string)$row['tma'], 'created_at'=>$row['created_at'],
+        ], $query->fetchAll(PDO::FETCH_ASSOC))];
+    }
+
+    public static function result(int $status, string $raw, int $price): array
+    {
         $data=json_decode($raw,true,24);
         $providerCode=is_array($data)?($data['code']??''):'';
         if ($status===409&&$providerCode==='price_changed') {
@@ -164,7 +163,7 @@ final class NuMobileTmaSolver {
         return is_int($value)&&$value>=$min&&$value<=$max?$value:null;
     }
 
-    private function validate(array $input,string $key,int $minimum,int $limit): string {
+    private static function validate(array $input,string $key,int $minimum,int $limit): string {
         $value=$input[$key]??null;
         if(!is_string($value)||!mb_check_encoding($value,'UTF-8')||mb_strlen(trim($value))<$minimum||mb_strlen($value)>$limit) {
             throw new NuFailure(422,'TMA_INPUT','Check the question, course code and answer options.');
@@ -172,11 +171,4 @@ final class NuMobileTmaSolver {
         return trim($value);
     }
 
-    public static function extractCsrf(string $page): ?string {
-        $doc=new DOMDocument();
-        if (!@$doc->loadHTML($page,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return null;
-        $form=(new DOMXPath($doc))->query('//form[@id="tma-solver-form"]')->item(0);
-        $csrf=$form instanceof DOMElement?$form->getAttribute('data-csrf'):'';
-        return preg_match('/^[A-Za-z0-9_\-+.=\/]{16,256}$/D',$csrf)?$csrf:null;
-    }
 }

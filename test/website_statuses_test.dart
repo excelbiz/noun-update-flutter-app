@@ -95,17 +95,12 @@ void main() {
         now: DateTime.utc(2026, 12, 13, 12),
       );
       expect(statuses.map((status) => status.id), ['2', '3', '4']);
-      expect(statuses.map((status) => status.readingTime.inSeconds), [
-        20,
-        30,
-        10,
-      ]);
       expect(statuses[1].link.toString(), 'https://nounupdate.com/news/');
     },
   );
 
   testWidgets(
-    'text statuses advance only while playing and update viewed rings',
+    'text statuses stay open until Next and update viewed rings',
     (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       SharedPreferences.setMockInitialValues({});
@@ -136,17 +131,10 @@ void main() {
       await tester.tap(find.text('Registration is open'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byTooltip('Pause status'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 90));
       expect(find.byType(StatusViewer), findsOneWidget);
       expect(find.text('1 / 2'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Play status'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 10));
-      expect(find.text('1 / 2'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 7));
+      await tester.tap(find.byTooltip('Next status'));
       await tester.pump();
       expect(find.text('2 / 2'), findsOneWidget);
       await tester.tap(find.byTooltip('Previous status'));
@@ -163,7 +151,7 @@ void main() {
     },
   );
 
-  testWidgets('holding an update pauses the timer and swiping down closes it', (
+  testWidgets('swiping down closes a status without moving to another', (
     tester,
   ) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

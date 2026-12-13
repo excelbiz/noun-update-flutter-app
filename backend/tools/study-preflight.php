@@ -45,14 +45,22 @@ probe('POP '.$course, static function() use ($root,$course): string {
 probe('POP grading storage',static function() use($root): string {
     $db=NuWebsitePopBank::connect($root)->connection();
     if (!$db->query('SELECT account_id,request_key,result_json FROM nu_mobile_pop_submissions LIMIT 0')
+        || !$db->query('SELECT account_id,window_hour,requests FROM nu_mobile_pop_preparation_limits LIMIT 0')
         || !$db->query('SELECT user_email,score,total_marks,exam_details FROM user_exam_history LIMIT 0'))
         throw new RuntimeException('POP history storage is unavailable.');
-    return 'website POP history and submission storage are readable';
+    return 'website history, paper preparation and grading storage are readable';
 });
 
 require_once $root.'/nu-mobile/bootstrap.php';
 require_once $root.'/nu-mobile/companion/analytics.php';
 require_once $root.'/nu-mobile/past-questions/service.php';
+require_once $root.'/nu-mobile/tma/solver.php';
+probe('TMA Solver', static function() use($root,$nuConfig): string {
+    if (($nuConfig['tma_solver_enabled']??true)!==true) return 'disabled in mobile configuration';
+    $price=isset($nuConfig['tma_expected_price_minor'])?(int)$nuConfig['tma_expected_price_minor']:null;
+    $result=(new NuMobileTmaSolver($root,$price))->configuration();
+    return 'website core ready at '.$result['amount_minor'].' kobo per new successful answer';
+});
 $mock=null;
 probe('Mock question bank', static function() use (&$mock,$nuConfig): string {
     $mock=isset($nuConfig['mock_db'])?nu_connect($nuConfig['mock_db']):NuPremiumAnalytics::mockPdoFromEnvironment();
@@ -84,19 +92,21 @@ probe('Past Questions source', static function() use ($nuConfig): string {
 if ($fileId!=='') {
     probe('Exam Summary #'.$fileId, static function() use ($nuConfig,$fileId): string {
         $content=nu_connect($nuConfig['content_db']);
-        $statement=$content->prepare('SELECT file_path FROM files WHERE id=?');
+        $statement=$content->prepare('SELECT * FROM files WHERE id=?');
         $statement->execute([$fileId]);
-        $stored=$statement->fetchColumn();
-        if (!is_string($stored)) return 'catalogue entry is missing';
+        $row=$statement->fetch(PDO::FETCH_ASSOC);
+        if (!$row) throw new RuntimeException('Catalogue entry is missing.');
         require_once $nuConfig['root'].'/nu-mobile/study-commerce/pdfs.php';
-        try {
-            $pdfs=new NuExamPdfs($nuConfig);
-            $pdf=$pdfs->open((string)($nuConfig['exam_summary_local_files'][(int)$fileId]??$stored),true);
-            fclose($pdf['stream']);
-            return 'catalogue PDF is accessible to the mobile API';
-        } catch (NuFailure $error) {
-            return 'could not verify PDF ('.$error->reason.')';
+        if (($row['storage_type']??null)==='private_local'||(int)($row['security_level']??0)>=2) {
+            require_once $nuConfig['root'].'/nu-mobile/study-commerce/summary-reader.php';
+            $reader=new NuSummaryReader($nuConfig);
+            $result=$reader->read(NuSummaryReader::source((string)$row['file_path']),0);
+            return 'private master readable ('.$result['pages'].' pages)';
         }
+        $pdfs=new NuExamPdfs($nuConfig);
+        $pdf=$pdfs->open((string)($nuConfig['exam_summary_local_files'][(int)$fileId]??$row['file_path']),true);
+        fclose($pdf['stream']);
+        return 'catalogue PDF is accessible to the mobile API';
     });
 }
 

@@ -48,8 +48,9 @@ final class NuMobileMock
 
     private function access(): array
     {
+        if ($this->verifiedEmail === null) return [];
         $semester = (string)($this->rows("SELECT setting_value FROM settings WHERE setting_key='current_semester' LIMIT 1")[0]['setting_value'] ?? '');
-        if ($semester === '' || $this->verifiedEmail === null) return [];
+        if ($semester === '') return [];
         // Never guess between two legacy accounts or use an unverified email.
         $rows = $this->rows('SELECT id FROM mock_users WHERE LOWER(email)=LOWER(?) LIMIT 2', [$this->verifiedEmail]);
         if (count($rows) !== 1) return [];
@@ -116,13 +117,16 @@ final class NuMobileMock
         $source->execute();
         $questions = [];
         while ($row = $source->fetch(PDO::FETCH_ASSOC)) {
+            $row['question_type'] = nuQuizQuestionType($row);
             if (!nuQuizGradeQuestion($row,null)['counted'] || trim((string)$row['question_text']) === '') continue;
             $questions[] = $row;
             if (count($questions) === $limit) break;
         }
         $source->closeCursor();
-        if (count($questions) !== $limit) {
-            throw new NuMockFailure(409,'MOCK_BANK','There are not enough verified questions for a full attempt in this course.');
+        if (!$questions || ($mode==='timed' && count($questions) !== $limit)) {
+            throw new NuMockFailure(409,'MOCK_BANK',$questions
+                ? 'This course has '.count($questions).' usable questions. Choose Practice Mode or select a course with a complete timed paper.'
+                : 'There are no usable questions for this course yet.');
         }
         $now = time();
         $deadline = $mode==='timed' ? $now+$time : null;
@@ -131,7 +135,7 @@ final class NuMobileMock
             $stmt = $this->attempts->prepare('INSERT INTO nu_mobile_mock_runs
             (id,account_id,active_account_id,course_id,course_code,course_title,mode,questions_json,answers_json,visited_json,started_at,deadline,question_count)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
-            $stmt->execute([$id,$this->account,$this->account,$courseId,$course['name'],$course['title'],$mode,self::json($questions),'{}','[0]',$now,$deadline,$limit]);
+            $stmt->execute([$id,$this->account,$this->account,$courseId,$course['name'],$course['title'],$mode,self::json($questions),'{}','[0]',$now,$deadline,count($questions)]);
         } catch (PDOException $e) {
             if (($e->errorInfo[1] ?? null) === 1062 && ($other = $this->active())) return $other;
             throw self::storageFailure($e);
@@ -237,7 +241,7 @@ final class NuMobileMock
             return $base+['status'=>'active','current'=>(int)$row['current_index'],'visited'=>self::parsed($row['visited_json']),
                 'answers'=>(object)$answers,
                 'questions'=>array_map(static fn($q)=>[
-                    'type'=>strtolower(trim((string)$q['question_type'])),
+                    'type'=>nuQuizQuestionType($q),
                     'text'=>self::plain($q['question_text']),
                     'options'=>array_map([self::class,'plain'],nuQuizOptions($q)??[]),
                 ],$questions)];

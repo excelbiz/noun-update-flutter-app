@@ -62,10 +62,17 @@ function nuQuizResolveOption(array $options, string $value): ?int
     return count($found) === 1 ? $found[0] : null;
 }
 
+function nuQuizQuestionType(array $question): string
+{
+    $type = preg_replace('/[\s_]+/', '-', strtolower(trim((string)($question['question_type'] ?? ''))));
+    return in_array($type, ['fill', 'fill-in', 'fill-in-blank', 'fill-in-the-blank', 'fill-in-the-blanks',
+        'fill-the-gap', 'fitb', 'fib', 'blank', 'short', 'short-answer', 'text'], true) ? 'fill-in' : (string)$type;
+}
+
 /** Check the student response BEFORE saving it, without trusting the browser's answer key. */
 function nuQuizValidateResponse(array $question, string $value): ?string
 {
-    $type = strtolower(trim((string) ($question['question_type'] ?? '')));
+    $type = nuQuizQuestionType($question);
     if ($value === '') {
         return '';
     }
@@ -83,7 +90,7 @@ function nuQuizValidateResponse(array $question, string $value): ?string
 /** @return array<string, mixed> */
 function nuQuizGradeQuestion(array $question, ?string $response): array
 {
-    $type = strtolower(trim((string) ($question['question_type'] ?? '')));
+    $type = nuQuizQuestionType($question);
     $key = trim((string) ($question['answer'] ?? ''));
     $base = [
         'status' => 'needs_review',

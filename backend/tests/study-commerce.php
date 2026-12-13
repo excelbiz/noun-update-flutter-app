@@ -144,7 +144,7 @@ function request(string $route,?array $data=null,?string $token='a',array $query
         'header'=>implode("\r\n",$headers),'content'=>$data===null?'':json_encode($data,JSON_THROW_ON_ERROR)]]);
     $res=file_get_contents('http://'.$address.'/api/'.($public?'v1':'central').'/index.php?'.http_build_query(['route'=>$route]+$query),false,$ctx);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$matches);
-    if(str_starts_with((string)$res,'%PDF-'))return [(int)($matches[1]??0),$res];
+    if(str_starts_with((string)$res,'%PDF-')||str_starts_with((string)$res,"\xff\xd8\xff"))return [(int)($matches[1]??0),$res];
     return [(int)($matches[1]??0),json_decode((string)$res,true,32,JSON_THROW_ON_ERROR)];
 }
 
@@ -213,6 +213,21 @@ try{
 
     [$status]=request('/pop-bank/cache-jil100-easy');
     check($status===404,'An incomplete or invalid cached pool cannot be opened');
+    [$status,$json]=request('/pop-bank/prepare',['course_code'=>'JIL100','difficulty'=>'moderate']);
+    check($status===200&&$json['data']['revision']===$paper['revision'],'POP preparation reuses the complete website paper');
+    $generated=0;
+    $generate=static function(string $course,string $difficulty) use($cached,&$generated):void {
+        $generated++;
+        for ($i=0;$i<6;$i++) {
+            $cached->execute([$course,$difficulty,"New prompt $i","New model answer $i",json_encode([
+                '_format_version'=>'noun_pop_v2','_question_role'=>$i===0?'compulsory':'optional',
+            ],JSON_THROW_ON_ERROR)]);
+        }
+    };
+    $fresh=$bank->prepare(12,'JIL100','easy',$generate);
+    check(count($fresh['questions'])===6&&$fresh['difficulty']==='easy'
+        &&$bank->prepare(12,'JIL100','easy',$generate)===$fresh&&$generated===1,
+        'POP prepares a missing paper once and reopens the website cache');
     [$status,$json]=request('/mock/status');
     check($status===200&&$json['data']===['question_bank'=>true,'attempt_storage'=>true],'Mock status probes question and attempt storage');
     [$status,$json]=request('/mock/courses',null,'a',['q'=>'GST101']);
@@ -305,6 +320,36 @@ try{
     [$status,$json]=request('/premium/analytics/pop');
     check($status===200&&$json['data']['recent'][0]['score']===66,
         'Premium POP analytics reads the same history as the website grader');
+
+    $python=getenv('NU_TEST_PYTHON')?:'/usr/bin/python3';
+    $master=str_repeat('a',48);
+    mkdir($temp.'/private/masters',0700,true);
+    $generator=proc_open([$python,'-c','import fitz, sys; d=fitz.open(); d.new_page(); d.save(sys.argv[1])',
+        $temp.'/private/masters/'.$master.'.pdf'],[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$temp.'/server.log','a']],$unused);
+    check(is_resource($generator)&&proc_close($generator)===0,'Private catalogue has a real PDF master');
+    $settings=require $root.'/nu-mobile/config.local.php';
+    $settings['study_pdf_python']=$python;
+    file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export($settings,true).';');
+    file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
+        .var_export($temp.'/private',true).'; }');
+    $content->exec("ALTER TABLE files ADD storage_type VARCHAR(20) NULL, ADD security_level INT NULL");
+    $content->prepare("INSERT INTO files VALUES (7,'Private Exam Summary',100,?,'private_local',2)")->execute([$master]);
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[7]]);
+    check($status===200&&!str_contains(json_encode($json),$master)&&$debits()===4,'A summary stored as a private key can be quoted');
+    $privateQuote=$json['data']['quote_id'];
+    [$status,$json]=request('/exam-summaries/purchase',['quote_id'=>$privateQuote]);
+    $reader=$json['data']['items'][0]['reader_path']??'';
+    check($status===200&&str_starts_with($reader,'/downloads/')&&$debits()===5&&$balance()===37335,
+        'Wallet checkout grants an in-app private reader in the same transaction');
+    [$status,$json]=request($reader.'/read');
+    $revision=$json['data']['revision'];
+    check($status===200&&$json['data']['pages']===1,'The purchased private summary opens in the in-app reader');
+    [$status,$bytes]=request($reader.'/page/1',null,'a',['revision'=>$revision]);
+    check($status===200&&str_starts_with($bytes,"\xff\xd8\xff"),'The buyer receives a rendered page from the private master');
+    [$status]=request($reader.'/read',null,'b');
+    check($status===404,'Another account cannot open the purchased private summary');
+    [$status]=request($reader.'/pdf');
+    check($status===409,'The original private PDF stays behind the reader');
 
 } catch(Throwable $e){
     echo file_get_contents($temp.'/server.log');

@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
 import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/screens/native_pop_practice.dart';
-import 'package:noun_update_student_app/screens/pop_written_exam.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _PopApi extends ApiClient {
@@ -29,9 +28,20 @@ class _PopApi extends ApiClient {
 }
 
 class _GradingApi extends ApiClient {
+  _GradingApi(this.paper);
+  final Map<String, dynamic> paper;
+  Map<String,dynamic>? preparation;
   Map<String,dynamic>? submission;
+
+  @override
+  Future<Map<String,dynamic>> getJson(String path) async => {'data': {'items': []}};
+
   @override
   Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey})async{
+    if (path=='/pop-bank/prepare') {
+      preparation=body;
+      return {'data':paper};
+    }
     expect(path,'/pop-bank/cache-mth301-moderate/grade');
     submission=body;
     return {'data':{'score':66,'total_marks':70,'percentage':94,'history_saved':true,'questions':[
@@ -115,7 +125,6 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final api = _GradingApi();
     final boundary = GlobalKey();
     final paper = <String,dynamic>{
       'id':'cache-mth301-moderate','course_code':'MTH301','revision':'mth301-moderate-123456789dea',
@@ -123,11 +132,17 @@ void main() {
       'duration_minutes':90,'questions':[for(var i=0;i<6;i++)
         {'prompt':'Show the reasoning in question ${i+1}.','model_answer':'Model answer ${i+1}','marks':i==0?25:15}],
     };
+    final api = _GradingApi(paper);
     await tester.pumpWidget(RepaintBoundary(key:boundary,child:MaterialApp(
       theme:buildGreenGlass(brightness:Brightness.light),debugShowCheckedModeBanner:false,
-      home:PopWrittenExam(api:api,scope:'101',paper:paper),
+      home:NativePopPractice(api:api,scope:'101',initialCourse:'MTH301'),
     )));
     await tester.pumpAndSettle();
+    final practice=find.text('Start written practice');
+    await tester.ensureVisible(practice);
+    await tester.tap(practice);
+    await tester.pumpAndSettle();
+    expect(api.preparation,{'course_code':'MTH301','difficulty':'moderate'});
     await tester.tap(find.text('Start examination'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField),'Written answer');

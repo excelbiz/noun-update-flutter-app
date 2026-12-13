@@ -303,14 +303,10 @@ class StatusViewer extends StatefulWidget {
   State<StatusViewer> createState() => _StatusViewerState();
 }
 
-class _StatusViewerState extends State<StatusViewer>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver {
   static const _background = Color(0xff101916);
-  static const _segmentMs = 60000;
-  late final _progress = AnimationController(vsync: this);
+  final _progress = ValueNotifier<double>(0);
   late int _index = widget.start;
-  final _durations = <String, int>{};
-  int _segment = 0;
   int _generation = 0;
   var _ready = false;
   var _failed = false;
@@ -324,7 +320,6 @@ class _StatusViewerState extends State<StatusViewer>
   };
   var _openingLink = false;
   var _seeking = false;
-  var _advanceScheduled = false;
   int? _pointer;
   double _dragDown = 0;
   ImageProvider? _image;
@@ -333,16 +328,11 @@ class _StatusViewerState extends State<StatusViewer>
   WebsiteStatus get _item => widget.items[_index];
   bool get _play =>
       _active && !_held && !_paused && !_closing && !_openingLink && !_seeking;
-  int _segments(WebsiteStatus item) =>
-      ((_durations[item.seenKey] ?? 1) + _segmentMs - 1) ~/ _segmentMs;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _progress.addStatusListener((status) {
-      if (_video == null && status == AnimationStatus.completed) _advance();
-    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_show(_index));
     });
@@ -351,11 +341,11 @@ class _StatusViewerState extends State<StatusViewer>
   Future<void> _show(int index) async {
     final generation = ++_generation;
     _discardVideo();
-    _progress.reset();
+    _progress.value = 0;
     setState(() {
       _index = index;
       _image = null;
-      _segment = 0;
+      _paused = false;
       _seeking = false;
       _ready = false;
       _failed = false;
@@ -371,10 +361,6 @@ class _StatusViewerState extends State<StatusViewer>
           if (!mounted || generation != _generation) return;
           await video.setVolume(_muted ? 0 : 1);
           if (!mounted || generation != _generation) return;
-          _durations[item.seenKey] = video.value.duration.inMilliseconds.clamp(
-            1,
-            86400000,
-          );
           video.addListener(_onVideo);
         case StatusMedia.image:
           final width =
@@ -403,14 +389,12 @@ class _StatusViewerState extends State<StatusViewer>
     if (!mounted || generation != _generation || _failed) return;
     setState(() => _ready = true);
     widget.onView(item);
-    _progress.duration = item.readingTime;
     _syncPlayback();
   }
 
   void _mediaFailed(int generation) {
     if (!mounted || generation != _generation || _failed) return;
     _discardVideo();
-    _progress.stop();
     setState(() => _failed = true);
   }
 
@@ -423,57 +407,38 @@ class _StatusViewerState extends State<StatusViewer>
     }
     final total = value.duration.inMilliseconds;
     if (total > 0) {
-      final position = value.position.inMilliseconds.clamp(0, total);
-      final currentSegment = (position ~/ _segmentMs).clamp(
-        0,
-        _segments(_item) - 1,
-      );
-      if (currentSegment != _segment) setState(() => _segment = currentSegment);
-      final start = _segment * _segmentMs;
-      final end = (start + _segmentMs).clamp(start + 1, total);
-      _progress.value = ((position - start) / (end - start))
-          .clamp(0, 1)
-          .toDouble();
+      _progress.value = value.position.inMilliseconds.clamp(0, total) / total;
     }
-    if (value.isCompleted && _play) _advance();
-  }
-
-  void _advance() {
-    if (_advanceScheduled || !_play) return;
-    _advanceScheduled = true;
-    final generation = _generation;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _advanceScheduled = false;
-      if (mounted && _play && generation == _generation) _nextItem();
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    if (value.isCompleted && !_paused && !_seeking) {
+      setState(() => _paused = true);
+    }
   }
 
   void _syncPlayback() {
-    if (!_ready || _failed) return;
     final video = _video;
-    if (video != null) {
-      if (_play && video.value.isCompleted) {
-        _advance();
-        return;
-      }
-      unawaited(
-        (_play ? video.play() : video.pause()).catchError((Object _) {
-          if (identical(_video, video)) _mediaFailed(_generation);
-        }),
-      );
-    } else if (_play) {
-      if (_progress.isCompleted) {
-        _advance();
-      } else {
-        _progress.forward();
-      }
-    } else {
-      _progress.stop();
-    }
+    if (!_ready || _failed || video == null) return;
+    final play = _play && !video.value.isCompleted;
+    if (video.value.isPlaying == play) return;
+    unawaited((play ? video.play() : video.pause()).catchError((Object _) {
+      if (identical(_video, video)) _mediaFailed(_generation);
+    }));
   }
 
-  void _togglePause() {
+  Future<void> _togglePause() async {
+    final video = _video;
+    if (!_ready || video == null || _seeking) return;
+    if (video.value.isCompleted) {
+      _seeking = true;
+      try {
+        await video.seekTo(Duration.zero);
+      } catch (_) {
+        if (identical(_video, video)) _mediaFailed(_generation);
+        return;
+      } finally {
+        _seeking = false;
+      }
+      if (!mounted || !identical(_video, video)) return;
+    }
     setState(() => _paused = !_paused);
     _syncPlayback();
   }
@@ -518,42 +483,14 @@ class _StatusViewerState extends State<StatusViewer>
     unawaited(video.dispose());
   }
 
-  Future<void> _seek(int segment) async {
-    final video = _video;
-    if (video == null || _seeking) return;
-    _seeking = true;
-    _syncPlayback();
-    try {
-      await video.seekTo(Duration(milliseconds: segment * _segmentMs));
-    } catch (_) {
-      if (identical(_video, video)) _mediaFailed(_generation);
-    } finally {
-      if (mounted && identical(_video, video)) {
-        _seeking = false;
-        _syncPlayback();
-      }
-    }
-  }
-
   void _previous() {
-    if (_closing || _seeking) return;
-    if (_segment > 0) {
-      unawaited(_seek(_segment - 1));
-    } else if (_index > 0) {
+    if (!_closing && !_seeking && _index > 0) {
       unawaited(_show(_index - 1));
     }
   }
 
   void _next() {
     if (_closing || _seeking) return;
-    if (_ready && _video != null && _segment + 1 < _segments(_item)) {
-      unawaited(_seek(_segment + 1));
-    } else {
-      _nextItem();
-    }
-  }
-
-  void _nextItem() {
     if (_index + 1 == widget.items.length) {
       _close();
     } else {
@@ -635,11 +572,12 @@ class _StatusViewerState extends State<StatusViewer>
                         onPressed: _toggleSound,
                         icon: Icon(_muted ? Icons.volume_off : Icons.volume_up),
                       ),
-                    IconButton(
-                      tooltip: _paused ? 'Play status' : 'Pause status',
-                      onPressed: _togglePause,
-                      icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-                    ),
+                    if (mediaPlayer)
+                      IconButton(
+                        tooltip: _paused ? 'Play status' : 'Pause status',
+                        onPressed: _ready ? _togglePause : null,
+                        icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+                      ),
                     IconButton(
                       tooltip: 'Close status',
                       onPressed: _close,
@@ -709,7 +647,7 @@ class _StatusViewerState extends State<StatusViewer>
                   children: [
                     IconButton(
                       tooltip: 'Previous status',
-                      onPressed: _index > 0 || _segment > 0 ? _previous : null,
+                      onPressed: _index > 0 ? _previous : null,
                       icon: const Icon(Icons.chevron_left),
                     ),
                     Text(
@@ -737,26 +675,17 @@ class _StatusViewerState extends State<StatusViewer>
       child: Row(
         children: [
           for (var i = 0; i < widget.items.length; i++)
-            for (
-              var segment = 0;
-              segment < _segments(widget.items[i]);
-              segment++
-            )
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 1.4),
-                  child: i == _index && segment == _segment
-                      ? AnimatedBuilder(
-                          animation: _progress,
-                          builder: (_, _) => _progressBar(_progress.value),
-                        )
-                      : _progressBar(
-                          i < _index || (i == _index && segment < _segment)
-                              ? 1
-                              : 0,
-                        ),
-                ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1.4),
+                child: i == _index && _video != null
+                    ? ValueListenableBuilder<double>(
+                        valueListenable: _progress,
+                        builder: (_, value, _) => _progressBar(value),
+                      )
+                    : _progressBar(i < _index || (i == _index && _ready) ? 1 : 0),
               ),
+            ),
         ],
       ),
     ),

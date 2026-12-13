@@ -3,34 +3,49 @@ declare(strict_types=1);
 
 require_once __DIR__.'/wallet.php';
 require_once __DIR__.'/pdfs.php';
+require_once __DIR__.'/summary-reader.php';
 
 final class NuCentralExamSummaries
 {
     private ?PDO $content=null;
+    private ?bool $privateCatalogue=null;
     private readonly NuExamPdfs $pdfs;
+    private readonly NuSummaryReader $reader;
 
     public function __construct(
         private readonly NuStudyWallet $buyer,
         private readonly array $config,
         ?NuExamPdfs $pdfs=null,
         private readonly ?NuWebsiteExamOrders $websiteOrders=null,
-    ) { $this->pdfs=$pdfs??new NuExamPdfs($config); }
+    ) {
+        $this->pdfs=$pdfs??new NuExamPdfs($config);
+        $this->reader=new NuSummaryReader($config);
+    }
 
     private function content(): PDO
     { return $this->content??=nu_connect($this->config['content_db']); }
 
     private function items(array $ids, bool $verify): array
     {
-        $sql='SELECT id,name,price,file_path FROM files WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY id';
+        $this->privateCatalogue??=(int)$this->content()->query("SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='files' AND COLUMN_NAME IN ('storage_type','security_level')")->fetchColumn()===2;
+        $columns=$this->privateCatalogue?',storage_type,security_level':'';
+        $sql='SELECT id,name,price,file_path'.$columns.' FROM files WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY id';
         $s=$this->content()->prepare($sql);
         $s->execute($ids);
         $items=[];
         foreach($s->fetchAll(PDO::FETCH_ASSOC) as $row){
-            $source=(string)($this->config['exam_summary_local_files'][(int)$row['id']]??$row['file_path']);
+            $private=($row['storage_type']??null)==='private_local' || (int)($row['security_level']??0)>=2;
+            $source=$private ? NuSummaryReader::source((string)$row['file_path'])
+                : (string)($this->config['exam_summary_local_files'][(int)$row['id']]??$row['file_path']);
             if ($verify) {
                 try {
-                    $pdf=$this->pdfs->open($source,true);
-                    fclose($pdf['stream']);
+                    if ($private) {
+                        $this->reader->read($source,$this->buyer->account);
+                    } else {
+                        $pdf=$this->pdfs->open($source,true);
+                        fclose($pdf['stream']);
+                    }
                 } catch (NuFailure $e) {
                     if (!in_array($e->reason,['FILE_UNAVAILABLE','DRIVE_PDF_UNAVAILABLE'],true)) throw $e;
                     throw new NuFailure(422,$e->reason,'Exam Summary #'.(int)$row['id'].' has no accessible PDF. Your wallet has not been charged.');
@@ -156,21 +171,37 @@ final class NuCentralExamSummaries
             AND EXISTS(SELECT 1 FROM nu_mobile_exam_items i WHERE i.order_id=o.id AND i.account_id=?)",
             [$id,$this->buyer->account]);
         if(!$order)throw new NuFailure(404,'ORDER_NOT_FOUND','This order is not in your account.');
-        $items=$this->buyer->run('SELECT id,file_id,name,price_minor AS price_kobo FROM nu_mobile_exam_items
+        $items=$this->buyer->run('SELECT id,file_id,name,file_path,price_minor AS price_kobo FROM nu_mobile_exam_items
             WHERE order_id=? AND account_id=? ORDER BY id',[$id,$this->buyer->account])->fetchAll(PDO::FETCH_ASSOC);
         $order['id']=(int)$order['id'];
         $order['total_kobo']=(int)$order['total_kobo'];
         $order['items']=array_map(static fn(array $r)=>['id'=>(int)$r['id'],'file_id'=>(int)$r['file_id'],
-            'name'=>$r['name'],'price_kobo'=>(int)$r['price_kobo']],$items);
+            'name'=>$r['name'],'price_kobo'=>(int)$r['price_kobo'],
+            'reader_path'=>NuSummaryReader::isPrivate($r['file_path'])?'/downloads/'.$r['id']:null],$items);
         return $order;
     }
 
-    public function document(int $id, bool $probe = false): array
+    private function ownedFile(int $id): array
     {
         $row=$this->buyer->row("SELECT i.file_id,i.file_path FROM nu_mobile_exam_items i JOIN nu_cwallet_orders o ON o.id=i.order_id
             WHERE i.id=? AND i.account_id=? AND o.service_code='mobile_exam_summary' AND o.status='fulfilled'",
             [$id,$this->buyer->account]);
-        if(!$row)throw new NuFailure(404,'FILE_NOT_OWNED','This PDF is not in your account.');
+        if(!$row)throw new NuFailure(404,'FILE_NOT_OWNED','This summary is not in your account.');
+        return $row;
+    }
+
+    public function read(int $id, ?int $page=null, mixed $revision=null): array|string
+    {
+        $row=$this->ownedFile($id);
+        return $this->reader->read($row['file_path'],$this->buyer->account,$page,$revision);
+    }
+
+    public function document(int $id, bool $probe = false): array
+    {
+        $row=$this->ownedFile($id);
+        if (NuSummaryReader::isPrivate($row['file_path'])) {
+            throw new NuFailure(409,'SUMMARY_READER_ONLY','Open this protected summary in the latest NOUN Update reader.');
+        }
         try {
             return $this->pdfs->open($row['file_path'],$probe);
         } catch (NuFailure $e) {

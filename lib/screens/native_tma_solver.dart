@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
 import '../core/archive_catalogue.dart';
-import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -129,12 +128,7 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
       if (!mounted || session != widget.api.sessionGeneration) return;
       setState(() => result = data);
       widget.onAnswer?.call();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = resultKey.currentContext;
-        if (target != null && mounted)
-          Scrollable.ensureVisible(target,
-              duration: const Duration(milliseconds: 230));
-      });
+      _scrollToAnswer();
     } catch (error) {
       if (mounted && session == widget.api.sessionGeneration) {
         setState(() {
@@ -149,6 +143,37 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
       }
     } finally {
       if (mounted) setState(() => sending = false);
+    }
+  }
+
+  void _scrollToAnswer() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = resultKey.currentContext;
+      if (target != null && mounted) {
+        Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 230));
+      }
+    });
+  }
+
+  Future<void> _savedAnswers() async {
+    if (!signedIn) await signIn();
+    if (!mounted || !signedIn) return;
+    final session=widget.api.sessionGeneration;
+    final id=await pushNu<int>(context,_SavedTmaAnswers(api:widget.api));
+    if (!mounted || id==null || session!=widget.api.sessionGeneration) return;
+    setState(() {sending=true;failure=null;});
+    try {
+      final saved=unpack(await widget.api.getJson('/tma-solver/history/$id'));
+      if (!mounted || session!=widget.api.sessionGeneration) return;
+      course.text='${saved['course_code']}';
+      question.clear();
+      options.clear();
+      setState(() {tma='${saved['tma']}';blank=false;result=saved;});
+      _scrollToAnswer();
+    } catch (error) {
+      if (mounted && session==widget.api.sessionGeneration) setState(()=>failure=error);
+    } finally {
+      if (mounted) setState(()=>sending=false);
     }
   }
 
@@ -228,6 +253,7 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
   @override
   Widget build(BuildContext context) => NuPage(
       title: 'TMA Solver',
+      actions:[IconButton(tooltip:'Saved answers',onPressed:sending?null:_savedAnswers,icon:const Icon(Icons.history))],
       child: ListView(
         padding: const EdgeInsets.fromLTRB(13, 12, 13, 26),
         children: [
@@ -257,14 +283,13 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
                   }
                   final amount = snapshot.data;
                   if (amount == null) {
-                    return Column(children:[StudyError(
+                    return StudyError(
                       feature: 'TMA Solver',
                       error:
                           snapshot.error ?? 'The price could not be checked.',
                       retry: () => setState(() => quote = price()),
                       signIn: signIn,
-                    ),TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/premium-tma-portal')),
-                      icon:const Icon(Icons.open_in_new),label:const Text('Open website TMA Solver'))]);
+                    );
                   }
                   return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -416,6 +441,33 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
               'Study guidance only. This tool does not submit assignments to NOUN.'),
         ],
       ));
+}
+
+class _SavedTmaAnswers extends StatefulWidget {
+  const _SavedTmaAnswers({required this.api});
+  final ApiClient api;
+  @override
+  State<_SavedTmaAnswers> createState()=>_SavedTmaAnswersState();
+}
+
+class _SavedTmaAnswersState extends State<_SavedTmaAnswers> {
+  late var _answers=_load();
+  Future<List<Map<String,dynamic>>> _load() async => records(unpack(await widget.api.getJson('/tma-solver/history'))['items']);
+
+  @override
+  Widget build(BuildContext context)=>NuPage(title:'Saved TMA answers',child:FutureBuilder(
+    future:_answers,builder:(context,snapshot){
+      if(snapshot.connectionState!=ConnectionState.done) return const Center(child:CircularProgressIndicator());
+      if(snapshot.hasError)return Padding(padding:const EdgeInsets.all(14),child:StudyError(
+        feature:'Saved answers',error:snapshot.error!,retry:()=>setState(()=>_answers=_load())));
+      final rows=snapshot.data??[];
+      return ListView(padding:const EdgeInsets.all(14),children:[
+        if(rows.isEmpty)const StudyNotice(title:'No saved answers yet',message:'Your completed solver requests will appear here.'),
+        for(final row in rows)GlassRow(icon:Icons.history_edu_outlined,title:"${row['course_code']} · TMA ${row['tma']}",
+          subtitle:'${row['created_at']}',onTap:row['id'] is int?()=>Navigator.pop(context,row['id'] as int):null),
+      ]);
+    },
+  ));
 }
 
 Map<String, dynamic> _map(dynamic value) =>
