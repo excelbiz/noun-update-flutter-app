@@ -10,9 +10,9 @@ final class NuTmaRelay {
     private CurlHandle $curl;
     private string $controller='/api/premium-tma/answer.php';
     private const ORIGIN='https://nounupdate.com';
-    public function __construct(string $cookieName,string $token) {
+    public function __construct(string $cookieName,string $token,string $userAgent) {
         if(!function_exists('curl_init')||!preg_match('/^[a-zA-Z0-9_\-]{1,80}$/D',$cookieName)
-            ||!preg_match('/^[a-f0-9]{64}$/D',$token)) {
+            ||!preg_match('/^[a-f0-9]{64}$/D',$token)||strpbrk($userAgent,"\r\n\0")!==false) {
             throw new NuFailure(503,'TMA_SOLVER_SETUP','The TMA Solver connection is not ready.');
         }
         if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
@@ -20,7 +20,8 @@ final class NuTmaRelay {
         curl_setopt_array($this->curl,[
             CURLOPT_COOKIEFILE=>'',CURLOPT_COOKIE=>$cookieName.'='.$token,
             CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_FOLLOWLOCATION=>false,
-            CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_USERAGENT=>'NOUNUpdateMobile/TMA',
+            // Central Auth revokes a token if the browser fingerprint changes.
+            CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_USERAGENT=>$userAgent,
         ]);
     }
 

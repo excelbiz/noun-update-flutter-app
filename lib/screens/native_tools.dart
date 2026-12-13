@@ -5,7 +5,6 @@ import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pdfrx/pdfrx.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 import '../core/api_client.dart';
 import '../core/content_links.dart';
 import '../core/offline_materials.dart';
@@ -34,7 +33,6 @@ class _NativePdfState extends State<NativePdf>{
  int? pdfSession;
  bool exporting=false;
  bool get purchased=>ApiClient.isPrivatePdfPath(widget.path);
- bool get protectedPaper=>widget.path.startsWith('/premium-papers/');
  Object? error;
  bool saved=false,saving=false,fullScreen=false;
  int? bookmark;
@@ -99,22 +97,6 @@ class _NativePdfState extends State<NativePdf>{
    nuMessage(context,'This PDF link could not be opened.');
   }
  }
- Future<String?> _paperPassword()async{
-  if(!mounted||pdfSession!=widget.api.sessionGeneration)return null;
-  var password='';
-  return showDialog<String>(context:context,builder:(context)=>AlertDialog(
-   title:const Text('Unlock protected PDF'),
-   content:TextField(
-    autofocus:true,obscureText:true,autocorrect:false,enableSuggestions:false,
-    textInputAction:TextInputAction.done,
-    decoration:const InputDecoration(labelText:'Matriculation number'),
-    onChanged:(value)=>password=value.trim().toLowerCase(),
-    onSubmitted:(_){if(password.isNotEmpty)Navigator.pop(context,password);}),
-   actions:[
-    TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
-    FilledButton(onPressed:(){if(password.isNotEmpty)Navigator.pop(context,password);},child:const Text('Unlock')),
-   ]));
- }
  Widget _pdfViewer(BuildContext context){
   final scheme=Theme.of(context).colorScheme;
   final params=PdfViewerParams(
@@ -131,7 +113,7 @@ class _NativePdfState extends State<NativePdf>{
   return path!=null
    ?PdfViewer.file(path,key:ValueKey(_documentLoad),controller:controller,params:params,initialPageNumber:_initialPage)
    :PdfViewer.data(_documentBytes!,sourceName:widget.path,key:ValueKey(_documentLoad),controller:controller,params:params,
-      passwordProvider:protectedPaper?_paperPassword:null,initialPageNumber:_initialPage);
+      initialPageNumber:_initialPage);
  }
  Future<void> save()async{
   if(saving||saved||!canDownload)return;
@@ -240,7 +222,7 @@ class _NativePdfState extends State<NativePdf>{
      const PopupMenuItem(value:'full',child:Text('Full-screen reading')),
      if(purchased&&purchasedBytes!=null) ...[
        PopupMenuItem(value:'download',enabled:!exporting,child:const Text('Download PDF')),
-       if(!protectedPaper)PopupMenuItem(value:'print',enabled:!exporting,child:const Text('Print PDF')),
+       PopupMenuItem(value:'print',enabled:!exporting,child:const Text('Print PDF')),
      ],
      if(canDownload)PopupMenuItem(value:'offline',enabled:!saving&&!saved,
        child:Text(saved?'Available offline':'Save for offline reading')),
@@ -283,13 +265,6 @@ class _NativeDownloadsState extends State<NativeDownloads> {
    });
   }));
 }
-
-class NativeCheckout extends StatefulWidget {const NativeCheckout(this.url,{super.key});final String url;@override State<NativeCheckout> createState()=>_NativeCheckoutState();}
-class _NativeCheckoutState extends State<NativeCheckout>{WebViewController? controller;String? error;bool returned=false;int progress=0;
- @override void initState(){super.initState();final uri=Uri.tryParse(widget.url);if(uri==null||uri.scheme!='https'||!(uri.host=='paystack.com'||uri.host.endsWith('.paystack.com'))){error='Invalid payment address.';return;}
- controller=WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted)..setNavigationDelegate(NavigationDelegate(onProgress:(v){if(mounted)setState(()=>progress=v);},onNavigationRequest:(request){final u=Uri.tryParse(request.url);if(u==null||u.scheme!='https')return NavigationDecision.prevent;if(u.host=='nounupdate.com'||u.host.endsWith('.nounupdate.com')){if(!returned){returned=true;WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)Navigator.pop(context);});}return NavigationDecision.prevent;}return NavigationDecision.navigate;},onWebResourceError:(e){if(e.isForMainFrame==true&&mounted)setState(()=>error='Payment could not load. Close this screen and recheck the same payment.');}))..loadRequest(uri);
- }
- @override Widget build(BuildContext context)=>NuPage(title:'Secure Paystack payment',actions:[TextButton(onPressed:()=>Navigator.pop(context),child:Text('Done',style:TextStyle(color:nuGold)))],child:Column(children:[if(progress<100)LinearProgressIndicator(value:progress/100),if(error!=null)Padding(padding:EdgeInsets.all(16),child:Text(error!)),if(controller!=null)Expanded(child:WebViewWidget(controller:controller!))]));}
 
 class MaterialLibrary extends StatefulWidget {
   const MaterialLibrary({

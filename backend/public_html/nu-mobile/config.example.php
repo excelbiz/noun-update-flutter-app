@@ -33,6 +33,10 @@ return [
     'exam_fee_basis_points' => 150,
     // Existing files.id => PDF path relative to public_html, inside download_roots.
     // 'exam_summary_local_files' => [123 => 'file_storage/course-summary.pdf'],
+    // Existing cPanel Python executable with PyMuPDF and Pillow, used to render paid reader pages.
+    // 'premium_paper_python' => '/home/your-account/virtualenv/papers/3.12/bin/python',
+    // Published papers approved for an optional separately purchased PDF through the website.
+    // 'premium_paper_pdf_sale_ids' => [123],
     // Enable only after testing the existing site's protected TMA price hook.
     // 'tma_solver_enabled' => true,
     // Optional Android/iOS News & Posts banner; leave off before AdMob review.

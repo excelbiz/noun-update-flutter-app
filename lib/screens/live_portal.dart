@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
+import '../core/content_links.dart';
 import '../core/appearance.dart';
 import '../core/study_activity.dart';
 import '../core/archive_catalogue.dart';
@@ -100,7 +101,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
 
  List<Map<String,dynamic>> services=[];
  Map<String,dynamic>? profile,wallet;
- int tab=0;bool busy=false,walletFundingAvailable=false;String search='';
+ int tab=0;bool busy=false;String search='';
  String? accountError,pendingReference;
  late Future<Map<String,dynamic>> feed=_feed();
  late Future<Map<String,dynamic>> _dashboardCalendar=_loadDashboardCalendar();
@@ -215,7 +216,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    _refreshNotifications();
    unawaited(_refreshStatusUpdates());
    setState((){_dashboardQuoteRefresh++;_studyRevision++;});
-   if(profile!=null)_loadAccount();
+   if(pendingReference!=null)unawaited(_recheck(quiet:true));
+   else if(profile!=null)_loadAccount();
   }else{
    _notificationPoll?.cancel();
   }
@@ -270,7 +272,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    if(!mounted||generation!=api.sessionGeneration)return;
    if(workspace.scope!=scope){await _workspace(scope,bootstrapRemote:bootstrapWorkspace);}else{await workspace.load(bootstrapRemote:bootstrapWorkspace);await _refreshTimetable();}
   }
-  if(mounted&&generation==api.sessionGeneration){setState((){profile=p;wallet=b['wallet']==null?null:Map<String,dynamic>.from(b['wallet'] as Map);pendingReference=p==null?null:prefs.getString('nu_pending_${p['id']}');accountError=b['wallet_warning'] as String?;walletFundingAvailable=flags?['wallet_funding']==true;photoAvailable=flags?['profile_photo']==true;});_published.setUser(p?['id']?.toString());_walletUpdates.value++;}
+  if(mounted&&generation==api.sessionGeneration){setState((){profile=p;wallet=b['wallet']==null?null:Map<String,dynamic>.from(b['wallet'] as Map);pendingReference=p==null?null:prefs.getString('nu_pending_${p['id']}');accountError=b['wallet_warning'] as String?;photoAvailable=flags?['profile_photo']==true;});_published.setUser(p?['id']?.toString());_walletUpdates.value++;}
  }catch(e){
   if(!mounted)return;
   final currentGeneration=api.sessionGeneration;
@@ -279,7 +281,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(e is ApiException&&e.statusCode==401){
    if(hasSession)await api.clearSession();PremiumService.instance.clear();
    unawaited(photos.sync(null,null));
-   if(mounted)setState((){profile=null;wallet=null;photoAvailable=false;walletFundingAvailable=false;pendingReference=null;accountError='$e';});
+   if(mounted)setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError='$e';});
    if(mounted){_published.setUser(null);_walletUpdates.value++;}
    await _workspace('guest');
   }else{setState(()=>accountError='$e');}
@@ -290,7 +292,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(mounted&&currentGeneration==api.sessionGeneration&&!stillSignedIn&&(profile!=null||PremiumService.instance.accountId!=null)){
    PremiumService.instance.clear();
    unawaited(photos.sync(null,null));
-   setState((){profile=null;wallet=null;photoAvailable=false;walletFundingAvailable=false;pendingReference=null;accountError='Your session has expired. Please sign in again.';});
+   setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError='Your session has expired. Please sign in again.';});
    _published.setUser(null);
    _walletUpdates.value++;
    await _workspace('guest');
@@ -305,32 +307,55 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   await _loadAccount();
   return mounted&&profile!=null;
  }
- Future<void> _fund() async {
-  if(profile==null)return;
-  final naira=int.tryParse(amount.text.trim());
-  if(naira==null||naira<1)throw const ApiException('Enter a whole-naira amount.');
-  final prefs=await SharedPreferences.getInstance();final slot='nu_fund_${profile!['id']}';
+ Future<void> _fund(int naira,String provider) async {
+  final account=profile?['id'];
+  if(account==null)return;
+  final generation=api.sessionGeneration;
+  final prefs=await SharedPreferences.getInstance();final slot='nu_fund_$account';
   String key=prefs.getString('${slot}_key')??_key();
   final oldAmount=prefs.getInt('${slot}_amount');
-  if(oldAmount!=null&&oldAmount!=naira)key=_key();
+  if(oldAmount!=naira||prefs.getString('${slot}_provider')!=provider)key=_key();
   await prefs.setString('${slot}_key',key);await prefs.setInt('${slot}_amount',naira);
-  final d=_data(await api.postJson('/wallet/fund',{'amount_kobo':naira*100},idempotencyKey:key));
+  await prefs.setString('${slot}_provider',provider);
+  final d=_data(await api.postJson('/wallet/fund',{'amount_kobo':naira*100,'provider':provider},idempotencyKey:key));
   final ref=d['reference'] as String;
-  await prefs.setString('nu_pending_${profile!['id']}',ref);
+  await prefs.setString('nu_pending_$account',ref);
+  if(!mounted||generation!=api.sessionGeneration)return;
   if(mounted){setState(()=>pendingReference=ref);_walletUpdates.value++;}
-  if(d['status']=='credited'){await _recheck();return;}
-  if(mounted)await pushNu(context,NativeCheckout(d['authorization_url'] as String));
-  await _recheck();
+  final checkout=contentLink(d['authorization_url']);
+  if(checkout!=null&&checkout.scheme=='https'){
+    if(!await openContentLink(checkout)&&mounted)nuMessage(context,'Checkout could not open. Recheck the same payment.');
+  }else{
+    await _recheck();
+  }
  }
- Future<void> _recheck() async {
-  final ref=pendingReference;if(ref==null||profile==null)return;
-  final d=_data(await api.postJson('/wallet/fund/$ref/verify',{}));
-  if(d['status']=='credited'){
-    final prefs=await SharedPreferences.getInstance();
-    await prefs.remove('nu_pending_${profile!['id']}');await prefs.remove('nu_fund_${profile!['id']}_key');await prefs.remove('nu_fund_${profile!['id']}_amount');
-    if(mounted)setState(()=>pendingReference=null);
-  }else if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Payment is not confirmed yet. Recheck this payment; do not pay again.')));}
-  await _loadAccount();
+ Future<void> _recheck({bool quiet=false}) async {
+  final ref=pendingReference,account=profile?['id'];
+  if(ref==null||account==null)return;
+  final generation=api.sessionGeneration;
+  try {
+    final d=_data(await api.postJson('/wallet/fund/$ref/verify',{}));
+    if(!mounted||generation!=api.sessionGeneration)return;
+    final status=d['status'];
+    if(['credited','failed','expired','cancelled'].contains(status)){
+      final prefs=await SharedPreferences.getInstance();
+      final slot='nu_fund_$account';
+      await prefs.remove('nu_pending_$account');
+      await prefs.remove('${slot}_key');await prefs.remove('${slot}_amount');await prefs.remove('${slot}_provider');
+      if(mounted&&generation==api.sessionGeneration){
+        setState(()=>pendingReference=null);
+        _walletUpdates.value++;
+        nuMessage(context,status=='credited'?'Payment confirmed.':'The provider reports this payment as $status.');
+      }
+    }else if(!quiet){
+      final checkout=contentLink(d['authorization_url']);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:const Text('Payment is awaiting confirmation.'),
+       action:checkout?.scheme=='https'?SnackBarAction(label:'Resume checkout',onPressed:()=>openContentLink(checkout!)):null));
+    }
+    await _loadAccount();
+  }catch(error){
+    if(!quiet)rethrow;
+  }
  }
  void _service(Map<String,dynamic> s){
   final id='${s['id']}',title=serviceLabel('${s['id']}','${s['label']}');
@@ -491,7 +516,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     if(accountError!=null)NuPanel(child:Text(accountError!)),
     if(profile==null)GlassAction(label:'Sign in',onPressed:()async{Navigator.of(context).pop();await _login();}),
     if(profile!=null)...[
-     if(walletFundingAvailable)GlassAction(label:'Fund Wallet',icon:Icons.add,onPressed:busy?null:_fundDialog),
+     GlassAction(label:'Fund Wallet',icon:Icons.add,onPressed:busy?null:_fundDialog),
      GlassRow(icon:Icons.receipt_long_outlined,title:'Purchased Resources',subtitle:'My Exam Summaries',compact:true,
        onTap:()=>pushNu(context,OrdersPage(api:api))),
      if(pendingReference!=null)OutlinedButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Check pending payment')),
@@ -538,7 +563,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   switch(id){
    case 'scholar-ai':setState(()=>tab=6);
    case 'academic-calendar-tab':setState(()=>tab=7);
-   case 'premium-papers':pushNu(context,PremiumPapers(api:api,signedIn:profile!=null,onSignIn:_signInForStudy));
+   case 'premium-papers':pushNu(context,PremiumPapers(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,onWallet:_openWallet,onWalletChanged:_loadAccount));
    case 'study-rewards':pushNu(context,StudyRewards(activity:StudyActivity.read(workspace.scope)));
    case 'community':pushNu(context,const PlannedStudyPage(tool:PlannedStudyTool.community));
    case 'coming-soon':pushNu(context,const StudyRoadmap());
@@ -761,7 +786,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   else ...[
    NuPanel(child:Row(children:[PremiumProfileAvatar(name:'${profile!['name']}',size:64),const SizedBox(width:15),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${profile!['name']}',style:const TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('${profile!['email']}',style:const TextStyle(fontSize:12))])),IconButton(tooltip:'Edit profile',onPressed:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount()),icon:const Icon(Icons.edit_outlined))])),
    if(accountError!=null)AsyncError(accountError!,_loadAccount),
-   CentralWalletCard(balance:wallet==null?'—':naira(wallet!['balance_kobo']),onFund:_glass&&!walletFundingAvailable?()=>nuMessage(context,'Wallet funding is not enabled for the app yet.'):_fundDialog,onTools:()=>setState(()=>tab=2),onHistory:()=>pushNu(context,NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(18),children:[for(final t in records(wallet?['transactions']))NuPanel(child:ListTile(title:Text('${t['title']}'),subtitle:Text('${t['created_at']}'),trailing:Text(naira(t['amount_kobo'])))),if(records(wallet?['transactions']).isEmpty)const Text('No wallet transactions yet.')])))),
+   CentralWalletCard(balance:wallet==null?'—':naira(wallet!['balance_kobo']),onFund:_fundDialog,onTools:()=>setState(()=>tab=2),onHistory:()=>pushNu(context,NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(18),children:[for(final t in records(wallet?['transactions']))NuPanel(child:ListTile(title:Text('${t['title']}'),subtitle:Text('${t['created_at']}'),trailing:Text(naira(t['amount_kobo'])))),if(records(wallet?['transactions']).isEmpty)const Text('No wallet transactions yet.')])))),
    NuTitle('My tools & purchases'),NuPanel(padding:0,child:Column(children:[for(final t in [('course-summary','Smart Course Summary','Understand your course, unit by unit'),('exam-summary','Exam Summary','Focused resources for revision'),('study-hub','Study Hub','Your materials, notes and progress')])ListTile(leading:GlossIcon(serviceIcon(t.$1),color:serviceColour(t.$1),size:38),title:Text(t.$2,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800)),subtitle:Text(t.$3,style:const TextStyle(fontSize:10)),trailing:const Icon(Icons.chevron_right,size:18),onTap:()=>_service({'id':t.$1,'label':t.$2}))])),
    if(pendingReference!=null)NuPanel(child:Column(children:[const Text('A payment is awaiting confirmation.'),SelectableText(pendingReference!,style:const TextStyle(fontSize:11)),TextButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Recheck payment'))])),
    NuTitle('My account'),NuPanel(padding:0,child:Column(children:[ListTile(leading:Icon(Icons.description_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('My Exam Summaries'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,OrdersPage(api:api))),ListTile(leading:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary),title:const Text('Profile details'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount())),if(PremiumService.instance.isPremium)ListTile(leading:Icon(Icons.auto_awesome_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('Profile style'),subtitle:const Text('Premium frame and profile appearance'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,ProfileCosmeticsPage(api:api,name:'${profile!['name']}')).then((_)=>setState((){})))])),
@@ -780,7 +805,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   PremiumService.instance.clear();
   if(!mounted)return;
   unawaited(photos.sync(null,null));
-  setState((){profile=null;wallet=null;photoAvailable=false;walletFundingAvailable=false;pendingReference=null;accountError=null;});
+  setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError=null;});
   _published.setUser(null);
   _walletUpdates.value++;
   await _workspace('guest');
@@ -869,7 +894,37 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   BoldTransactions(rows:records(wallet?['transactions']),onAll:_walletHistory),
   const BoldHeading('Your account'),BoldPanel(onTap:()=>setState(()=>tab=4),child:Row(children:[const Icon(Icons.person_outline),const SizedBox(width:10),Expanded(child:Text('Profile, purchases & preferences',style:boldText(context))),const Icon(Icons.chevron_right)])),
  ]);
- Future<void> _fundDialog()async{await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Add funds'),content:TextField(controller:amount,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],decoration:const InputDecoration(labelText:'Amount (₦)')),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:(){Navigator.pop(c);_run(_fund);},child:const Text('Continue'))]));}
+ Future<void> _fundDialog() => _run(() async {
+  if(profile==null){await _login();return;}
+  if(pendingReference!=null){await _recheck();return;}
+  final generation=api.sessionGeneration;
+  final config=_data(await api.getJson('/wallet/methods'));
+  if(!mounted||generation!=api.sessionGeneration)return;
+  final methods=records(config['items']);
+  if(methods.isEmpty){
+    final open=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Add funds'),
+      content:const Text('No payment method is available in the app right now.'),actions:[
+      TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close')),
+      FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Open website wallet'))]));
+    if(open==true)await openContentLink(Uri.https('nounupdate.com','/wallet.php'));
+    return;
+  }
+  var provider='${methods.first['code']}';
+  final minimum=(config['minimum_kobo'] as int)~/100;
+  final maximum=(config['maximum_kobo'] as int)~/100;
+  final choice=await showDialog<(int,String)>(context:context,builder:(c)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+    title:const Text('Add funds'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+      TextField(controller:amount,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],
+        decoration:InputDecoration(labelText:'Amount (₦)',helperText:'₦$minimum to ₦$maximum'),onChanged:(_)=>update((){})),
+      DropdownButtonFormField<String>(initialValue:provider,isExpanded:true,decoration:const InputDecoration(labelText:'Payment method'),
+        items:[for(final method in methods)DropdownMenuItem(value:'${method['code']}',child:Text('${method['name']}'))],
+        onChanged:(value){if(value!=null)update(()=>provider=value);}),
+    ]),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),
+      FilledButton(onPressed:((int.tryParse(amount.text)??0)<minimum||(int.tryParse(amount.text)??0)>maximum)
+        ?null:()=>Navigator.pop(c,(int.parse(amount.text),provider)),child:const Text('Continue'))],
+  )));
+  if(choice!=null&&mounted&&generation==api.sessionGeneration)await _fund(choice.$1,choice.$2);
+ });
  @override Widget build(BuildContext context){
   final premium=SkinTokens.of(context).skin.isPremium;
   final appBar=_glass?(tab==0?AppBar(

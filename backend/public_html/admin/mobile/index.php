@@ -119,7 +119,7 @@ body{font:16px system-ui;background:#f4f7f2;color:#173a2a;margin:0}main{max-widt
 <p>Show verified papers and let signed-in students open already-purchased protected copies.</p>
 <form method="post">
 <?php hiddenFields('paper_catalogue');?>
-<label><input type="checkbox" name="premium_papers_browse" <?=($config['premium_features']['premium_papers_browse']??false)===true?'checked':''?>> Enable browsing and purchased PDFs in the app</label>
+<label><input type="checkbox" name="premium_papers_browse" <?=($config['premium_features']['premium_papers_browse']??false)===true?'checked':''?>> Enable the Premium Papers catalogue and reading access</label>
 <?php reason();?>
 </form>
 </section>

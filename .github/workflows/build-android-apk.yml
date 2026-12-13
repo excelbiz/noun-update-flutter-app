@@ -53,6 +53,7 @@ jobs:
             --project-name noun_update_student_app \
             .
           rm -f test/widget_test.dart
+          cp tools/android/MainActivity.kt android/app/src/main/kotlin/com/nounupdate/noun_update_student_app/MainActivity.kt
 
       - name: Fetch current website logo
         run: |

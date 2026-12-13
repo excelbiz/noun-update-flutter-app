@@ -107,7 +107,8 @@ final class NuWebsitePopBank
                 (SELECT MIN(title) FROM extracted_texts s WHERE CONVERT(s.course_code USING utf8mb4) COLLATE utf8mb4_general_ci
                     = CONVERT(cache.course_code USING utf8mb4) COLLATE utf8mb4_general_ci) AS title
             FROM ai_question_cache cache
-            WHERE (?='' OR UPPER(REPLACE(cache.course_code,' ',''))=?) AND cache.difficulty LIKE ?
+            WHERE (?='' OR CONVERT(UPPER(REPLACE(cache.course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(? USING utf8mb4))
+                AND CONVERT(cache.difficulty USING utf8mb4) COLLATE utf8mb4_general_ci LIKE CONVERT(? USING utf8mb4)
                 AND cache.difficulty IN ('easy','moderate','hard')
                 AND OCTET_LENGTH(TRIM(question_text)) BETWEEN 1 AND 5000
                 AND OCTET_LENGTH(TRIM(model_answer)) BETWEEN 1 AND 10000
@@ -143,11 +144,14 @@ final class NuWebsitePopBank
             }
         }
         $difficulty = $match[2];
-        $course = $this->rows("SELECT title,units FROM extracted_texts WHERE UPPER(REPLACE(course_code,' ',''))=? ORDER BY title LIMIT 1", $code)[0] ?? null;
+        $course = $this->rows("SELECT title,units FROM extracted_texts
+            WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci=CONVERT(? USING utf8mb4)
+            ORDER BY title LIMIT 1", $code)[0] ?? null;
         if (!$course) throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP course is unavailable.');
         $paper = $this->metadata($code,$difficulty,(string)$course['title']);
         $cached = $this->rows("SELECT question_text,model_answer,marking_scheme FROM ai_question_cache
-            WHERE UPPER(REPLACE(course_code,' ',''))=? AND difficulty=?
+            WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci=CONVERT(? USING utf8mb4)
+                AND CONVERT(difficulty USING utf8mb4) COLLATE utf8mb4_general_ci=CONVERT(? USING utf8mb4)
             ORDER BY SHA2(question_text,256), SHA2(model_answer,256), SHA2(marking_scheme,256) LIMIT 300",$code,$difficulty);
         $draft = mobilePopExportPaper($paper,$difficulty,$cached,$marking);
         if ($draft === null) throw new NuFailure(404,'POP_CACHE_INCOMPLETE','This course and difficulty do not have a complete saved practice paper yet.');

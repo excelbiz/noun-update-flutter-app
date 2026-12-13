@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
 import '../core/archive_catalogue.dart';
+import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -255,14 +256,16 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
                         semanticsLabel: 'Checking the current solver price');
                   }
                   final amount = snapshot.data;
-                  if (amount == null)
-                    return StudyError(
+                  if (amount == null) {
+                    return Column(children:[StudyError(
                       feature: 'TMA Solver',
                       error:
                           snapshot.error ?? 'The price could not be checked.',
                       retry: () => setState(() => quote = price()),
                       signIn: signIn,
-                    );
+                    ),TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/premium-tma-portal')),
+                      icon:const Icon(Icons.open_in_new),label:const Text('Open website TMA Solver'))]);
+                  }
                   return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [

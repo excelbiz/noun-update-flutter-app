@@ -8,6 +8,9 @@ $pdo->exec('CREATE DATABASE IF NOT EXISTS nu_mobile_router_test CHARACTER SET ut
 $pdo->exec('USE nu_mobile_router_test');
 $pdo->exec("CREATE TABLE IF NOT EXISTS nu_accounts (id BIGINT UNSIGNED PRIMARY KEY, email VARCHAR(191) NOT NULL, email_verified_at TIMESTAMP NULL) ENGINE=InnoDB");
 $pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test')");
+$pdo->exec('CREATE TABLE IF NOT EXISTS nu_auth_sessions(token_hash CHAR(64) PRIMARY KEY, revoked_at DATETIME NULL, expires_at DATETIME NOT NULL)');
+$pdo->exec('DELETE FROM nu_auth_sessions');
+$pdo->prepare('INSERT INTO nu_auth_sessions(token_hash,expires_at) VALUES(?,NOW()+INTERVAL 1 DAY)')->execute([hash('sha256',str_repeat('a',64))]);
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_profile_photos');
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_editorial_posts');
 $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/companion.sql'));
@@ -27,7 +30,10 @@ foreach(['workspace','account-settings','profile-photo','companion'] as $module)
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
 mkdir($root.'/nu-mobile/academic',0700,true);
-foreach (['academic/course-code.php','academic/classification.php','content.php','editorial.php','premium-papers.php','admin-access.php'] as $file) {
+mkdir($root.'/nu-mobile/study-commerce',0700,true);
+foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php',
+    'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
+    'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
 require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
@@ -86,10 +92,11 @@ if(!is_resource($process))throw new RuntimeException('HTTP test server did not s
 fclose($pipes[0]);
 $checks=0;
 function check(bool $ok,string $message): void {global $checks;if(!$ok)throw new RuntimeException($message);$checks++;echo "PASS: $message\n";}
-function request(string $route,string $method='GET',array|string|null $body=null,bool $bearer=true,bool $cookie=false,string $media='application/json',string $identity='a',?string $etag=null,array $query=[]): array {
+function request(string $route,string $method='GET',array|string|null $body=null,bool $bearer=true,bool $cookie=false,string $media='application/json',string $identity='a',?string $etag=null,array $query=[],?string $requestKey=null): array {
     global $address;
     $headers=['Content-Type: '.$media,'Connection: close'];
     if($etag!==null)$headers[]='If-None-Match: '.$etag;
+    if($requestKey!==null)$headers[]='Idempotency-Key: '.$requestKey;
     if($bearer)$headers[]='Authorization: Bearer '.str_repeat($identity,64);
     if($cookie)$headers[]='Cookie: nu_fixture_session='.str_repeat('a',64);
     $context=stream_context_create(['http'=>['method'=>$method,'header'=>implode("\r\n",$headers),'content'=>is_array($body)?json_encode($body):($body??''),'ignore_errors'=>true,'timeout'=>5]]);
@@ -125,6 +132,8 @@ try{
     [$status,$response,$headers]=request('/auth/login','POST',['email'=>'fixture@example.test','password'=>'fixture-password'],false);
     check($status===200&&$response['data']['access_token']===str_repeat('a',64),'Login remains available without wallet tables');
     check(count(array_filter($headers,fn($h)=>stripos($h,'Set-Cookie:')===0))===0,'Mobile login returns a bearer token without setting browser cookies');
+    check((int)$pdo->query('SELECT DATEDIFF(expires_at,NOW()) FROM nu_auth_sessions LIMIT 1')->fetchColumn()>=179,
+        'A mobile sign-in receives the rolling session lifetime');
     [$status]=request('/auth/login','POST',['email'=>'fixture@example.test','password'=>'wrong'],false);
     check($status===401,'Invalid login is rejected');
     [$status,$response]=request('/workspace');
@@ -243,18 +252,21 @@ try{
     $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_SET(features_json,'$.premium_papers_browse',CAST('true' AS JSON)) WHERE id=1");
     [$status,$data]=request('/premium-papers/catalog');
     check($status===503&&$data['error']['code']==='PAPERS_UNAVAILABLE','Missing website paper service fails gracefully');
-    foreach (['nu_account_wallet_links','nu_ppq_courses','nu_ppq_papers','nu_ppq_purchases','nu_ppq_delivery'] as $table) {
+    foreach (['nu_account_wallet_links','nu_ppq_courses','nu_ppq_papers','nu_ppq_purchases','nu_ppq_delivery','orders',
+        'nu_cwallet_users','nu_cwallet_accounts','nu_cwallet_orders','nu_cwallet_ledger','nu_mobile_paper_views',
+        'nu_mobile_study_rate','nu_mobile_funding_requests','wallet_payment_intents'] as $table) {
         $pdo->exec("DROP TABLE IF EXISTS $table");
     }
     $pdo->exec('CREATE TABLE nu_account_wallet_links(account_id INT PRIMARY KEY, wallet_user_id INT NOT NULL);
         CREATE TABLE nu_ppq_courses(semester CHAR(6), course_code VARCHAR(12), title VARCHAR(80), eligible BOOL);
         CREATE TABLE nu_ppq_papers(id INT PRIMARY KEY, semester CHAR(6), course_code VARCHAR(12),
-            price_minor INT, page_count INT, question_count INT, active BOOL);
+            price_minor INT, page_count INT, question_count INT, active BOOL, safe_key CHAR(48));
         CREATE TABLE nu_ppq_purchases(paper_id INT, wallet_user_id INT, created_at DATETIME);
         CREATE TABLE nu_ppq_delivery(paper_id INT, wallet_user_id INT, private_file VARCHAR(100))');
     $pdo->exec("INSERT INTO nu_account_wallet_links VALUES (1,101),(2,102);
         INSERT INTO nu_ppq_courses VALUES ('2026_2','ACC311','Accounting',1),('2026_2','ACC318','Taxation',1),('2026_1','BIO411','Biology',1);
-        INSERT INTO nu_ppq_papers VALUES (11,'2026_2','ACC311',20000,2,4,1),(12,'2026_2','ACC318',21000,3,5,0),(13,'2026_1','BIO411',20000,2,3,1);
+        INSERT INTO nu_ppq_papers VALUES (11,'2026_2','ACC311',20000,2,4,1,REPEAT('a',48)),
+            (12,'2026_2','ACC318',21000,3,5,0,REPEAT('a',48)),(13,'2026_1','BIO411',20000,2,3,1,REPEAT('a',48));
         INSERT INTO nu_ppq_purchases VALUES (11,101,UTC_TIMESTAMP());
         INSERT INTO nu_ppq_delivery VALUES (11,101,'/private/test.pdf')");
     file_put_contents($root.'/includes/premium-pq-core.php', <<<'PHP'
@@ -263,6 +275,7 @@ function ppq_db(): PDO {
     if(!function_exists('nu_cwallet_pdo'))throw new LogicException('Missing website wallet bootstrap');
     return nu_auth_pdo();
 }
+function ppq_path(string $bucket,string $key): string { return dirname(__DIR__).'/file_storage/fixture.pdf'; }
 function ppq_delivery(PDO $pdo,int $uid,int $id): array {
     if($uid!==101||$id!==11)throw new LogicException('Foreign entitlement reached website delivery');
     return ['fixture'=>true];
@@ -286,6 +299,84 @@ PHP);
     check($status===200&&$data==='%PDF-fixture','The buyer receives the website’s protected delivery');
     [$status]=request('/premium-papers/purchases','POST',['paper_ids'=>[11]]);
     check($status===405,'The browse adapter cannot accept payment or create an entitlement');
+
+    $wallet=$pdo;
+    require __DIR__.'/fixtures/study-wallet.php';
+    $pdo->exec('CREATE TABLE nu_cwallet_users (id INT PRIMARY KEY,status VARCHAR(20)) ENGINE=InnoDB;
+        INSERT INTO nu_cwallet_users VALUES(101,\'active\'),(102,\'active\');
+        INSERT INTO nu_cwallet_accounts(wallet_user_id,balance_minor) VALUES(101,50000),(102,50000)');
+    foreach (['study-commerce','mobile-paper-access','mobile-wallet-funding'] as $migrationName) {
+        $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/'.$migrationName.'.sql'));
+    }
+    mkdir($root.'/file_storage',0700,true);
+    $python=getenv('NU_TEST_PYTHON')?:'/usr/bin/python3';
+    $generator=proc_open([$python,'-c','import fitz, sys; d=fitz.open(); d.new_page(); d.new_page(); d.save(sys.argv[1])',$root.'/file_storage/fixture.pdf'],
+        [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$log,'a']],$unused);
+    check(is_resource($generator)&&proc_close($generator)===0,'A clean two-page practice fixture exists for protected reading');
+    file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export(['premium_paper_python'=>$python],true).';');
+    [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>100]);
+    check($status===409&&$result['error']['code']==='PAPER_PRICE_CHANGED','The server rejects an unexpected paper price');
+    [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>20000]);
+    check($status===200&&$result['data']['charged_kobo']===20000,'Wallet purchase unlocks the protected reader');
+    [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>20000]);
+    check($status===200&&$result['data']['charged_kobo']===0
+        &&(int)$pdo->query('SELECT balance_minor FROM nu_cwallet_accounts WHERE wallet_user_id=101')->fetchColumn()===30000,
+        'Retrying a reader purchase does not debit twice');
+    [$status,$result]=request('/premium-papers/13/read');
+    $revision=$result['data']['revision']??'';
+    check($status===200&&$result['data']['pages']===2,'The reader opens an owned paper with no document password');
+    [$status,$jpeg]=request('/premium-papers/13/page/1',query:['revision'=>$revision]);
+    check($status===200&&str_starts_with($jpeg,"\xff\xd8\xff"),'Reading returns only a watermarked page image');
+    [$status]=request('/premium-papers/13/page/1',identity:'b',query:['revision'=>$revision]);
+    check($status===403,'Another account cannot read or fetch the buyer’s pages');
+    [$status]=request('/premium-papers/13/pdf');
+    check($status===404,'Reader access does not grant a portable PDF');
+
+    $pdo->exec('CREATE TABLE orders(id INT PRIMARY KEY,customer_email VARCHAR(191),amount_paid DECIMAL(10,2),purchased_files TEXT)');
+    $pdo->exec('UPDATE nu_accounts SET email_verified_at=NOW()');
+    $pdo->prepare('INSERT INTO orders VALUES(1,?,800,?)')->execute(['fixture@example.test',
+        json_encode([['file_name'=>'Website summary','file_path'=>'file_storage/fixture.pdf']])]);
+    [$status,$result]=request('/exam-summaries/website');
+    check($status===200&&$result['data']['items'][0]['name']==='Website summary','The Central Account can see previously paid website summaries');
+    [$status,$websitePdf]=request('/exam-summaries/website/1/1/pdf');
+    check($status===200&&str_starts_with($websitePdf,'%PDF-'),'Website purchasers receive their own protected file');
+    [$status]=request('/exam-summaries/website/1/1/pdf',identity:'b');
+    check($status===404,'A website purchase cannot be accessed from a different verified email');
+
+    $pdo->exec("CREATE TABLE wallet_payment_intents(id INT AUTO_INCREMENT PRIMARY KEY,intent_reference VARCHAR(100) UNIQUE,
+        wallet_user_id INT,provider VARCHAR(20),purpose VARCHAR(20),status VARCHAR(20),currency CHAR(3),
+        metadata_json JSON,expires_at DATETIME,credited_at DATETIME NULL) ENGINE=InnoDB");
+    file_put_contents($root.'/includes/central-wallet-bootstrap.php','<?php function nu_cwallet_pdo(): PDO { return nu_auth_pdo(); }');
+    file_put_contents($root.'/includes/wallet-funding-service.php', <<<'PHP'
+<?php
+final class WalletFundingService {
+    public const MIN_AMOUNT_MINOR=10000;
+    public const MAX_AMOUNT_MINOR=50000000;
+    public function __construct(private PDO $pdo) {}
+    public function liveGateways(): array {return [['code'=>'paystack','name'=>'Paystack','label'=>'Pay with Paystack']];}
+    public function initialize(array $account,int $uid,string $provider,int $amount,?string $url,array $metadata): array {
+        $ref='FIXTURE-WALLET-'.bin2hex(random_bytes(8));
+        $this->pdo->prepare("INSERT INTO wallet_payment_intents(intent_reference,wallet_user_id,provider,purpose,status,currency,metadata_json,expires_at)
+            VALUES(?,?,?,'wallet_funding','initialized','NGN',?,NOW()+INTERVAL 40 MINUTE)")->execute([$ref,$uid,$provider,json_encode($metadata)]);
+        return ['intent_reference'=>$ref,'checkout_url'=>'https://checkout.paystack.com/fixture'];
+    }
+}
+PHP);
+    [$status,$result]=request('/wallet/methods');
+    check($status===200&&array_column($result['data']['items'],'code')===['paystack'],'Wallet funding lists methods provided by the live website service');
+    $funding=['provider'=>'paystack','amount_kobo'=>50000];
+    [$status,$result]=request('/wallet/fund','POST',$funding,requestKey:'funding-test-same-request');
+    $ref=$result['data']['reference']??'';
+    check($status===200&&str_contains($ref,'FIXTURE-WALLET-'),'An explicit wallet action initializes the selected provider');
+    [$status,$result]=request('/wallet/fund','POST',$funding,requestKey:'funding-test-same-request');
+    check($status===200&&$result['data']['reference']===$ref&&(int)$pdo->query('SELECT COUNT(*) FROM wallet_payment_intents')->fetchColumn()===1,
+        'A retry reuses the same funding intent and checkout URL');
+    [$status]=request('/wallet/fund/'.$ref.'/verify','POST',identity:'b');
+    check($status===404,'Payment status is scoped to the original wallet');
+    [$status,$result]=request('/wallet/fund/'.$ref.'/verify','POST',['credited'=>true]);
+    check($status===200&&$result['data']['status']==='initialized'
+        &&(int)$pdo->query('SELECT balance_minor FROM nu_cwallet_accounts WHERE wallet_user_id=101')->fetchColumn()===30000,
+        'A client-reported payment cannot credit the wallet');
 
     $powerPage='/power-space/mobile-app-management.php';
     $centralPage='/admin/mobile/';

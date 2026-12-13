@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
 import '../core/assessments.dart';
+import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -220,6 +221,8 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                       await _load();
                     }
                   }),
+              TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/mock')),
+                icon:const Icon(Icons.open_in_new),label:const Text('Open website Mock E-Exam')),
               const SizedBox(height: 9),
             ],
             const _MockLabel('Select Course'),

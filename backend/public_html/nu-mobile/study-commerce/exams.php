@@ -13,6 +13,7 @@ final class NuCentralExamSummaries
         private readonly NuStudyWallet $buyer,
         private readonly array $config,
         ?NuExamPdfs $pdfs=null,
+        private readonly ?NuWebsiteExamOrders $websiteOrders=null,
     ) { $this->pdfs=$pdfs??new NuExamPdfs($config); }
 
     private function content(): PDO
@@ -71,6 +72,7 @@ final class NuCentralExamSummaries
         $this->buyer->wallet();
         $this->buyer->rate('exam-quote',40);
         $this->checkOwned($ids);
+        $this->checkWebsiteOrders($this->items($ids,false));
         $items=$this->items($ids,true);
         [$subtotal,$fee,$total]=$this->totals($items);
         $quote=bin2hex(random_bytes(16));
@@ -96,7 +98,9 @@ final class NuCentralExamSummaries
         $current=$this->buyer->row('SELECT items_json FROM nu_mobile_exam_quotes
             WHERE id=? AND account_id=? AND wallet_user_id=? AND expires_at>UTC_TIMESTAMP()',[$quote,$this->buyer->account,$walletUser]);
         if (!$current) throw new NuFailure(409,'QUOTE_EXPIRED','Review a fresh order total before paying.');
-        $validated=$this->items(array_column(json_decode($current['items_json'],true,32,JSON_THROW_ON_ERROR),'file_id'),true);
+        $ids=array_column(json_decode($current['items_json'],true,32,JSON_THROW_ON_ERROR),'file_id');
+        $this->checkWebsiteOrders($this->items($ids,false));
+        $validated=$this->items($ids,true);
         $orderId=$this->buyer->purchase(['nu_mobile_exam_quotes','nu_mobile_exam_items'],function(array $wallet)use($quote,$walletUser,$key,$validated){
             $old=$this->buyer->row("SELECT id FROM nu_cwallet_orders WHERE idempotency_key=? AND service_code='mobile_exam_summary'",[$key]);
             if($old)return (int)$old['id'];
@@ -126,6 +130,13 @@ final class NuCentralExamSummaries
             return $id;
         });
         return $this->order($orderId);
+    }
+
+    private function checkWebsiteOrders(array $cart): void
+    {
+        if ($this->websiteOrders?->ownsAny($cart)) {
+            throw new NuFailure(409,'ALREADY_OWNED','A selected summary is already in Website Purchases. Remove it before checking out.');
+        }
     }
 
     public function listOrders(): array

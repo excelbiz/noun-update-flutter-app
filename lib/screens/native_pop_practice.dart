@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
+import '../core/content_links.dart';
 import '../core/assessments.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
@@ -153,6 +154,8 @@ class _NativePopPracticeState extends State<NativePopPractice> {
                   : 'Sign in to search the website question bank.',
             ),
             const SizedBox(height: 8),
+            TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/exam-practice.html')),
+              icon:const Icon(Icons.open_in_new),label:const Text('Open website exam practice')),
             GlassRow(
               icon: Icons.history_edu_outlined, title: 'Browse published Past Questions',
               subtitle: 'Find available exam papers while more written practice is published.',

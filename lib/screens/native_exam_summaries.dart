@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
+import '../core/content_links.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -356,9 +357,10 @@ class _OrderReader extends StatefulWidget {
 }
 
 class _OrderReaderState extends State<_OrderReader> {
+  bool website = false;
   late Future<Map<String, dynamic>> order = load();
   Future<Map<String, dynamic>> load() => widget.api
-      .getJson(widget.id == null ? '/orders' : '/orders/${widget.id}')
+      .getJson(website ? '/exam-summaries/website' : widget.id == null ? '/orders' : '/orders/${widget.id}')
       .then(unpack);
   void retry() => setState(() => order = load());
   @override
@@ -383,6 +385,18 @@ class _OrderReaderState extends State<_OrderReader> {
                           : 'Tap a PDF to open it in NOUN Update.',
                       icon: Icons.library_books_outlined),
                   const SizedBox(height: 12),
+                  if (id == null) ...[
+                    Wrap(spacing:8,children:[
+                      ChoiceChip(label:const Text('App orders'),selected:!website,onSelected:(_){
+                        if(website)setState(() {website=false;order=load();});
+                      }),
+                      ChoiceChip(label:const Text('Website purchases'),selected:website,onSelected:(_){
+                        if(!website)setState(() {website=true;order=load();});
+                      }),
+                    ]),
+                    if(website)TextButton.icon(onPressed:()=>openContentLink(Uri.https('nounupdate.com','/my-account.php')),
+                      icon:const Icon(Icons.open_in_new),label:const Text('Open website account')),
+                  ],
                   if (snapshot.hasError)
                     StudyError(
                         feature: 'Your purchases',
@@ -398,23 +412,23 @@ class _OrderReaderState extends State<_OrderReader> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 7),
                       child: StudyFileRow(
-                        icon: id == null
+                        icon: id == null && !website
                             ? const GlassLineIcon(Icons.receipt_long_outlined)
                             : const PdfFileBadge(),
-                        title: id == null
+                        title: id == null && !website
                             ? 'Order #${row['id']}'
                             : '${row['name']}',
-                        subtitle: id == null
+                        subtitle: id == null && !website
                             ? '${naira(row['total_kobo'])}  ·  ${row['created_at']}'
                             : 'PDF  ·  Open in reader',
-                        onTap: () => id == null
+                        onTap: () => id == null && !website
                             ? pushNu(context,
                                 OrderPage(api: widget.api, id: '${row['id']}'))
                             : pushNu(
                                 context,
                                 NativePdf(
                                     api: widget.api,
-                                    path: '/downloads/${row['id']}/pdf',
+                                    path: website ? '${row['pdf_path']}' : '/downloads/${row['id']}/pdf',
                                     title: '${row['name']}')),
                       ),
                     ),

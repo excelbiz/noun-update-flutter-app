@@ -128,7 +128,8 @@ class ApiClient {
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
-      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/pdf)$').hasMatch(route)
+      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(pdf|read|buy|page/[1-9][0-9]?))$').hasMatch(route)
+      ||route=='/exam-summaries/website'||_websiteSummaryPdf.hasMatch(route)
       ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
       ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
@@ -319,8 +320,37 @@ class ApiClient {
     _decode(response);
   }
 
-  static bool isPrivatePdfPath(String path) =>
+  static final _websiteSummaryPdf=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/pdf$');
+  static bool isPrivatePdfPath(String path) => _websiteSummaryPdf.hasMatch(path) ||
       RegExp(r'^/(downloads/[1-9][0-9]*|premium-papers/[1-9][0-9]{0,9})/pdf$').hasMatch(path);
+
+  Future<Uint8List> getProtectedPaperPage(int paper, int page, String revision) async {
+    if (paper<1 || paper>9999999999 || page<1 || page>40 || !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
+      throw const ApiException('Invalid paper page.');
+    }
+    final session=_sessionGeneration;
+    final path='/premium-papers/$paper/page/$page?revision=$revision';
+    final request=http.Request('GET',_uri(path))..followRedirects=false;
+    request.headers.addAll(await _headers(path));
+    request.headers['Accept']='image/jpeg';
+    if (!request.headers.containsKey('Authorization') || session!=_sessionGeneration) {
+      throw const ApiException('Sign in to read this paper.',statusCode:401);
+    }
+    final response=await _client.send(request).timeout(const Duration(seconds:18));
+    final bytes=BytesBuilder(copy:false);
+    final limit=response.statusCode==200?1600000:16000;
+    await for (final chunk in response.stream.timeout(const Duration(seconds:8))) {
+      if (bytes.length+chunk.length>limit) throw const ApiException('This paper page could not be opened.');
+      bytes.add(chunk);
+    }
+    if (session!=_sessionGeneration) throw const ApiException('Your account changed. Reopen your library.',code:'SESSION_CHANGED');
+    final data=bytes.takeBytes();
+    if (response.statusCode!=200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
+    if (data.length<4 || data[0]!=255 || data[1]!=216 || response.headers['content-type']!='image/jpeg') {
+      throw const ApiException('This paper page could not be opened.');
+    }
+    return data;
+  }
 
   Future<Uint8List> getPdf(String path) async {
     final base=Uri.parse(AppConfig.apiBaseUrl);
@@ -420,7 +450,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.16',
+      'X-App-Version': '0.10.17',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

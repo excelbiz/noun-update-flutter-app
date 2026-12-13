@@ -39,6 +39,14 @@ function verifiedAccountEmail(PDO $pdo,int $accountId): ?string {
     $email=strtolower(trim($found));
     return filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null;
 }
+function keepMobileSession(PDO $pdo, string $token): void {
+    // Extend this already authenticated mobile session at most once a day.
+    // Revocation and the website's account-status and user-agent checks still apply.
+    $stmt = $pdo->prepare('UPDATE nu_auth_sessions SET expires_at=NOW()+INTERVAL 180 DAY
+        WHERE token_hash=? AND revoked_at IS NULL AND expires_at>NOW()
+        AND expires_at<NOW()+INTERVAL 179 DAY');
+    $stmt->execute([hash('sha256', $token)]);
+}
 try {
     $root = dirname(__DIR__, 2);
     require_once $root.'/includes/central-auth.php';
@@ -70,6 +78,7 @@ try {
         }
         header_remove('Set-Cookie');
         if ($token === '') throw new RuntimeException('Central session was not issued.');
+        keepMobileSession($pdo, $token);
         response(['data'=>['access_token'=>$token,'refresh_token'=>'','identity'=>'central']]);
     }
     if ($method==='GET' && preg_match('#^/posts/(announcements|exams)(?:/([1-9][0-9]{0,9}))?$#D', $route, $post)) {
@@ -106,10 +115,12 @@ try {
     header_remove('Set-Cookie');
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
-    if (preg_match('#^/premium-papers/(?:catalog|purchases|[1-9][0-9]{0,9}/pdf)$#D', $route)) {
-        if ($method !== 'GET') failure(405, 'METHOD_NOT_ALLOWED', 'This route only reads Premium Papers.');
+    if ($route !== '/auth/logout') keepMobileSession($pdo, $match[1]);
+    if (preg_match('#^/premium-papers/(?:catalog|purchases|[1-9][0-9]{0,9}/(?:pdf|read|buy|page/[1-9][0-9]?))$#D', $route)) {
+        if ($method !== (str_ends_with($route,'/buy')?'POST':'GET')) failure(405,'METHOD_NOT_ALLOWED','This Premium Papers request is not supported.');
+        require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/premium-papers.php';
-        nu_mobile_premium_papers($pdo, $accountId, $route, $root);
+        nu_mobile_premium_papers($pdo,$accountId,$route,$root,$nuConfig,$body);
     }
     if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper)) {
         require_once $root.'/nu-mobile/bootstrap.php';
@@ -170,9 +181,29 @@ try {
             failure(503,'TMA_SOLVER_SETUP','The mobile connection to the website solver is not enabled yet. The archive remains free.');
         }
         require_once $root.'/nu-mobile/tma/solver.php';
-        $relay=new NuTmaRelay(NU_AUTH_COOKIE,$match[1]);
+        $relay=new NuTmaRelay(NU_AUTH_COOKIE,$match[1],(string)($_SERVER['HTTP_USER_AGENT']??''));
         $solver=new NuMobileTmaSolver(Closure::fromCallable($relay),(int)($nuConfig['tma_expected_price_minor']??3000));
         response(['data'=>$method==='GET'?$solver->configuration():$solver->answer($body)]);
+    }
+    if ($route==='/wallet/methods'||$route==='/wallet/fund'||preg_match('#^/wallet/fund/([A-Za-z0-9_-]{8,100})/verify$#D',$route,$fundingReference)) {
+        if ($method!==($route==='/wallet/methods'?'GET':'POST')) failure(405,'METHOD_NOT_ALLOWED','This wallet request is not supported.');
+        $serviceFile=$root.'/includes/wallet-funding-service.php';
+        if (!is_readable($serviceFile)) {
+            if ($route==='/wallet/methods') response(['data'=>['items'=>[]]]);
+            failure(503,'FUNDING_SETUP','Wallet funding is temporarily unavailable.');
+        }
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        require_once $serviceFile;
+        require_once $root.'/nu-mobile/study-commerce/funding.php';
+        $link=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=?');
+        $link->execute([$accountId]);
+        $walletUser=(int)$link->fetchColumn();
+        if ($walletUser<1) failure(409,'WALLET_LINK_REQUIRED','Link your Central Wallet before adding funds.');
+        $walletDb=nu_cwallet_pdo();
+        $funding=new NuMobileFunding(new NuStudyWallet($walletDb,$accountId,$walletUser),new WalletFundingService($walletDb));
+        if ($route==='/wallet/methods') response(['data'=>$funding->methods()]);
+        if ($route==='/wallet/fund') response(['data'=>$funding->initialize($account,$body,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
+        response(['data'=>$funding->status($fundingReference[1])]);
     }
     if (str_starts_with($route, '/mock/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
@@ -189,6 +220,10 @@ try {
         $verified=verifiedAccountEmail($pdo,$accountId);
         try {
             $attempts=isset($nuConfig['mock_attempt_db'])?nu_connect($nuConfig['mock_attempt_db']):null;
+            if ($attempts===null) {
+                $check="SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='nu_mobile_mock_runs'";
+                if (!$mockDb->query($check)->fetchColumn() && $pdo->query($check)->fetchColumn()) $attempts=$pdo;
+            }
         } catch (Throwable $e) {
             error_log('[CENTRAL MOBILE API] Mock attempt connection failed: '.get_class($e).' '.$e->getCode());
             failure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open saved attempts. Try again shortly.');
@@ -216,6 +251,23 @@ try {
         }
         failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
     }
+    if ($route==='/exam-summaries/website'||preg_match('#^/exam-summaries/website/([1-9][0-9]{0,17})/([1-9][0-9]{0,2})/pdf$#D',$route,$websiteFile)) {
+        if ($method!=='GET') failure(405,'METHOD_NOT_ALLOWED','This website purchase request is not supported.');
+        $email=verifiedAccountEmail($pdo,$accountId);
+        if ($email===null) failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify the email address used for your website purchases.');
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/study-commerce/website-orders.php';
+        $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig);
+        if ($route==='/exam-summaries/website') response(['data'=>['items'=>$websiteOrders->catalogue()]]);
+        $pdf=$websiteOrders->document((int)$websiteFile[1],(int)$websiteFile[2]);
+        header('Cache-Control: private, no-store');
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: inline; filename="exam-summary.pdf"');
+        header('Content-Length: '.$pdf['size']);
+        fpassthru($pdf['stream']);
+        fclose($pdf['stream']);
+        exit;
+    }
     if ($route==='/study-status/checkout'||$route==='/course-summary'||$route==='/orders'||str_starts_with($route,'/orders/')
         ||str_starts_with($route,'/exam-summaries/')||str_starts_with($route,'/downloads/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
@@ -242,7 +294,13 @@ try {
             if($method==='POST'&&$action==='summarize_section')response(['data'=>$course->section($body)]);
         } else {
             require_once $root.'/nu-mobile/study-commerce/exams.php';
-            $exams=new NuCentralExamSummaries($buyer,$nuConfig);
+            $email=verifiedAccountEmail($pdo,$accountId);
+            $websiteOrders=null;
+            if ($email!==null) {
+                require_once $root.'/nu-mobile/study-commerce/website-orders.php';
+                $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig);
+            }
+            $exams=new NuCentralExamSummaries($buyer,$nuConfig,websiteOrders:$websiteOrders);
             if($method==='POST'&&$route==='/exam-summaries/quote')response(['data'=>$exams->quote($body['file_ids']??null,$walletUser)]);
             if($method==='POST'&&$route==='/exam-summaries/purchase')response(['data'=>$exams->purchase(
                 $body['quote_id']??null,$walletUser,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
@@ -420,7 +478,7 @@ try {
                 'profile_photo'=>$photoAvailable,
                 'wallet_linked'=>$walletSnapshot['wallet_id']>0,
                 'wallet_available'=>$walletSnapshot['wallet']!==null,
-                'wallet_funding'=>false,
+                'wallet_funding'=>$walletSnapshot['wallet']!==null && is_readable($root.'/includes/wallet-funding-service.php'),
                 'wallet_purchases'=>false,
                 'premium_wallet_purchase'=>true,
                 'premium_analytics'=>true,

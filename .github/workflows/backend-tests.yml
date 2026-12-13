@@ -25,6 +25,11 @@ jobs:
         with:
           php-version: '8.2'
           extensions: pdo_mysql, mysqli, mbstring, curl, gd, dom
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install protected paper renderer dependencies
+        run: python -m pip install PyMuPDF Pillow
       - name: Lint PHP
         run: find backend -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Test transactions, authentication and feed visibility
@@ -57,8 +62,8 @@ jobs:
       - name: Test enabled mobile service directory
         run: php backend/tests/services.php
 
-      - name: Test central HTTP routes and Power Space administration
-        run: php backend/tests/central-router.php
+      - name: Test central routes, payments, purchased papers and Power Space
+        run: NU_TEST_PYTHON="$(command -v python)" php backend/tests/central-router.php
 
 
       - name: Test published article formatting and links
@@ -94,8 +99,8 @@ jobs:
             public_html/nu-mobile/mobile-admin.local.example.php
             public_html/power-space/mobile-app-management.php
           )
-          zip -q -r ../NOUN-Update-0.10.16-Website-API.zip INSTALL-MOBILE-0.10.16.md INSTALL-MOBILE-0.10.15.md INSTALL-MOBILE-0.10.13.md INSTALL-MOBILE-0.10.12.md INSTALL-MOBILE-0.10.11.md INSTALL-MOBILE-0.10.10.md INSTALL-MOBILE-0.10.9.md INSTALL-MOBILE-0.10.8.md INSTALL-MOBILE-0.10.4.md INSTALL-MOBILE-0.10.2.md INSTALL-MOBILE-POWER-SPACE.md public_html/api/v1 public_html/api/central public_html/api/premium-tma/mobile.php public_html/nu-mobile public_html/admin/mobile public_html/power-space/mobile-app-management.php sql templates tools
-          zip -q ../NOUN-Update-0.10.16-cPanel-Update.zip INSTALL-MOBILE-0.10.16.md INSTALL-MOBILE-0.10.15.md sql/mobile-editorial.sql public_html/api/central/index.php public_html/nu-mobile/editorial.php public_html/nu-mobile/premium-papers.php "${power_space_admin_files[@]}"
+          zip -q -r ../NOUN-Update-0.10.17-Website-API.zip INSTALL-MOBILE-0.10.17.md INSTALL-MOBILE-0.10.16.md INSTALL-MOBILE-0.10.15.md INSTALL-MOBILE-0.10.13.md INSTALL-MOBILE-0.10.12.md INSTALL-MOBILE-0.10.11.md INSTALL-MOBILE-0.10.10.md INSTALL-MOBILE-0.10.9.md INSTALL-MOBILE-0.10.8.md INSTALL-MOBILE-0.10.4.md INSTALL-MOBILE-0.10.2.md INSTALL-MOBILE-POWER-SPACE.md public_html/api/v1 public_html/api/central public_html/api/premium-tma/mobile.php public_html/nu-mobile public_html/admin/mobile public_html/power-space/mobile-app-management.php sql templates tools
+          zip -q -r ../NOUN-Update-0.10.17-cPanel-Update.zip INSTALL-MOBILE-0.10.17.md sql/study-commerce.sql sql/mobile-editorial.sql sql/mock-native.sql sql/pop-mobile-grading.sql sql/mobile-paper-access.sql sql/mobile-wallet-funding.sql public_html/api/central/index.php public_html/api/premium-tma/mobile.php public_html/nu-mobile templates/premium-tma-v16-mobile.patch "${power_space_admin_files[@]}"
           zip -q ../NOUN-Update-Mobile-Power-Space-Admin.zip "${power_space_admin_files[@]}"
 
       - name: Upload website API package
@@ -103,8 +108,8 @@ jobs:
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.16-Website-API.zip
-            NOUN-Update-0.10.16-cPanel-Update.zip
+            NOUN-Update-0.10.17-Website-API.zip
+            NOUN-Update-0.10.17-cPanel-Update.zip
             NOUN-Update-Mobile-Power-Space-Admin.zip
           if-no-files-found: error
           retention-days: 14
