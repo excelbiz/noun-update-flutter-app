@@ -101,7 +101,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
 
  List<Map<String,dynamic>> services=[];
  Map<String,dynamic>? profile,wallet;
- int tab=0;bool busy=false;String search='';
+ int tab=0;bool busy=false,_fundDialogOpen=false;String search='';
  String? accountError,pendingReference;
  late Future<Map<String,dynamic>> feed=_feed();
  late Future<Map<String,dynamic>> _dashboardCalendar=_loadDashboardCalendar();
@@ -894,43 +894,52 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   BoldTransactions(rows:records(wallet?['transactions']),onAll:_walletHistory),
   const BoldHeading('Your account'),BoldPanel(onTap:()=>setState(()=>tab=4),child:Row(children:[const Icon(Icons.person_outline),const SizedBox(width:10),Expanded(child:Text('Profile, purchases & preferences',style:boldText(context))),const Icon(Icons.chevron_right)])),
  ]);
- Future<void> _fundDialog() => _run(() async {
+ Future<void> _fundDialog() async {
+  if(busy||_fundDialogOpen)return;
   if(profile==null){await _login();return;}
-  if(pendingReference!=null){await _recheck();return;}
-  final generation=api.sessionGeneration;
-  final config=_data(await api.getJson('/wallet/methods'));
-  if(!mounted||generation!=api.sessionGeneration)return;
-  final methods=records(config['items']);
-  if(methods.isEmpty){
-    final open=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Add funds'),
-      content:const Text('No payment method is available in the app right now.'),actions:[
-      TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close')),
-      FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Open website wallet'))]));
-    if(open==true)await openContentLink(Uri.https('nounupdate.com','/wallet.php'));
-    return;
+  if(pendingReference!=null){await _run(_recheck);return;}
+  _fundDialogOpen=true;
+  final account=profile!['id'];
+  try {
+    final generation=api.sessionGeneration;
+    final config=_data(await api.getJson('/wallet/methods'));
+    if(!mounted||generation!=api.sessionGeneration)return;
+    final methods=records(config['items']);
+    if(methods.isEmpty){
+      final open=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Add funds'),
+        content:const Text('No payment method is available in the app right now.'),actions:[
+        TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close')),
+        FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Open website wallet'))]));
+      if(open==true)await openContentLink(Uri.https('nounupdate.com','/wallet.php'));
+      return;
+    }
+    final minimum=(config['minimum_kobo'] as int)~/100;
+    final maximum=(config['maximum_kobo'] as int)~/100;
+    final prefs=await SharedPreferences.getInstance();
+    if(!mounted||generation!=api.sessionGeneration)return;
+    final slot='nu_fund_$account';
+    final priorAmount=prefs.getInt('${slot}_amount');
+    final priorProvider=prefs.getString('${slot}_provider');
+    if(priorAmount!=null&&priorAmount>=minimum&&priorAmount<=maximum)amount.text='$priorAmount';
+    var provider=methods.any((gateway)=>gateway['code']==priorProvider)?priorProvider!:'${methods.first['code']}';
+    final choice=await showDialog<(int,String)>(context:context,builder:(c)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+      title:const Text('Add funds'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+        TextField(controller:amount,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],
+          decoration:InputDecoration(labelText:'Amount (₦)',helperText:'₦$minimum to ₦$maximum'),onChanged:(_)=>update((){})),
+        DropdownButtonFormField<String>(initialValue:provider,isExpanded:true,decoration:const InputDecoration(labelText:'Payment method'),
+          items:[for(final method in methods)DropdownMenuItem(value:'${method['code']}',child:Text('${method['name']}'))],
+          onChanged:(value){if(value!=null)update(()=>provider=value);}),
+      ]),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),
+        FilledButton(onPressed:widget.preview||(int.tryParse(amount.text)??0)<minimum||(int.tryParse(amount.text)??0)>maximum
+          ?null:()=>Navigator.pop(c,(int.parse(amount.text),provider)),child:const Text('Continue'))],
+    )));
+    if(choice!=null&&mounted&&generation==api.sessionGeneration)await _run(()=>_fund(choice.$1,choice.$2));
+  }catch(error){
+    if(mounted)nuMessage(context,error);
+  }finally{
+    _fundDialogOpen=false;
   }
-  final minimum=(config['minimum_kobo'] as int)~/100;
-  final maximum=(config['maximum_kobo'] as int)~/100;
-  final prefs=await SharedPreferences.getInstance();
-  if(!mounted||generation!=api.sessionGeneration)return;
-  final slot='nu_fund_${profile!['id']}';
-  final priorAmount=prefs.getInt('${slot}_amount');
-  final priorProvider=prefs.getString('${slot}_provider');
-  if(priorAmount!=null&&priorAmount>=minimum&&priorAmount<=maximum)amount.text='$priorAmount';
-  var provider=methods.any((gateway)=>gateway['code']==priorProvider)?priorProvider!:'${methods.first['code']}';
-  final choice=await showDialog<(int,String)>(context:context,builder:(c)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
-    title:const Text('Add funds'),content:Column(mainAxisSize:MainAxisSize.min,children:[
-      TextField(controller:amount,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],
-        decoration:InputDecoration(labelText:'Amount (₦)',helperText:'₦$minimum to ₦$maximum'),onChanged:(_)=>update((){})),
-      DropdownButtonFormField<String>(initialValue:provider,isExpanded:true,decoration:const InputDecoration(labelText:'Payment method'),
-        items:[for(final method in methods)DropdownMenuItem(value:'${method['code']}',child:Text('${method['name']}'))],
-        onChanged:(value){if(value!=null)update(()=>provider=value);}),
-    ]),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),
-      FilledButton(onPressed:((int.tryParse(amount.text)??0)<minimum||(int.tryParse(amount.text)??0)>maximum)
-        ?null:()=>Navigator.pop(c,(int.parse(amount.text),provider)),child:const Text('Continue'))],
-  )));
-  if(choice!=null&&mounted&&generation==api.sessionGeneration)await _fund(choice.$1,choice.$2);
- });
+ }
  @override Widget build(BuildContext context){
   final premium=SkinTokens.of(context).skin.isPremium;
   final appBar=_glass?(tab==0?AppBar(

@@ -42,10 +42,15 @@ function verifiedAccountEmail(PDO $pdo,int $accountId): ?string {
 function keepMobileSession(PDO $pdo, string $token): void {
     // Extend this already authenticated mobile session at most once a day.
     // Revocation and the website's account-status and user-agent checks still apply.
-    $stmt = $pdo->prepare('UPDATE nu_auth_sessions SET expires_at=NOW()+INTERVAL 180 DAY
-        WHERE token_hash=? AND revoked_at IS NULL AND expires_at>NOW()
-        AND expires_at<NOW()+INTERVAL 179 DAY');
-    $stmt->execute([hash('sha256', $token)]);
+    try {
+        $stmt = $pdo->prepare('UPDATE nu_auth_sessions SET expires_at=NOW()+INTERVAL 180 DAY
+            WHERE token_hash=? AND revoked_at IS NULL AND expires_at>NOW()
+            AND expires_at<NOW()+INTERVAL 179 DAY');
+        $stmt->execute([hash('sha256', $token)]);
+    } catch (PDOException $error) {
+        // A valid session can continue to use its original expiry.
+        error_log('[MOBILE AUTH] Session extension unavailable: '.$error->getCode());
+    }
 }
 try {
     $root = dirname(__DIR__, 2);

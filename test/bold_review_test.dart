@@ -17,6 +17,8 @@ class BoldReviewApi extends ApiClient {
   final writes = <String>[];
   @override Future<Map<String,dynamic>> getJson(String path) async {
     if(path=='/services')return {'data':{'items':jsonDecode(File('assets/data/services.json').readAsStringSync())}};
+    if(path=='/wallet/methods')return {'data':{'items':[{'code':'paystack','name':'Paystack'}],
+      'minimum_kobo':10000,'maximum_kobo':50000000}};
     if(path=='/study/EDU302/state')return {'data':{'done':[for(var i=0;i<12;i++)i]}};
     if(path=='/study/EDU302')return {'data':{'course_title':'Research Methods in Education','sections':[for(var i=0;i<20;i++){'index':i}]}};
     if(path=='/motivation/today')return {'data':{'quote':{'id':0,'quote':'Consistency today creates success tomorrow.','author':'NOUN Update','date':DateTime.now().toUtc().add(const Duration(hours:1)).toIso8601String().substring(0,10)}}};
@@ -96,7 +98,8 @@ void main(){
    expect(find.text('+₦5,000.00'),findsOneWidget);expect(find.text('−₦500.00'),findsOneWidget);expect(tester.takeException(),isNull);
    if(screenshots)await capture(tester,key,'bold-wallet-$suffix');
    await tester.tap(find.text('Top Up'));await tester.pumpAndSettle();
-   expect(find.text('Add funds'),findsOneWidget);await tester.tap(find.text('Cancel'));await tester.pumpAndSettle();
+   expect(find.text('Add funds'),findsOneWidget);expect(find.text('Paystack'),findsOneWidget);
+   await tester.tap(find.text('Cancel'));await tester.pumpAndSettle();
    // A skin change while on the extra Wallet destination must keep native navigation valid.
    if(scenario.$3==1){await tester.pumpWidget(wrap(portal,skin:AppSkin.defaultNoun));await tester.pumpAndSettle();expect(tester.takeException(),isNull);}
    await tester.pumpWidget(wrap(NativeAuth(api)));
