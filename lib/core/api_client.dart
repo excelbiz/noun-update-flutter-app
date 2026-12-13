@@ -349,7 +349,10 @@ class ApiClient {
     if (session!=_sessionGeneration) throw const ApiException('Your account changed. Reopen your library.',code:'SESSION_CHANGED');
     final data=bytes.takeBytes();
     if (response.statusCode!=200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
-    if (data.length<4 || data[0]!=255 || data[1]!=216 || response.headers['content-type']!='image/jpeg') {
+    final contentType = response.headers.entries.where((header) => header.key.toLowerCase() == 'content-type')
+        .firstOrNull?.value.split(';').first.trim().toLowerCase();
+    if (contentType != 'image/jpeg' || data.length < 4 || data[0] != 255 || data[1] != 216
+        || data[data.length - 2] != 255 || data.last != 217) {
       throw const ApiException('This page could not be opened.');
     }
     return data;

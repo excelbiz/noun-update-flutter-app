@@ -90,7 +90,7 @@ void main() {
     expect(await api.getProtectedPage('/exam-summaries/website/5/1',1,revision),page);
     for (final request in requests.skip(1)) {
       expect(request.url.queryParameters['revision'],revision);
-      expect(request.headers['Accept'],'image/jpeg');
+      expect(request.headers.entries.any((header) => header.key.toLowerCase()=='accept' && header.value=='image/jpeg'),isTrue);
     }
     for (final request in requests) {
       expect(request.url.path,'/api/central/index.php');
