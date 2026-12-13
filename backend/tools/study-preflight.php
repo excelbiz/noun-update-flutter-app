@@ -88,7 +88,8 @@ probe('Mock attempt storage', static function() use (&$mock,$nuConfig,$root): st
     $attempts=NuMobileMock::attemptDatabase($mock,nu_auth_pdo(),$nuConfig);
     $attempts->query('SELECT id,account_id,active_account_id,questions_json,answers_json,visited_json,current_index,
         started_at,deadline,finished_at,score,question_count FROM nu_mobile_mock_runs LIMIT 0')->closeCursor();
-    return 'readable (write access still requires an app test)';
+    NuMobileMock::checkAttemptWrites($attempts);
+    return 'connection, schema and write permissions available';
 });
 probe('Past Questions source', static function() use ($nuConfig): string {
     $source=nu_past_source($nuConfig);

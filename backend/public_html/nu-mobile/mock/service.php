@@ -36,12 +36,18 @@ final class NuMobileMock
         return $bank;
     }
 
-    private static function storageFailure(PDOException $error): NuMockFailure
+    private static function storageFailure(PDOException $error, string $operation, ?int $course = null): NuMockFailure
     {
-        error_log('[CENTRAL MOBILE API] Mock attempt SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));
-        $message=(int)($error->errorInfo[1]??0)===1146
-            ? 'Mock attempt storage is missing. An administrator can create it in Power Space → Study setup.'
-            : 'Mock e-Exam could not open or save attempts. Try again shortly.';
+        $driver = (int)($error->errorInfo[1] ?? 0);
+        error_log('[CENTRAL MOBILE API] Mock attempt SQLSTATE '.$error->getCode().' driver '.$driver
+            .' during '.$operation.($course === null ? '' : ' for course ID '.$course));
+        $message = match ($driver) {
+            1146 => 'Mock attempt storage is missing. An administrator can create it in Power Space → Study setup.',
+            1044, 1045, 1142, 1143 => 'Mock attempt storage needs database permissions. An administrator can check Power Space → Study setup.',
+            1054, 1048, 1265, 1364, 1366, 1406 => 'Mock attempt storage rejected the exam data. An administrator can check the PHP error log.',
+            1205, 1213 => 'Mock attempt storage is busy. Try saving again shortly.',
+            default => 'Mock e-Exam could not open or save attempts. Try again shortly.',
+        };
         return new NuMockFailure(503,'MOCK_STORAGE_SETUP',$message);
     }
 
@@ -52,7 +58,7 @@ final class NuMobileMock
             $statement->execute($parameters);
             return $statement->fetchAll(PDO::FETCH_ASSOC);
         } catch (PDOException $e) {
-            throw self::storageFailure($e);
+            throw self::storageFailure($e, 'read');
         }
     }
 
@@ -65,16 +71,31 @@ final class NuMobileMock
 
     private function access(): array
     {
-        if ($this->verifiedEmail === null) return [];
-        $semester = (string)($this->rows("SELECT setting_value FROM settings WHERE setting_key='current_semester' LIMIT 1")[0]['setting_value'] ?? '');
-        if ($semester === '') return [];
-        // Never guess between two legacy accounts or use an unverified email.
-        $rows = $this->rows('SELECT id FROM mock_users WHERE LOWER(email)=LOWER(?) LIMIT 2', [$this->verifiedEmail]);
-        if (count($rows) !== 1) return [];
-        $active = $this->rows('SELECT usc.course_id FROM user_semester_courses usc JOIN mock_users u ON u.id=usc.user_id
-            WHERE u.id=? AND usc.semester_id=? AND u.is_premium=1 AND u.activated_semester=?',
-            [(int)$rows[0]['id'], $semester, $semester]);
-        return array_fill_keys(array_map(static fn($v)=>(int)$v['course_id'],$active),true);
+        if ($this->verifiedEmail === null) return ['verify_email', []];
+        try {
+            $semester = trim((string)($this->rows("SELECT setting_value FROM settings WHERE setting_key='current_semester' LIMIT 1")[0]['setting_value'] ?? ''));
+            if ($semester === '') return ['activation_unavailable', []];
+            // Match exactly one legacy account, tolerating spacing in the old email field.
+            $rows = $this->rows('SELECT id FROM mock_users WHERE LOWER(TRIM(email))=LOWER(?) LIMIT 2', [$this->verifiedEmail]);
+            if (count($rows) !== 1) return ['match_mock_account', []];
+            $active = $this->rows('SELECT usc.course_id FROM user_semester_courses usc JOIN mock_users u ON u.id=usc.user_id
+                WHERE u.id=? AND usc.semester_id=? AND u.is_premium=1 AND u.activated_semester=?',
+                [(int)$rows[0]['id'], $semester, $semester]);
+            return ['activation_required', array_fill_keys(array_map(static fn($v)=>(int)$v['course_id'],$active),true)];
+        } catch (PDOException $error) {
+            error_log('[CENTRAL MOBILE API] Mock activation SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));
+            return ['activation_unavailable', []];
+        }
+    }
+
+    private static function activationFailure(string $reason): NuMockFailure
+    {
+        return match ($reason) {
+            'verify_email' => new NuMockFailure(403, 'MOCK_ACCESS', 'Verify your NOUN Update account email to use your Mock e-Exam activation.'),
+            'match_mock_account' => new NuMockFailure(403, 'MOCK_ACCESS', 'Use the same verified email on NOUN Update and your Mock e-Exam account.'),
+            'activation_unavailable' => new NuMockFailure(503, 'MOCK_ACTIVATION_SETUP', 'Mock e-Exam activation is temporarily unavailable. Try again shortly.'),
+            default => new NuMockFailure(403, 'MOCK_ACCESS', 'This course needs an active Mock e-Exam course activation for the current semester.'),
+        };
     }
 
     private static function free(array $course): bool
@@ -84,15 +105,26 @@ final class NuMobileMock
     public function courses(string $query): array
     {
         $query = trim(substr($query, 0, 80));
-        $access = $this->access();
+        [$locked, $access] = $this->access();
         $term = '%'.strtr(strtolower($query), ['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
         $source = $this->rows("SELECT id,name,title,units FROM courses
             WHERE (LOWER(name) LIKE ? ESCAPE '!' OR LOWER(title) LIKE ? ESCAPE '!')
             ORDER BY CASE WHEN UPPER(name) LIKE 'GST%' OR UPPER(name) LIKE 'NOUN-GST%' THEN 0 ELSE 1 END,name LIMIT 60", [$term,$term]);
-        return array_map(static fn($c)=>[
-            'id'=>(int)$c['id'],'code'=>(string)$c['name'],'title'=>(string)$c['title'],'units'=>(int)$c['units'],
-            'available'=>self::free($c)||isset($access[(int)$c['id']]),
-        ], $source);
+        return array_map(static function(array $course) use ($locked, $access) {
+            $id = (int)$course['id'];
+            $grant = self::free($course) ? 'free' : (isset($access[$id]) ? 'activated' : $locked);
+            return ['id'=>$id, 'code'=>trim((string)$course['name']), 'title'=>self::plain($course['title']),
+                'units'=>(int)$course['units'], 'available'=>in_array($grant,['free','activated'],true), 'access'=>$grant];
+        }, $source);
+    }
+
+    /** Check INSERT and UPDATE grants without creating or modifying attempts. */
+    public static function checkAttemptWrites(PDO $attempts): void
+    {
+        $columns = 'id,account_id,active_account_id,course_id,course_code,course_title,mode,questions_json,answers_json,visited_json,started_at,deadline,question_count';
+        $attempts->exec("INSERT INTO nu_mobile_mock_runs ($columns) SELECT $columns FROM nu_mobile_mock_runs WHERE 1=0");
+        $attempts->exec('UPDATE nu_mobile_mock_runs SET answers_json=answers_json, visited_json=visited_json,
+            current_index=current_index, active_account_id=active_account_id, finished_at=finished_at, score=score WHERE 1=0');
     }
 
     public function status(): array
@@ -100,6 +132,11 @@ final class NuMobileMock
         $this->rows('SELECT id,course_id,question_type,options,answer FROM questions LIMIT 0');
         $this->attemptRows('SELECT id,account_id,active_account_id,questions_json,answers_json,visited_json,deadline,
             score,question_count,finished_at FROM nu_mobile_mock_runs LIMIT 0',[]);
+        try {
+            self::checkAttemptWrites($this->attempts);
+        } catch (PDOException $error) {
+            throw self::storageFailure($error, 'write check');
+        }
         return ['question_bank'=>true,'attempt_storage'=>true];
     }
 
@@ -120,8 +157,9 @@ final class NuMobileMock
         if ($existing && $existing['status'] === 'active') return $existing;
         $course = $this->rows('SELECT id,name,title,units FROM courses WHERE id=?', [$courseId])[0] ?? null;
         if (!$course) throw new NuMockFailure(404,'MOCK_COURSE','This course is not available.');
-        if (!self::free($course) && !isset($this->access()[$courseId])) {
-            throw new NuMockFailure(403,'MOCK_ACCESS','This course needs an active Mock e-Exam course activation for the current semester.');
+        if (!self::free($course)) {
+            [$locked, $access] = $this->access();
+            if (!isset($access[$courseId])) throw self::activationFailure($locked);
         }
         $units = filter_var($course['units'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
         if (!$units) throw new NuMockFailure(503,'MOCK_COURSE_SETUP','This course is missing its exam settings.');
@@ -135,7 +173,9 @@ final class NuMobileMock
         $questions = [];
         while ($row = $source->fetch(PDO::FETCH_ASSOC)) {
             $row['question_type'] = nuQuizQuestionType($row);
+            $row['options'] = $row['question_type'] === 'mcq' ? nuQuizOptions($row) : null;
             if (!nuQuizGradeQuestion($row,null)['counted'] || trim((string)$row['question_text']) === '') continue;
+            unset($row['id']);
             $questions[] = $row;
             if (count($questions) === $limit) break;
         }
@@ -148,14 +188,18 @@ final class NuMobileMock
         $now = time();
         $deadline = $mode==='timed' ? $now+$time : null;
         $id = bin2hex(random_bytes(16));
+        $code = trim((string)$course['name']);
+        $title = self::plain($course['title']);
+        // Course titles can be NULL in the bank. Attempts require a display title.
+        if ($title === '') $title = $code;
         try {
             $stmt = $this->attempts->prepare('INSERT INTO nu_mobile_mock_runs
             (id,account_id,active_account_id,course_id,course_code,course_title,mode,questions_json,answers_json,visited_json,started_at,deadline,question_count)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
-            $stmt->execute([$id,$this->account,$this->account,$courseId,$course['name'],$course['title'],$mode,self::json($questions),'{}','[0]',$now,$deadline,count($questions)]);
+            VALUES (?,?,?,?,?,LEFT(?,255),?,?,?,?,?,?,?)');
+            $stmt->execute([$id,$this->account,$this->account,$courseId,$code,$title,$mode,self::json($questions),'{}','[0]',$now,$deadline,count($questions)]);
         } catch (PDOException $e) {
-            if (($e->errorInfo[1] ?? null) === 1062 && ($other = $this->active())) return $other;
-            throw self::storageFailure($e);
+            if ((int)($e->errorInfo[1] ?? 0) === 1062 && ($other = $this->active())) return $other;
+            throw self::storageFailure($e, 'start', $courseId);
         }
         return $this->view($this->find($id));
     }
@@ -204,6 +248,7 @@ final class NuMobileMock
                 $visited = self::parsed($row['visited_json']);
                 $current = (int)$row['current_index'];
                 $expired = $this->expired($row);
+                $changed = false;
                 if (!$expired && array_key_exists('answer',$body)) {
                     $from = $body['index'] ?? null;
                     $value = $body['answer'];
@@ -211,13 +256,18 @@ final class NuMobileMock
                         || ($answer=nuQuizValidateResponse($questions[$from],trim($value)))===null) {
                         throw new NuMockFailure(422,'MOCK_ANSWER','This answer could not be saved. Check the selected question.');
                     }
-                    if ($answer === '') unset($answers[$from]); else $answers[$from] = $answer;
+                    if (($answers[$from] ?? '') !== $answer) {
+                        $changed = true;
+                        if ($answer === '') unset($answers[$from]); else $answers[$from] = $answer;
+                    }
                 }
                 if (!$expired && isset($body['next'])) {
                     $next = $body['next'];
                     if (!is_int($next)||!isset($questions[$next])) throw new NuMockFailure(422,'MOCK_QUESTION','Choose an existing question.');
+                    $seen = in_array($next,$visited,true);
+                    $changed = $changed || $next !== $current || !$seen;
                     $current = $next;
-                    if (!in_array($next,$visited,true)) $visited[] = $next;
+                    if (!$seen) $visited[] = $next;
                 }
                 $finished = $expired || $action==='finish';
                 $score = null;
@@ -225,15 +275,20 @@ final class NuMobileMock
                     $score = 0;
                     foreach ($questions as $n=>$q) if (nuQuizGradeQuestion($q,$answers[$n]??null)['is_correct']) $score++;
                 }
-                $at = $finished ? ($expired ? (int)$row['deadline'] : time()) : null;
-                $this->attempts->prepare('UPDATE nu_mobile_mock_runs SET answers_json=?,visited_json=?,current_index=?,active_account_id=?,finished_at=?,score=?
-                    WHERE id=? AND account_id=?')->execute([self::json($answers),self::json($visited),$current,$finished?null:$this->account,$at,$score,$id,$this->account]);
-                $row = $this->find($id);
+                if ($finished || $changed) {
+                    $at = $finished ? ($expired ? (int)$row['deadline'] : time()) : null;
+                    $answerJson = self::json($answers);
+                    $this->attempts->prepare('UPDATE nu_mobile_mock_runs SET answers_json=?,visited_json=?,current_index=?,active_account_id=?,finished_at=?,score=?
+                        WHERE id=? AND account_id=?')->execute([$answerJson,self::json($visited),$current,$finished?null:$this->account,$at,$score,$id,$this->account]);
+                    $row['answers_json'] = $answerJson;
+                    $row['finished_at'] = $at;
+                    $row['score'] = $score;
+                }
             }
             $this->attempts->commit();
         } catch (Throwable $e) {
             if ($this->attempts->inTransaction()) $this->attempts->rollBack();
-            if ($e instanceof PDOException) throw self::storageFailure($e);
+            if ($e instanceof PDOException) throw self::storageFailure($e, $action, isset($row) ? (int)$row['course_id'] : null);
             throw $e;
         }
         return $action==='save'&&$row['finished_at']===null

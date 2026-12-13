@@ -14,9 +14,9 @@ $pdo->exec("CREATE TABLE questions(id INT AUTO_INCREMENT PRIMARY KEY,course_id I
 $pdo->exec("CREATE TABLE settings(setting_key VARCHAR(60),setting_value VARCHAR(60))");
 $pdo->exec("CREATE TABLE mock_users(id INT PRIMARY KEY,email VARCHAR(128),is_premium INT,activated_semester VARCHAR(60))");
 $pdo->exec("CREATE TABLE user_semester_courses(user_id INT,course_id INT,semester_id VARCHAR(60))");
-$pdo->exec("INSERT INTO courses VALUES(1,'GST101','Free GST example',2),(2,'CIT842','Activated example',3),(3,'GST201','Incomplete bank',2)");
+$pdo->exec("INSERT INTO courses VALUES(1,'GST101','Free GST example',2),(2,'CIT842',NULL,3),(3,'GST201','Incomplete bank',2)");
 $pdo->exec("INSERT INTO settings VALUES('current_semester','2026_2')");
-$pdo->exec("INSERT INTO mock_users VALUES(12,'verified@example.test',1,'2026_2'),(13,'ambiguous@example.test',1,'2026_2'),(14,'ambiguous@example.test',1,'2026_2')");
+$pdo->exec("INSERT INTO mock_users VALUES(12,' Verified@example.test ',1,'2026_2'),(13,'ambiguous@example.test',1,'2026_2'),(14,'ambiguous@example.test',1,'2026_2')");
 $pdo->exec("INSERT INTO user_semester_courses VALUES(12,2,'2026_2'),(13,2,'2026_2')");
 $q=$pdo->prepare('INSERT INTO questions(course_id,question_type,question_text,options,answer,explanation) VALUES(?,?,?,?,?,?)');
 foreach([[1,70],[2,100],[3,5]] as [$course,$count])for($i=1;$i<=$count;$i++){
@@ -31,6 +31,11 @@ $me=new NuMobileMock($pdo,41,'verified@example.test');
 $other=new NuMobileMock($pdo,52,null);
 $ambiguous=new NuMobileMock($pdo,63,'ambiguous@example.test');
 ok($me->courses('CIT842')[0]['available']===true&&$other->courses('CIT842')[0]['available']===false,'Course activation is checked against the verified site identity');
+ok($me->courses('CIT842')[0]['access']==='activated'&&$other->courses('CIT842')[0]['access']==='verify_email'
+    &&$ambiguous->courses('CIT842')[0]['access']==='match_mock_account','The catalogue distinguishes existing activation from email or account-match requirements');
+ok($other->status()['attempt_storage']&&$other->active()===null
+    &&(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_mock_runs')->fetchColumn()===0,
+    'Mock readiness checks the write permissions without creating an attempt');
 ok(rejects(fn()=>$other->start(2,'timed'),403)&&rejects(fn()=>$ambiguous->start(2,'timed'),403),'Unverified and ambiguous identities cannot start a paid course');
 ok(rejects(fn()=>$other->start(3,'timed'),409),'Too few verified questions prevents a shortened timed attempt');
 $short=$other->start(3,'practice');
@@ -53,6 +58,7 @@ ok($result['score']===1&&$result['skipped']===69&&$result['review'][0]['status']
 ok($other->change($id,'finish',[])['score']===1&&count($other->history())===2,'Repeated finish requests do not create duplicate results');
 $long=$me->start(2,'timed');
 ok($long['total']===100&&$long['deadline']-$long['server_now']===5400,'Three-unit course uses 100 questions and 90 minutes');
+ok($long['course_title']==='CIT842','A course with no website title still starts and stores its code as the title');
 $pdo->prepare('UPDATE nu_mobile_mock_runs SET deadline=? WHERE id=?')->execute([time()-1,$long['id']]);
 $expired=$me->change($long['id'],'finish',['index'=>0,'answer'=>$answer]);
 ok($expired['status']==='finished'&&$expired['score']===0,'The server deadline prevents late answers');

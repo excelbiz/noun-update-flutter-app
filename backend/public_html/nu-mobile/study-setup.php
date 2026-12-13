@@ -89,7 +89,7 @@ final class NuMobileStudySetup
         if ($error instanceof NuFailure) return $error->getMessage();
         $code=self::driverCode($error);
         return match($code) {
-            1044, 1045, 1142 => 'The configured database user needs access to the selected database. If CREATE is restricted, import the SQL in cPanel phpMyAdmin.',
+            1044, 1045, 1142, 1143 => 'The configured database user needs access to the selected database. Mock attempts require SELECT, INSERT and UPDATE. If CREATE is restricted, use cPanel phpMyAdmin to install missing tables.',
             1049 => 'Check that the database name in the mobile configuration matches an existing cPanel database.',
             1146 => 'An existing website question or history table is missing from the configured database.',
             1054 => 'An existing database table has a different structure. Check the cPanel PHP error log before changing it.',
@@ -115,6 +115,9 @@ final class NuMobileStudySetup
                 if (self::driverCode($error)!==1146) throw $error;
                 $missing[]=$table;
             }
+        }
+        if ($feature==='mock' && !$missing && is_callable([NuMobileMock::class,'checkAttemptWrites'])) {
+            NuMobileMock::checkAttemptWrites($db);
         }
         return ['database'=>$database,'missing'=>$missing];
     }

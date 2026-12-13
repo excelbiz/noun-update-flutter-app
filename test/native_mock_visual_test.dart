@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -49,6 +51,9 @@ final mockResult = <String, dynamic>{
 
 class FixtureApi extends ApiClient {
   final List<(String, Map<String, dynamic>)> requests = [];
+  Map<String, dynamic> start = {...attempt, 'status': 'active'};
+  bool activated = true;
+  Completer<void>? pendingSave;
   @override
   Future<Map<String, dynamic>> getJson(String path) async => {
         'data': {
@@ -58,17 +63,25 @@ class FixtureApi extends ApiClient {
               'code': 'CIT842',
               'title': 'Research Methods in IT',
               'units': 2,
-              'available': true
-            }
+              'available': activated,
+              'access': activated ? 'activated' : 'activation_required',
+            },
           ],
-        }
+        },
       };
   @override
-  Future<Map<String, dynamic>> postJson(String path, Map<String, dynamic> body,
-      {String? idempotencyKey}) async {
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body, {
+    String? idempotencyKey,
+  }) async {
     requests.add((path, body));
+    if (path.endsWith('/start')) return {'data': start};
+    final save = pendingSave;
+    pendingSave = null;
+    if (save != null) await save.future;
     return {
-      'data': path.endsWith('finish') ? mockResult : {'status': 'active'}
+      'data': path.endsWith('finish') ? mockResult : {'status': 'active'},
     };
   }
 }
@@ -151,14 +164,18 @@ void main() {
       }
     });
   }
-  testWidgets('answers autosave and navigator opens the selected question',
-      (tester) async {
+  testWidgets('answers autosave and navigator opens the selected question', (
+    tester,
+  ) async {
     final api = FixtureApi();
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(
+      MaterialApp(
         theme: buildGreenGlass(),
-        home: MockQuestions(api: api, attempt: attempt)));
+        home: MockQuestions(api: api, attempt: attempt),
+      ),
+    );
     await tester.tap(find.text('A. Timeliness'));
-    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
     expect(api.requests.last.$2, {'index': 11, 'answer': 'a'});
     await tester.tap(find.byTooltip('Question Navigator'));
@@ -169,5 +186,141 @@ void main() {
     expect(find.text('Question 13'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Fill-in editing stays focused while a timed attempt saves', (
+    tester,
+  ) async {
+    final api = FixtureApi();
+    final pending = Completer<void>();
+    api.pendingSave = pending;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildGreenGlass(),
+        home: MockQuestions(
+          api: api,
+          attempt: {
+            ...attempt,
+            'current': 0,
+            'answers': <String, String>{},
+            'server_now': 1000,
+            'deadline': 1065,
+            'questions': [
+              {'type': 'fill-in', 'text': 'Name the colour.'},
+              (attempt['questions'] as List).first,
+            ],
+          },
+        ),
+      ),
+    );
+    expect(find.text('Time left 00:01:05'), findsOneWidget);
+    final input = find.byType(EditableText);
+    await tester.enterText(input, 'Gr');
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(api.requests.single.$2, {'index': 0, 'answer': 'Gr'});
+    final editing = tester.widget<EditableText>(input);
+    expect(editing.focusNode.hasFocus, isTrue);
+    expect(editing.readOnly, isFalse);
+
+    await tester.enterText(input, 'Green');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Time left 00:01:04'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(input).focusNode,
+      same(editing.focusNode),
+    );
+    expect(editing.focusNode.hasFocus, isTrue);
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    expect(api.requests, hasLength(1));
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(api.requests.last.$2, {'index': 0, 'answer': 'Green', 'next': 1});
+    expect(find.text('Question 2'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('The server countdown submits when time runs out', (
+    tester,
+  ) async {
+    final api = FixtureApi();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildGreenGlass(),
+        home: MockQuestions(
+          api: api,
+          attempt: {...attempt, 'server_now': '1000', 'deadline': '1003'},
+        ),
+      ),
+    );
+    expect(find.text('Time left 00:00:03'), findsOneWidget);
+    await tester.tap(find.byTooltip('Question Navigator'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(api.requests.single.$1, '/mock/attempt/preview/finish');
+    expect(find.text('Mock Result'), findsOneWidget);
+    expect(find.byType(MockQuestions), findsNothing);
+  });
+
+  testWidgets('Timed setup explains an unfinished practice attempt', (
+    tester,
+  ) async {
+    final api = FixtureApi();
+    api.start = {...api.start, 'mode': 'practice', 'deadline': null};
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildGreenGlass(),
+        home: NativeMockSetup(
+          api: api,
+          signedIn: true,
+          onLogin: () async => true,
+          initialCourse: 'CIT842',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Start Mock Exam'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Start Mock Exam'));
+    await tester.pumpAndSettle();
+    expect(api.requests.single.$2['mode'], 'timed');
+    expect(find.byType(MockQuestions), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Resume your mock exam'),
+      -100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('CIT842 · Practice mode'), findsOneWidget);
+  });
+
+  testWidgets('Course access can be rechecked in the app after activation', (
+    tester,
+  ) async {
+    final api = FixtureApi()..activated = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildGreenGlass(),
+        home: NativeMockSetup(
+          api: api,
+          signedIn: true,
+          onLogin: () async => true,
+          initialCourse: 'CIT842',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final list = find.byType(Scrollable).first;
+    final check = find.text('Check access again');
+    await tester.scrollUntilVisible(check, 100, scrollable: list);
+    expect(api.requests, isEmpty);
+    api.activated = true;
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(find.text('Start Mock Exam'), findsOneWidget);
+    expect(find.text('Course access required'), findsNothing);
   });
 }

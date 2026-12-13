@@ -39,7 +39,8 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
       ? 'Choose a course'
       : [
           '${_course!['code']}',
-          if ('${_course!['title'] ?? ''}'.trim().isNotEmpty) '${_course!['title']}',
+          if ('${_course!['title'] ?? ''}'.trim().isNotEmpty)
+            '${_course!['title']}',
         ].join(' · ');
 
   @override
@@ -59,28 +60,60 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
           _error = null;
           _storageBlocked = false;
         });
-      if (mounted && !_checkedInitialCourse && widget.initialCourse != null && _course == null) {
+      if (mounted &&
+          !_checkedInitialCourse &&
+          widget.initialCourse != null &&
+          _course == null) {
         final requested = exactCourseCode(widget.initialCourse);
         if (requested == null) return;
-        final query = Uri(queryParameters: {'q': requested}).query;
-        final catalogue = unpack(await widget.api.getJson('/mock/courses?$query'));
+        final match = await _findCourse(requested);
         if (!mounted) return;
-        final match = records(catalogue['items']).where(
-          (row) => exactCourseCode(row['code']) == requested,
-        ).firstOrNull;
         setState(() {
           _checkedInitialCourse = true;
           _course ??= match;
           if (match == null && _course == null) {
-            _error = ApiException('No Mock E-Examination is available for $requested.');
+            _error = ApiException(
+              'No Mock E-Examination is available for $requested.',
+            );
           }
         });
       }
     } catch (e) {
-      if (mounted) setState(() {
-        _error = e;
-        _storageBlocked = e is ApiException && e.code == 'MOCK_STORAGE_SETUP';
-      });
+      if (mounted)
+        setState(() {
+          _error = e;
+          _storageBlocked = e is ApiException && e.code == 'MOCK_STORAGE_SETUP';
+        });
+    }
+  }
+
+  Future<Map<String, dynamic>?> _findCourse(String code) async {
+    final query = Uri(queryParameters: {'q': code}).query;
+    final catalogue = unpack(await widget.api.getJson('/mock/courses?$query'));
+    return records(catalogue['items'])
+        .where((row) => exactCourseCode(row['code']) == code)
+        .firstOrNull;
+  }
+
+  Future<void> _checkAccess() async {
+    final selected = _course;
+    final code = exactCourseCode(selected?['code']);
+    if (code == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final updated = await _findCourse(code);
+      if (mounted && identical(_course, selected)) {
+        setState(() {
+          _course = updated;
+          _error = updated == null
+              ? ApiException('This course is no longer listed for Mock e-Exam.')
+              : null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -97,8 +130,15 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
   Future<void> _choose() async {
     if (!await _login() || !mounted) return;
     final course = await pushNu<Map<String, dynamic>>(
-        context, _MockCourseFinder(api: widget.api));
-    if (mounted && course != null) setState(() => _course = course);
+      context,
+      _MockCourseFinder(api: widget.api),
+    );
+    if (mounted && course != null) {
+      setState(() {
+        _course = course;
+        if (!_storageBlocked) _error = null;
+      });
+    }
   }
 
   Future<void> _open(Map<String, dynamic> attempt) async {
@@ -112,21 +152,33 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
   }
 
   Future<void> _start() async {
-    if (_busy || _course == null) return;
+    final selected = _course;
+    if (_busy || selected == null || selected['available'] != true) return;
+    final mode = _mode;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final attempt = unpack(await widget.api.postJson(
-          '/mock/start', {'course_id': _course!['id'], 'mode': _mode}));
+      final attempt = unpack(
+        await widget.api.postJson('/mock/start', {
+          'course_id': selected['id'],
+          'mode': mode,
+        }),
+      );
       if (!mounted) return;
-      final expected = exactCourseCode(_course?['code']);
+      final expected = exactCourseCode(selected['code']);
       final actual = exactCourseCode(attempt['course_code']);
-      if (expected != null && actual != expected) {
+      if (attempt['status'] == 'active' &&
+          ((expected != null && actual != expected) ||
+              attempt['mode'] != mode)) {
+        final existingMode = attempt['mode'] == 'timed' ? 'timed' : 'practice';
         setState(() {
           _active = attempt;
-          _error = ApiException("Finish your active ${attempt['course_code']} attempt first.");
+          _error = ApiException(
+            'Resume and finish your ${attempt['course_code']} $existingMode attempt before starting a new exam.',
+            code: 'MOCK_ACTIVE_ATTEMPT',
+          );
         });
         return;
       }
@@ -171,102 +223,147 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
 
   @override
   Widget build(BuildContext context) => NuPage(
-      title: 'Mock E-Exam',
-      actions: [
-        PopupMenuButton<String>(
+        title: 'Mock E-Exam',
+        actions: [
+          PopupMenuButton<String>(
             onSelected: (value) =>
                 value == 'history' ? unawaited(_history()) : _settings(),
             itemBuilder: (_) => const [
-                  PopupMenuItem(
-                      value: 'settings', child: Text('Exam settings')),
-                  PopupMenuItem(value: 'history', child: Text('History'))
-                ])
-      ],
-      child: ListView(
+              PopupMenuItem(value: 'settings', child: Text('Exam settings')),
+              PopupMenuItem(value: 'history', child: Text('History')),
+            ],
+          ),
+        ],
+        child: ListView(
           padding: const EdgeInsets.fromLTRB(15, 8, 15, 24),
           children: [
             const GlassHero(
-                title: 'NOUN Mock E-Exam',
-                subtitle: 'Practice · Learn · Improve',
-                artOnLeft: true,
-                artwork: Icon(Icons.emoji_events_rounded,
-                    color: Color(0xffffd346),
-                    size: 52,
-                    shadows: [
-                      Shadow(
-                          color: Color(0x88012b16),
-                          blurRadius: 4,
-                          offset: Offset(0, 3))
-                    ]),
-                compact: true),
+              title: 'NOUN Mock E-Exam',
+              subtitle: 'Practice · Learn · Improve',
+              artOnLeft: true,
+              artwork: Icon(
+                Icons.emoji_events_rounded,
+                color: Color(0xffffd346),
+                size: 52,
+                shadows: [
+                  Shadow(
+                    color: Color(0x88012b16),
+                    blurRadius: 4,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              compact: true,
+            ),
             const SizedBox(height: 12),
             if (_active != null)
               GlassRow(
-                  icon: Icons.restore_rounded,
-                  title: _active!['status'] == 'active'
-                      ? 'Resume your mock exam'
-                      : 'View your latest result',
-                  subtitle: '${_active!['course_code']}',
-                  highlight: true,
-                  onTap: () => _open(_active!)),
+                icon: Icons.restore_rounded,
+                title: _active!['status'] == 'active'
+                    ? 'Resume your mock exam'
+                    : 'View your latest result',
+                subtitle: _active!['status'] == 'active'
+                    ? '${_active!['course_code']} · ${_active!['mode'] == 'timed' ? 'Timed mode' : 'Practice mode'}'
+                    : '${_active!['course_code']}',
+                highlight: true,
+                onTap: () => _open(_active!),
+              ),
             if (_error != null) ...[
               StudyError(
-                  feature: 'Mock e-Exam',
-                  error: _error!,
-                  retry: _load,
-                  signIn: () async {
-                    if (await widget.onLogin() && mounted) {
-                      setState(() => _signedIn = true);
-                      await _load();
-                    }
+                feature: 'Mock e-Exam',
+                error: _error!,
+                retry: _load,
+                signIn: () async {
+                  if (await widget.onLogin() && mounted) {
+                    setState(() => _signedIn = true);
+                    await _load();
+                  }
+                },
+              ),
+              if (_error is ApiException &&
+                  (_error as ApiException).code == 'MOCK_BANK' &&
+                  _mode == 'timed')
+                TextButton(
+                  onPressed: () => setState(() {
+                    _mode = 'practice';
+                    _error = null;
                   }),
-              if (_error is ApiException && (_error as ApiException).code == 'MOCK_BANK' && _mode == 'timed')
-                TextButton(onPressed: () => setState(() { _mode = 'practice'; _error = null; }),
-                  child: const Text('Switch to Practice Mode')),
+                  child: const Text('Switch to Practice Mode'),
+                ),
               const SizedBox(height: 9),
             ],
             const _MockLabel('Select Course'),
             GlassRow(
-                icon: Icons.menu_book_outlined,
-                title: _courseTitle,
-                end: const Icon(Icons.expand_more_rounded),
-                compact: true,
-                onTap: _choose),
+              icon: Icons.menu_book_outlined,
+              title: _courseTitle,
+              end: const Icon(Icons.expand_more_rounded),
+              compact: true,
+              onTap: _busy ? null : _choose,
+            ),
             const SizedBox(height: 5),
             const _MockLabel('Mode'),
             _modeOption(
-                'timed',
-                'Timed (Exam Mode)',
-                _course == null
-                    ? '70 or 100 questions · time set by course units'
-                    : _short
-                        ? '70 questions · 60 minutes'
-                        : '100 questions · 90 minutes'),
-            _modeOption('practice', 'Practice Mode',
-                'No time limit · review answers at the end'),
+              'timed',
+              'Timed (Exam Mode)',
+              _course == null
+                  ? '70 or 100 questions · time set by course units'
+                  : _short
+                      ? '70 questions · 60 minutes'
+                      : '100 questions · 90 minutes',
+            ),
+            _modeOption(
+              'practice',
+              'Practice Mode',
+              'No time limit · review answers at the end',
+            ),
             const SizedBox(height: 10),
             if (_busy) const LinearProgressIndicator(),
-            GlassAction(
+            if (_course != null && _course!['available'] != true)
+              StudyNotice(
+                title: 'Course access required',
+                message: switch (_course!['access']) {
+                  'verify_email' =>
+                    'Verify your NOUN Update account email. Use the same email for your Mock e-Exam activation.',
+                  'match_mock_account' =>
+                    'The verified email on this account needs to match your Mock e-Exam account.',
+                  'activation_unavailable' =>
+                    'Mock e-Exam activation is temporarily unavailable. Check again shortly.',
+                  _ =>
+                    'This course needs a Mock e-Exam activation for the current semester. If you already activated it, check access again using the same verified email.',
+                },
+                icon: Icons.lock_outline,
+                action: 'Check access again',
+                onTap: _busy ? null : _checkAccess,
+              )
+            else
+              GlassAction(
                 label: _busy ? 'Opening exam…' : 'Start Mock Exam',
                 icon: Icons.play_arrow_rounded,
                 onPressed:
-                    _busy || _storageBlocked || _course?['available'] != true ? null : _start),
-            if (_course != null && _course!['available'] != true)
-              const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text(
-                      'This course requires an existing Mock e-Exam activation for the current semester.')),
+                    _busy || _storageBlocked || _course?['available'] != true
+                        ? null
+                        : _start,
+              ),
             const SizedBox(height: 12),
-            Row(children: [
-              Expanded(
+            Row(
+              children: [
+                Expanded(
                   child: _ExamShortcut(
-                      Icons.settings_outlined, 'Settings', _settings)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: _ExamShortcut(
-                      Icons.history_rounded, 'History', _history)),
-            ]),
-          ]));
+                    Icons.settings_outlined,
+                    'Settings',
+                    _settings,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child:
+                      _ExamShortcut(Icons.history_rounded, 'History', _history),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
   Widget _modeOption(String id, String title, String subtitle) {
     final selected = _mode == id;
     return Padding(
@@ -277,7 +374,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                 highlight: selected,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-                onTap: () => setState(() => _mode = id),
+                onTap: _busy ? null : () => setState(() => _mode = id),
                 child: Row(children: [
                   Icon(
                       selected
@@ -404,8 +501,11 @@ class _MockCourseFinderState extends State<_MockCourseFinder> {
                                 ? Icons.menu_book_outlined
                                 : Icons.lock_outline,
                             title: '${row['code']}',
-                            subtitle:
-                                '${row['title']}${row['available'] == true ? '' : ' · Requires course activation'}',
+                            subtitle: [
+                              if ('${row['title'] ?? ''}'.trim().isNotEmpty)
+                                '${row['title']}',
+                              if (row['available'] != true) 'Course locked',
+                            ].join(' · '),
                             onTap: () => Navigator.pop(context, row));
                       });
                 })),
@@ -469,165 +569,214 @@ class _MockQuestionsState extends State<MockQuestions> {
   late final _questions = records(widget.attempt['questions']);
   late final Map<int, String> _answers = {
     for (final e in (widget.attempt['answers'] as Map? ?? {}).entries)
-      if (int.tryParse('${e.key}') != null) int.parse('${e.key}'): '${e.value}'
+      if (int.tryParse('${e.key}') != null) int.parse('${e.key}'): '${e.value}',
   };
   late final Set<int> _visited =
       (widget.attempt['visited'] as List? ?? [0]).whereType<int>().toSet();
-  late int _index = (widget.attempt['current'] as int? ?? 0)
-      .clamp(0, math.max(_questions.length - 1, 0));
+  late int _index = (widget.attempt['current'] as int? ?? 0).clamp(
+    0,
+    math.max(_questions.length - 1, 0),
+  );
   String? _error;
   late final _text = TextEditingController(text: _answers[_index] ?? '');
-  final _elapsed = Stopwatch();
+  final _remaining = ValueNotifier<int?>(null);
   Timer? _clock, _debounce;
+  Future<void>? _autosave;
   bool _sending = false, _closing = false, _changed = false;
-  int? _duration;
-  int get _remaining =>
-      math.max(0, (_duration ?? 0) - _elapsed.elapsed.inSeconds);
+  bool get _timed => widget.attempt['mode'] == 'timed';
+  bool get _expired => _remaining.value == 0;
+  bool get _blocked => _sending || _closing || _expired;
   String get _path => '/mock/attempt/${widget.attempt['id']}';
   @override
   void initState() {
     super.initState();
-    final deadline = widget.attempt['deadline'];
-    if (deadline is num) {
-      _duration = math.max(
-          0, deadline.toInt() - (widget.attempt['server_now'] as num).toInt());
-      _elapsed.start();
-      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted || _closing) return;
-        if (_remaining == 0 && !_sending) {
-          _clock?.cancel();
-          unawaited(_send(finish: true));
-        } else {
-          setState(() {});
-        }
-      });
-    }
+    if (!_timed) return;
+    final deadline = int.tryParse('${widget.attempt['deadline']}');
+    final serverNow = int.tryParse('${widget.attempt['server_now']}');
+    if (deadline == null || serverNow == null) return;
+    final duration = math.max(0, deadline - serverNow);
+    _remaining.value = duration;
+    _clock = Timer.periodic(const Duration(seconds: 1), (timer) {
+      _remaining.value = math.max(0, duration - timer.tick);
+      if (_expired && !_sending && !_closing) {
+        timer.cancel();
+        unawaited(_send(finish: true));
+      }
+    });
   }
 
   @override
   void dispose() {
     _clock?.cancel();
     _debounce?.cancel();
+    _remaining.dispose();
     _text.dispose();
     super.dispose();
   }
 
   void _setAnswer(String value) {
-    setState(() {
-      if (value.trim().isEmpty) {
-        _answers.remove(_index);
-      } else {
-        _answers[_index] = value;
-      }
-      _changed = true;
-    });
+    if (_blocked) return;
+    if (value.trim().isEmpty) {
+      _answers.remove(_index);
+    } else {
+      _answers[_index] = value;
+    }
+    _changed = true;
     _scheduleSave();
   }
 
   void _scheduleSave() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 410), () {
-      if (mounted && _changed && !_sending) unawaited(_send());
+    _debounce = Timer(const Duration(milliseconds: 650), _saveInBackground);
+  }
+
+  void _saveInBackground() {
+    if (!mounted || _blocked || !_changed || _autosave != null) return;
+    _autosave = _writeAnswer().then((saved) {
+      _autosave = null;
+      if (saved && mounted && !_blocked && _changed) _scheduleSave();
     });
   }
 
-  Future<void> _send(
-      {int? next, bool finish = false, bool leave = false}) async {
-    if (_sending || _closing) return;
-    _debounce?.cancel();
+  Future<bool> _writeAnswer({int? next, bool finish = false}) async {
     final index = _index, answer = _answers[_index] ?? '';
-    setState(() {
-      _sending = true;
-      _error = null;
-    });
     try {
-      final result = unpack(await widget.api.postJson(
-          '$_path/${finish ? 'finish' : 'save'}',
-          {'index': index, 'answer': answer, if (next != null) 'next': next}));
-      if (!mounted) return;
+      final result = unpack(
+        await widget.api.postJson('$_path/${finish ? 'finish' : 'save'}', {
+          if (_changed && !_expired) ...{'index': index, 'answer': answer},
+          if (next != null && !_expired) 'next': next,
+        }),
+      );
+      if (!mounted) return false;
       if (result['status'] == 'finished') {
-        _clock?.cancel();
-        setState(() => _closing = true);
-        unawaited(Navigator.pushReplacement<void, void>(context,
-            MaterialPageRoute(builder: (_) => MockResult(result: result))));
-        return;
+        _showResult(result);
+        return true;
       }
-      final stillCurrent = (_answers[index] ?? '') == answer;
-      if (stillCurrent) _changed = false;
-      if (leave) {
-        setState(() => _closing = true);
-        Navigator.pop(context);
-        return;
+      if (result['status'] != 'active') {
+        throw const ApiException(
+          'Mock e-Exam did not confirm that the answer was saved. Try again.',
+        );
       }
-      if (next != null && stillCurrent) {
+      if ((_answers[index] ?? '') == answer) _changed = false;
+      if (next != null || _error != null) {
         setState(() {
-          _index = next;
-          _visited.add(next);
-          _text.text = _answers[next] ?? '';
+          _error = null;
+          if (next != null && !_expired) {
+            _index = next;
+            _visited.add(next);
+            _text.text = _answers[next] ?? '';
+          }
         });
       }
+      return true;
     } catch (e) {
-      if (mounted)
-        setState(() => _error = e is ApiException
-            ? e.message
-            : 'Could not save to your account. Reconnect and try again.');
-    } finally {
-      if (mounted && !_closing) {
-        setState(() => _sending = false);
-        if (_changed && _error == null) _scheduleSave();
+      if (mounted) {
+        setState(
+          () => _error = e is ApiException
+              ? e.message
+              : 'Could not save to your account. Reconnect and try again.',
+        );
       }
+      return false;
+    }
+  }
+
+  void _showResult(Map<String, dynamic> result) {
+    _clock?.cancel();
+    _debounce?.cancel();
+    setState(() => _closing = true);
+    final navigator = Navigator.of(context);
+    final examRoute = ModalRoute.of(context);
+    if (examRoute != null && !examRoute.isCurrent) {
+      navigator.popUntil((route) => route == examRoute);
+    }
+    unawaited(
+      navigator.pushReplacement<void, void>(
+        MaterialPageRoute(builder: (_) => MockResult(result: result)),
+      ),
+    );
+  }
+
+  Future<void> _send({
+    int? next,
+    bool finish = false,
+    bool leave = false,
+  }) async {
+    if (_sending || _closing) return;
+    _debounce?.cancel();
+    setState(() => _sending = true);
+    try {
+      // Finish any queued request before sending the latest edit or navigation.
+      await _autosave;
+      if (!mounted || _closing) return;
+      final finished = finish || _expired;
+      final saved = await _writeAnswer(next: next, finish: finished);
+      if (mounted && !_closing && leave && saved) {
+        setState(() => _closing = true);
+        Navigator.pop(context);
+      }
+    } finally {
+      if (mounted && !_closing) setState(() => _sending = false);
     }
   }
 
   Future<void> _navigator() async {
-    if (_sending) return;
+    if (_blocked) return;
     final next = await pushNu<int>(
-        context,
-        MockQuestionNavigator(
-            count: _questions.length,
-            current: _index,
-            visited: _visited,
-            answered: _answers.keys.toSet()));
-    if (next != null && mounted) await _send(next: next);
+      context,
+      MockQuestionNavigator(
+        count: _questions.length,
+        current: _index,
+        visited: _visited,
+        answered: _answers.keys.toSet(),
+      ),
+    );
+    if (next != null && mounted && !_closing) await _send(next: next);
   }
 
   Future<void> _confirm(bool leave) async {
     if (_sending || _closing) return;
     final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-                title: Text(
-                    leave ? 'Leave this attempt?' : 'Submit your answers?'),
-                content: Text(leave
-                    ? (_duration == null
-                        ? 'Your latest answer will be saved to your account.'
-                        : 'Your answer will be saved. The countdown keeps running while you are away.')
-                    : 'Your server-saved answers will be marked and you can review each question.'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Keep practising')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text(leave ? 'Save & leave' : 'Submit exam'))
-                ]));
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(leave ? 'Leave this attempt?' : 'Submit your answers?'),
+        content: Text(
+          leave
+              ? (!_timed
+                  ? 'Your latest answer will be saved to your account.'
+                  : 'Your answer will be saved. The countdown keeps running while you are away.')
+              : 'Your server-saved answers will be marked and you can review each question.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep practising'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(leave ? 'Save & leave' : 'Submit exam'),
+          ),
+        ],
+      ),
+    );
     if (mounted && ok == true) await _send(leave: leave, finish: !leave);
   }
 
-  String get _timer {
+  String _timer(int seconds) {
     String pad(int n) => n.toString().padLeft(2, '0');
-    return _duration == null
-        ? 'Practice'
-        : '${pad(_remaining ~/ 3600)}:${pad(_remaining ~/ 60 % 60)}:${pad(_remaining % 60)}';
+    return '${pad(seconds ~/ 3600)}:${pad(seconds ~/ 60 % 60)}:${pad(seconds % 60)}';
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_questions.isEmpty)
-      return const NuPage(
+    if (_questions.isEmpty || (_timed && _remaining.value == null)) {
+      return NuPage(
           title: 'Mock E-Exam',
           child: Center(
-              child: Text('No questions were returned. Reopen the attempt.')));
+              child: Text(_questions.isEmpty
+                  ? 'No questions were returned. Reopen the attempt.'
+                  : 'The timed attempt has no server deadline. Reopen it from Mock e-Exam.')));
+    }
     final q = _questions[_index],
         value = _answers[_index],
         scheme = Theme.of(context).colorScheme;
@@ -665,19 +814,26 @@ class _MockQuestionsState extends State<MockQuestions> {
                             color: scheme.primary, size: 18),
                         const SizedBox(width: 6),
                         Expanded(
-                            child: Text(_timer,
-                                style: TextStyle(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w800,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures()
-                                    ]))),
+                            child: ValueListenableBuilder<int?>(
+                                valueListenable: _remaining,
+                                builder: (context, seconds, _) => Text(
+                                    seconds == null
+                                        ? 'Practice mode'
+                                        : 'Time left ${_timer(seconds)}',
+                                    style: TextStyle(
+                                        color: seconds != null && seconds <= 60
+                                            ? scheme.error
+                                            : scheme.primary,
+                                        fontWeight: FontWeight.w800,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures()
+                                        ])))),
                         Text('${_index + 1} / ${_questions.length}',
                             style:
                                 const TextStyle(fontWeight: FontWeight.w800)),
                         IconButton(
                             tooltip: 'Question Navigator',
-                            onPressed: _sending ? null : _navigator,
+                            onPressed: _blocked ? null : _navigator,
                             icon: const Icon(Icons.grid_on_rounded, size: 19)),
                       ]))),
               Expanded(
@@ -699,7 +855,7 @@ class _MockQuestionsState extends State<MockQuestions> {
                     if (q['type'] == 'fill-in')
                       TextField(
                           controller: _text,
-                          enabled: !_sending,
+                          readOnly: _blocked,
                           inputFormatters: [
                             LengthLimitingTextInputFormatter(450)
                           ],
@@ -717,10 +873,10 @@ class _MockQuestionsState extends State<MockQuestions> {
                                 child: GlassSurface(
                                     highlight:
                                         value == String.fromCharCode(97 + i),
-                                    onTap: _sending
+                                    onTap: _blocked
                                         ? null
-                                        : () => _setAnswer(
-                                            String.fromCharCode(97 + i)),
+                                        : () => setState(() => _setAnswer(
+                                            String.fromCharCode(97 + i))),
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 10, vertical: 10),
                                     child: Row(children: [
@@ -743,8 +899,7 @@ class _MockQuestionsState extends State<MockQuestions> {
                     if (_error != null)
                       AsyncError(
                           _error!,
-                          () => _send(
-                              finish: _duration != null && _remaining == 0)),
+                          () => _send(finish: _expired)),
                   ])),
               if (_sending) const LinearProgressIndicator(minHeight: 2),
               Padding(
@@ -752,7 +907,7 @@ class _MockQuestionsState extends State<MockQuestions> {
                   child: Row(children: [
                     Expanded(
                         child: OutlinedButton.icon(
-                            onPressed: _sending || _index == 0
+                            onPressed: _blocked || _index == 0
                                 ? null
                                 : () => _send(next: _index - 1),
                             icon: const Icon(Icons.chevron_left_rounded),
@@ -766,7 +921,7 @@ class _MockQuestionsState extends State<MockQuestions> {
                             icon: _index + 1 == _questions.length
                                 ? Icons.check
                                 : Icons.chevron_right_rounded,
-                            onPressed: _sending
+                            onPressed: _blocked
                                 ? null
                                 : () => _index + 1 == _questions.length
                                     ? _confirm(false)
