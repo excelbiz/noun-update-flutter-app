@@ -13,6 +13,7 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
         }
         $core = $root.'/includes/premium-pq-core.php';
         if (!is_file($core)) failure(503, 'PAPERS_UNAVAILABLE', 'Premium Papers could not connect to the website.');
+        require_once $root.'/includes/central-wallet-bootstrap.php';
         require_once $core;
         $walletLink = $accounts->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=?');
         $walletLink->execute([$accountId]);

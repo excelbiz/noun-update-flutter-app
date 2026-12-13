@@ -218,7 +218,10 @@ try{
         INSERT INTO nu_ppq_delivery VALUES (11,101,'/private/test.pdf')");
     file_put_contents($root.'/includes/premium-pq-core.php', <<<'PHP'
 <?php
-function ppq_db(): PDO {return nu_auth_pdo();}
+function ppq_db(): PDO {
+    if(!function_exists('nu_cwallet_pdo'))throw new LogicException('Missing website wallet bootstrap');
+    return nu_auth_pdo();
+}
 function ppq_delivery(PDO $pdo,int $uid,int $id): array {
     if($uid!==101||$id!==11)throw new LogicException('Foreign entitlement reached website delivery');
     return ['fixture'=>true];
