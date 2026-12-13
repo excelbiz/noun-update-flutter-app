@@ -129,7 +129,8 @@ try {
         nu_mobile_premium_papers($pdo,$accountId,$route,$root,$nuConfig,$body);
     }
     $preparePop = $method==='POST' && $route==='/pop-bank/prepare';
-    if ($preparePop || ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper))) {
+    $popStatus = $method==='GET' && $route==='/pop-bank/status';
+    if ($preparePop || $popStatus || ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper))) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/workspace/service.php';
         require_once $root.'/nu-mobile/pop-practice/cache.php';
@@ -151,6 +152,13 @@ try {
                 };
             }
             $bank=NuWebsitePopBank::connect($root,$classify);
+            if ($popStatus) {
+                $status=$bank->status();
+                if (!is_readable($root.'/api/generate-exam.php')) {
+                    failure(503,'POP_GENERATOR_SETUP','The website POP generator and grader are unavailable.');
+                }
+                response(['data'=>$status]);
+            }
             if ($preparePop) response(['data'=>$bank->prepare($accountId,$body['course_code']??null,$body['difficulty']??null)]);
             response(['data'=>isset($paper[1])?$bank->paper($paper[1]):$bank->catalogue(
                 is_string($_GET['course']??null)?$_GET['course']:'',

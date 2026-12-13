@@ -6,8 +6,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
+import 'package:noun_update_student_app/core/archive_catalogue.dart';
 import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/screens/native_pop_practice.dart';
+import 'package:noun_update_student_app/screens/study_connections.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _PopApi extends ApiClient {
@@ -51,6 +53,24 @@ class _GradingApi extends ApiClient {
   }
 }
 
+class _StudyCheckApi extends ApiClient {
+  final paths = <String>[];
+
+  @override
+  Future<bool> hasSession() async => true;
+
+  @override
+  Future<List<ArchiveDocument>> archiveSearch(ArchiveKind kind, String query) async => [];
+
+  @override
+  Future<Map<String, dynamic>> getJson(String path) async {
+    paths.add(path);
+    return {'data': path == '/pop-bank/status'
+        ? {'question_bank': true, 'preparation_storage': true, 'grading_storage': true}
+        : <String, dynamic>{'items': []}};
+  }
+}
+
 Future<void> _capture(WidgetTester tester, GlobalKey boundary, String file) async {
   await tester.runAsync(() async {
     final layer = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -75,6 +95,23 @@ void main() {
         await (FontLoader(asset.key)..addFont(Future.value(ByteData.sublistView(font.readAsBytesSync())))).load();
       }
     }
+  });
+  testWidgets('POP readiness uses a lightweight route', (tester) async {
+    final api = _StudyCheckApi();
+    await tester.pumpWidget(MaterialApp(home:StudyConnections(api:api)));
+    await tester.pumpAndSettle();
+    expect(api.paths.where((path) => path.startsWith('/pop-bank')), ['/pop-bank/status']);
+  });
+  testWidgets('POP practice loads the bank only after a course is chosen', (tester) async {
+    final api = _PopApi();
+    await tester.pumpWidget(MaterialApp(
+      home:NativePopPractice(api:api,scope:'101',courses:const ['MTH301']),
+    ));
+    await tester.pumpAndSettle();
+    expect(api.paths, isEmpty);
+    await tester.tap(find.widgetWithText(ActionChip,'MTH301'));
+    await tester.pumpAndSettle();
+    expect(api.paths, ['/pop-bank?course=MTH301']);
   });
   for (final mode in [Brightness.light, Brightness.dark]) {
     testWidgets('POP written paper resumes, reviews and stays native in ${mode.name}', (tester) async {

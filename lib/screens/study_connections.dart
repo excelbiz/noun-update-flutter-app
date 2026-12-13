@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
@@ -64,9 +66,25 @@ class _StudyConnectionsState extends State<StudyConnections> {
       ),
       (
         'POP Exam Practice',
-        () => count(signedIn ? '/pop-bank' : '/pop-practice', signedIn
-            ? 'The website question bank returned no complete POP papers.'
-            : 'Sign in to check the website POP question bank.')
+        () async {
+          if (!signedIn) {
+            return count('/pop-practice', 'Sign in to check the website POP question bank.');
+          }
+          try {
+            final status = unpack(await widget.api.getJson('/pop-bank/status'));
+            if (status['question_bank'] != true ||
+                status['preparation_storage'] != true ||
+                status['grading_storage'] != true) {
+              throw const ApiException('The website returned an incomplete POP connection check.');
+            }
+            return 'Connected to the POP question bank and grading storage';
+          } on ApiException catch (error) {
+            if (error.statusCode == 404 || error.code == 'NOT_AVAILABLE') {
+              throw const ApiException('The website needs the current POP connection update.');
+            }
+            rethrow;
+          }
+        }
       ),
       if (signedIn) ...[
         (
@@ -124,7 +142,10 @@ class _StudyConnectionsState extends State<StudyConnections> {
             ? 'Check your sign-in or ask support whether the mobile route is enabled.'
             : apiError?.code == 'NOT_AVAILABLE'
                 ? 'The website has not enabled this mobile route.'
-                : apiError?.message ?? 'The connection could not be checked.';
+                : apiError?.message ??
+                    (error is TimeoutException
+                        ? 'The server took too long to respond. Run the checks again.'
+                        : 'The connection could not be checked.');
         return (name: entry.$1, message: reason, ready: false);
       }
     }));

@@ -52,6 +52,11 @@ if (is_array($nuConfig['content_db']) && !nu_db_config_ready($nuConfig['content_
     && is_array($nuConfig['summary_db']??null) && nu_db_config_ready($nuConfig['summary_db'])) {
     $nuConfig['content_db']=$nuConfig['summary_db'];
 }
+// Older routers treat any attempt override as a separate store. Normalize a
+// duplicate so they can find the existing Central Account attempt table.
+if (isset($nuConfig['mock_db'],$nuConfig['mock_attempt_db']) && $nuConfig['mock_db']==$nuConfig['mock_attempt_db']) {
+    unset($nuConfig['mock_attempt_db']);
+}
 require_once __DIR__ . '/core.php';
 require_once __DIR__ . '/content.php';
 

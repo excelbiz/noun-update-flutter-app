@@ -29,7 +29,7 @@ class NativePopPractice extends StatefulWidget {
 
 class _NativePopPracticeState extends State<NativePopPractice> {
   final course = TextEditingController();
-  String difficulty = '';
+  String difficulty = '', searchedCourse = '';
   late String scope;
   bool signingIn = false, preparing = false;
   Object? preparationError;
@@ -40,11 +40,13 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   void initState() {
     super.initState();
     scope = widget.scope;
-    course.text = exactCourseCode(widget.initialCourse) ?? '';
-    papers = _load(course.text, '');
+    searchedCourse = exactCourseCode(widget.initialCourse) ?? '';
+    course.text = searchedCourse;
+    papers = _load(searchedCourse, '');
   }
 
   Future<List<Map<String, dynamic>>> _load(String code, String level) async {
+    if (signedIn && code.isEmpty) return [];
     final query = Uri(queryParameters: {
       if (code.isNotEmpty) 'course': code,
       if (level.isNotEmpty) 'difficulty': level,
@@ -87,7 +89,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       final account = await prompt();
       if (account == null || !mounted) return;
       setState(() => scope = account);
-      search();
+      search(requireCourse: false);
     } catch (error) {
       if (mounted) nuMessage(context, error);
     } finally {
@@ -95,14 +97,17 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     }
   }
 
-  void search() {
+  void search({bool requireCourse = true}) {
     final code = course.text.trim().isEmpty ? '' : exactCourseCode(course.text);
     if (code == null) {
       nuMessage(context, 'Enter a course code such as MTH301.');
       return;
     }
+    if (code.isEmpty && signedIn && requireCourse) {
+      nuMessage(context, 'Enter a course code to find saved POP papers.');
+    }
     final next = _load(code, difficulty);
-    setState(() { papers = next; preparationError = null; });
+    setState(() { searchedCourse = code; papers = next; preparationError = null; });
   }
 
   Future<void> prepare() async {
@@ -161,7 +166,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
         decoration: const InputDecoration(labelText: 'Difficulty'),
         items: [for (final option in _difficulties.entries)
           DropdownMenuItem(value: option.key, child: Text(option.value))],
-        onChanged: (value) { setState(() => difficulty = value ?? ''); search(); }),
+        onChanged: (value) { setState(() => difficulty = value ?? ''); search(requireCourse: false); }),
       const SizedBox(height: 10),
       GlassAction(label: preparing?'Preparing your paper…':'Start written practice',icon:Icons.edit_note,
         onPressed:preparing||signingIn?null:prepare),
@@ -180,7 +185,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
             if (snapshot.hasError)
               StudyError(feature: popTitle, error: snapshot.error!, retry: search)
             else StudyNotice(
-              title: 'No written practice papers found',
+              title: signedIn && searchedCourse.isEmpty ? 'Choose a POP course' : 'No written practice papers found',
               message: signedIn
                   ? 'Choose a course and start written practice to prepare a paper in the app.'
                   : 'Sign in to use the POP question bank.',

@@ -268,7 +268,7 @@ try{
     check($status===503&&$data['error']['code']==='PAPERS_UNAVAILABLE','Missing website paper service fails gracefully');
     foreach (['nu_account_wallet_links','nu_ppq_courses','nu_ppq_papers','nu_ppq_purchases','nu_ppq_delivery','orders',
         'nu_cwallet_users','nu_cwallet_accounts','nu_cwallet_orders','nu_cwallet_ledger','nu_mobile_paper_views',
-        'nu_mobile_study_rate','nu_mobile_funding_requests','wallet_payment_intents','nutma_answer_requests'] as $table) {
+        'nu_mobile_study_rate','nu_mobile_funding_requests','wallet_payment_intents','nutma_answer_requests','nu_mobile_mock_runs'] as $table) {
         $pdo->exec("DROP TABLE IF EXISTS $table");
     }
     $pdo->exec('CREATE TABLE nu_account_wallet_links(account_id INT PRIMARY KEY, wallet_user_id INT NOT NULL);
@@ -327,9 +327,10 @@ PHP);
     $generator=proc_open([$python,'-c','import fitz, sys; d=fitz.open(); d.new_page(); d.new_page(); d.save(sys.argv[1])',$root.'/file_storage/fixture.pdf'],
         [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$log,'a']],$unused);
     check(is_resource($generator)&&proc_close($generator)===0,'A clean two-page practice fixture exists for protected reading');
+    $mockConnection=['host'=>'127.0.0.1','name'=>'nu_mobile_router_mock_test','user'=>'root','pass'=>'test-only-password'];
     file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
         'study_pdf_python'=>'/bin/false','premium_paper_python'=>$temp.'/example/bin/python',
-        'mock_db'=>['host'=>'127.0.0.1','name'=>'nu_mobile_router_mock_test','user'=>'root','pass'=>'test-only-password'],
+        'mock_db'=>$mockConnection,'mock_attempt_db'=>$mockConnection,
     ],true).';');
     file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
         .var_export($temp.'/nounupdate-private',true).'; } function nu_summary_private_config(): array { return '
@@ -539,6 +540,7 @@ PHP);
     $legacyCheck=<<<'PHP'
 require $argv[1].'/bootstrap.php';
 require $argv[1].'/study-setup.php';
+if (isset($nuConfig['mock_attempt_db'])) throw new RuntimeException('A duplicate Mock override would pin an older router to the wrong database.');
 $accounts=new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_router_test','root','test-only-password');
 echo json_encode((new NuMobileStudySetup($argv[1],$accounts,$nuConfig))->check('mock'),JSON_THROW_ON_ERROR);
 PHP;
@@ -570,6 +572,13 @@ PHP;
         &&$popSetup->query("SHOW TABLES LIKE 'nu_mobile_pop_preparation_limits'")->fetchColumn()
         &&!$mockSetup->query("SHOW TABLES LIKE 'nu_mobile_pop_submissions'")->fetchColumn(),
         'POP setup creates only its mobile tables in the website POP database');
+    $pdo->exec('RENAME TABLE nu_mobile_router_mock_test.nu_mobile_mock_runs TO nu_mobile_router_test.nu_mobile_mock_runs');
+    $pdo->exec("UPDATE nu_mobile_mock_runs SET finished_at=2,score=1 WHERE id=REPEAT('1',32)");
+    [$status,$result]=request('/mock/history');
+    check($status===200&&array_column($result['data']['items'],'course_code')===['GST101'],
+        'Mobile Mock follows the existing Central Account attempts when the repeated quiz-bank setting would have hidden them');
+    [$status,$result]=request('/mock/history',identity:'b');
+    check($status===200&&$result['data']['items']===[],'The Central Account attempt store retains account ownership');
 
     echo "$checks central router checks passed.\n";
 }catch(Throwable $error){

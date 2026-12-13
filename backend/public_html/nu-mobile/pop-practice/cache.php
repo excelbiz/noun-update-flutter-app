@@ -59,6 +59,22 @@ final class NuWebsitePopBank
         return $this->database;
     }
 
+    public function status(): array
+    {
+        $this->rows('SELECT course_code,title,units FROM extracted_texts LIMIT 0');
+        $this->rows('SELECT course_code,difficulty,question_text,model_answer,marking_scheme FROM ai_question_cache LIMIT 0');
+        try {
+            $this->rows('SELECT account_id,window_hour,requests FROM nu_mobile_pop_preparation_limits LIMIT 0');
+            $this->rows('SELECT account_id,request_key,fingerprint,result_json,last_attempt_at FROM nu_mobile_pop_submissions LIMIT 0');
+            $this->rows('SELECT user_email,course_code,score,total_marks,difficulty,exam_details,exam_date FROM user_exam_history LIMIT 0');
+        } catch (RuntimeException $error) {
+            if (!in_array($error->getCode(),[1054,1146],true)) throw $error;
+            throw new NuFailure(503,'POP_PREPARATION_SETUP','POP preparation and grading storage need to be checked in Power Space → Study setup.');
+        }
+        if ($this->classify!==null) ($this->classify)(['CIT301']);
+        return ['question_bank'=>true,'preparation_storage'=>true,'grading_storage'=>true];
+    }
+
     private function eligible(string $code, array $components = []): bool
     {
         $formats = array_column($components,'format','component_key');
@@ -76,7 +92,9 @@ final class NuWebsitePopBank
     private function rows(string $sql, string ...$params): array
     {
         $statement = $this->database->prepare($sql);
-        if (!$statement || !$statement->execute($params)) throw new RuntimeException('Website POP query failed.');
+        if (!$statement || !$statement->execute($params)) {
+            throw new RuntimeException('Website POP query failed.',(int)($statement?$statement->errno:$this->database->errno));
+        }
         return $statement->get_result()->fetch_all(MYSQLI_ASSOC);
     }
 

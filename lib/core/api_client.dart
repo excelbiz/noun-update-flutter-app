@@ -170,21 +170,36 @@ class ApiClient {
       _readJson(path, abort: abort);
 
   Future<Map<String, dynamic>> _readJson(String path, {Future<void>? abort}) async {
+    final route = Uri.parse(path).path;
+    final popRequest = route == '/pop-bank' || route.startsWith('/pop-bank/');
+    final popPaper = popRequest && route != '/pop-bank/status';
     Future<http.Response> request(Duration limit) async {
       final uri = _uri(path);
       final headers = await _headers(path);
-      if (abort == null) return _client.get(uri, headers: headers).timeout(limit);
-      final req = http.AbortableRequest('GET', uri, abortTrigger: abort)
-        ..followRedirects = false
-        ..headers.addAll(headers);
-      return _client.send(req).then(http.Response.fromStream).timeout(limit);
+      try {
+        if (abort == null) return await _client.get(uri, headers: headers).timeout(limit);
+        final req = http.AbortableRequest('GET', uri, abortTrigger: abort)
+          ..followRedirects = false
+          ..headers.addAll(headers);
+        return await _client.send(req).then(http.Response.fromStream).timeout(limit);
+      } on TimeoutException {
+        if (popRequest) {
+          throw const ApiException('The POP server took too long to respond. Try again.', code:'POP_TIMEOUT');
+        }
+        rethrow;
+      } on http.ClientException {
+        if (popRequest && abort == null) {
+          throw const ApiException('The app could not reach the POP server. Check your connection and try again.', code:'POP_CONNECTION');
+        }
+        rethrow;
+      }
     }
 
     final generation=_sessionGeneration;
-    var response = await request(const Duration(seconds: 12));
+    var response = await request(Duration(seconds: popPaper ? 25 : 12));
     if (response.statusCode == 401 && _central(path) && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
-      response = await request(const Duration(seconds: 20));
+      response = await request(Duration(seconds: popPaper ? 25 : 20));
     }
     if (abort != null && generation != _sessionGeneration) {
       throw const ApiException('Your session changed. Open this page again.',code:'SESSION_CHANGED');
@@ -459,7 +474,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.18',
+      'X-App-Version': '0.10.19',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

@@ -83,6 +83,7 @@ function db_connection(): mysqli {
     return new mysqli('127.0.0.1','root','test-only-password','nu_mobile_study_content_test');
 }
 PHP);
+file_put_contents($root.'/api/generate-exam.php',"<?php throw new RuntimeException('The connection check must not run the grader.');");
 file_put_contents($root.'/file_storage/published.pdf',"%PDF-1.4\nExam summary fixture\n");
 file_put_contents($root.'/files/paper.pdf',"%PDF-1.4\nApproved past paper\n");
 file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
@@ -179,6 +180,11 @@ try{
 
     [$status]=request('/pop-bank',null,null);
     check($status===401,'Website POP bank requires central sign-in');
+    [$status]=request('/pop-bank/status',null,null);
+    check($status===401,'POP readiness requires central sign-in');
+    [$status,$json]=request('/pop-bank/status');
+    check($status===200&&$json['data']===['question_bank'=>true,'preparation_storage'=>true,'grading_storage'=>true],
+        'POP readiness checks website storage without loading the catalogue or starting generation');
     [$status,$json]=request('/pop-bank',null,'a',['difficulty'=>'moderate']);
     $pop=$json['data']['items'];
     check($status===200&&array_column($pop,'course_code')===['CIT411','JIL100']
@@ -236,6 +242,8 @@ try{
         &&$bank->prepare(12,'JIL100','easy',$generate)===$fresh&&$generated===1,
         'POP prepares a missing paper once and reopens the website cache');
     $content->exec('DROP TABLE nu_mobile_pop_preparation_limits');
+    [$status,$json]=request('/pop-bank/status');
+    check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','POP readiness identifies missing grading setup');
     [$status,$json]=request('/pop-bank/prepare',['course_code'=>'JIL100','difficulty'=>'hard']);
     check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','Missing POP preparation SQL reports the deployment issue before calling the website generator');
     $content->exec(file_get_contents($base.'/sql/pop-mobile-grading.sql'));
