@@ -532,7 +532,7 @@ PHP);
     $legacy=$temp.'/legacy-mobile';
     foreach (['mock','companion','pop-practice','academic'] as $directory) mkdir($legacy.'/'.$directory,0700,true);
     foreach (['bootstrap.php','core.php','content.php','config.local.php','study-setup.php','companion/analytics.php',
-        'pop-practice/cache.php','pop-practice/website-engine.php','academic/course-code.php'] as $file) {
+        'pop-practice/cache.php','pop-practice/website-engine.php','academic/course-code.php','academic/classification.php'] as $file) {
         copy($root.'/nu-mobile/'.$file,$legacy.'/'.$file);
     }
     file_put_contents($legacy.'/mock/service.php','<?php final class NuMobileMock {}');
