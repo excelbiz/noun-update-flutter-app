@@ -19,6 +19,11 @@ final class NuMobileMock
         $this->attempts = $attempts ?? $mock;
     }
 
+    public static function questionBank(array $config): ?PDO
+    {
+        return isset($config['mock_db'])?nu_connect($config['mock_db']):NuPremiumAnalytics::mockPdoFromEnvironment();
+    }
+
     public static function attemptDatabase(PDO $bank, PDO $accounts, array $config): PDO
     {
         $override=$config['mock_attempt_db']??null;
@@ -35,7 +40,7 @@ final class NuMobileMock
     {
         error_log('[CENTRAL MOBILE API] Mock attempt SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));
         $message=(int)($error->errorInfo[1]??0)===1146
-            ? 'Mock attempt storage needs to be set up on the server.'
+            ? 'Mock attempt storage is missing. An administrator can create it in Power Space → Study setup.'
             : 'Mock e-Exam could not open or save attempts. Try again shortly.';
         return new NuMockFailure(503,'MOCK_STORAGE_SETUP',$message);
     }

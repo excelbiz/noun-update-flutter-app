@@ -144,21 +144,38 @@ final class NuWebsitePopBank
         }
 
         $scheme = self::SCHEME;
-        $rows = $this->rows("SELECT cache.course_code, cache.difficulty,
-                (SELECT MIN(title) FROM extracted_texts s WHERE CONVERT(s.course_code USING utf8mb4) COLLATE utf8mb4_general_ci
-                    = CONVERT(cache.course_code USING utf8mb4) COLLATE utf8mb4_general_ci) AS title
-            FROM ai_question_cache cache
-            WHERE (?='' OR CONVERT(UPPER(REPLACE(cache.course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(? USING utf8mb4))
-                AND CONVERT(cache.difficulty USING utf8mb4) COLLATE utf8mb4_general_ci LIKE CONVERT(? USING utf8mb4)
-                AND cache.difficulty IN ('easy','moderate','hard')
-                AND OCTET_LENGTH(TRIM(question_text)) BETWEEN 1 AND 5000
-                AND OCTET_LENGTH(TRIM(model_answer)) BETWEEN 1 AND 10000
-                AND JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._format_version'))='noun_pop_v2'
-            GROUP BY cache.course_code, cache.difficulty
-            HAVING title IS NOT NULL
-                AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='compulsory' THEN LOWER(TRIM(question_text)) END)>=1
-                AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='optional' THEN LOWER(TRIM(question_text)) END)>=5
-            ORDER BY cache.course_code, cache.difficulty LIMIT 180", $code, $code, $difficulty ?: '%');
+        $courseKey="CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci";
+        $courseFilter=$code===''?'':"$courseKey=CONVERT(? USING utf8mb4)";
+        $bankFilters=$courseFilter===''?'':' AND '.$courseFilter;
+        $titleFilter=$courseFilter===''?'':'WHERE '.$courseFilter;
+        $parameters=$code===''?[]:[$code];
+        if ($difficulty!=='') {
+            $bankFilters.=' AND CONVERT(difficulty USING utf8mb4) COLLATE utf8mb4_general_ci=CONVERT(? USING utf8mb4)';
+            $parameters[]=$difficulty;
+        }
+        if ($code!=='') $parameters[]=$code;
+
+        // Group the course text catalogue once, rather than querying it again
+        // for each cache group. Both source tables may use legacy collations.
+        $rows=$this->rows("SELECT saved.course_code,saved.difficulty,courses.title
+            FROM (
+                SELECT $courseKey AS course_code,difficulty
+                FROM ai_question_cache
+                WHERE difficulty IN ('easy','moderate','hard') $bankFilters
+                    AND OCTET_LENGTH(TRIM(question_text)) BETWEEN 1 AND 5000
+                    AND OCTET_LENGTH(TRIM(model_answer)) BETWEEN 1 AND 10000
+                    AND JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._format_version'))='noun_pop_v2'
+                GROUP BY $courseKey,difficulty
+                HAVING COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='compulsory' THEN LOWER(TRIM(question_text)) END)>=1
+                    AND COUNT(DISTINCT CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($scheme, '$._question_role'))='optional' THEN LOWER(TRIM(question_text)) END)>=5
+            ) saved
+            JOIN (
+                SELECT $courseKey AS course_code,MIN(title) AS title
+                FROM extracted_texts $titleFilter
+                GROUP BY $courseKey
+            ) courses ON courses.course_code=saved.course_code
+            WHERE courses.title IS NOT NULL
+            ORDER BY saved.course_code,saved.difficulty LIMIT 180", ...$parameters);
         $courses = array_values(array_unique(array_filter(array_map(
             'nu_exact_course_code',array_column($rows,'course_code')))));
         $classifications = $this->classify && $courses ? ($this->classify)($courses) : [];

@@ -50,7 +50,8 @@ $content->exec('CREATE TABLE ai_question_cache (
 $cached=$content->prepare('INSERT INTO ai_question_cache VALUES (?,?,?,?,?)');
 foreach (['CIT411','JIL100','NOU807'] as $course) {
     for ($i=0;$i<6;$i++) {
-        $cached->execute([$course,'moderate',"Prompt $i","Model answer $i",json_encode([
+        $storedCode=$course==='CIT411'&&$i%2===0?'cit 411':$course;
+        $cached->execute([$storedCode,'moderate',"Prompt $i","Model answer $i",json_encode([
             '_format_version'=>'noun_pop_v2','_question_role'=>$i===0?'compulsory':'optional',
         ],JSON_THROW_ON_ERROR)]);
     }
@@ -182,6 +183,9 @@ try{
     $pop=$json['data']['items'];
     check($status===200&&array_column($pop,'course_code')===['CIT411','JIL100']
         &&!isset($pop[0]['questions']),'Signed-in POP lists complete website papers and respects website exam types');
+    [$status,$json]=request('/pop-bank',null,'a',['course'=>'CIT 411','difficulty'=>'moderate']);
+    check($status===200&&array_column($json['data']['items'],'course_code')===['CIT411']
+        &&$json['data']['items'][0]['title']==='CIT','POP search groups legacy course-code formatting and looks up its title');
     [$status,$json]=request('/pop-bank/cache-jil100-moderate');
     check($status===200&&array_column($json['data']['questions'],'marks')===[25,15,15,15,15,15]
         &&is_string($json['data']['revision']),'Website POP paper uses the cached questions and original written marks');

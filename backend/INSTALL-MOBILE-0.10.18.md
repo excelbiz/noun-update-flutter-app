@@ -11,6 +11,12 @@
 
 In the existing `nu-mobile/config.local.php`, keep any tested settings and use the database with the website’s `files` table for `content_db`. The mobile API ignores empty environment values and can reuse an explicitly configured `summary_db` when the content defaults are incomplete. Remove example PDF paths and the sample file mapping for ID 123 if you copied it as a placeholder.
 
+### Set up exam storage from Power Space
+
+Sign in to Power Space and open [Study setup](https://nounupdate.com/power-space/mobile-study-setup.php). Each exam section shows the database the app uses and any missing mobile tables. Click **Install missing tables** in the affected section. This applies the same SQL supplied for phpMyAdmin and preserves existing exam records. If the PHP database user lacks CREATE access, import the corresponding SQL file in the database shown on the page.
+
+After the page reports exam storage ready, run **Study connections** in the 0.10.18 app. Open **GST101** in Mock Practice Mode and try preparing a written paper for a published POP course.
+
 Run the read-only connectivity check from cPanel Terminal using an available POP course and an Exam Summary catalogue ID. Keep the script outside `public_html`.
 
 ```bash

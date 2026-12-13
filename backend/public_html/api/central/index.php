@@ -230,8 +230,7 @@ try {
         require_once $root.'/nu-mobile/companion/analytics.php';
         require_once $root.'/nu-mobile/mock/service.php';
         try {
-            $mockDb = isset($nuConfig['mock_db'])
-                ? nu_connect($nuConfig['mock_db']) : NuPremiumAnalytics::mockPdoFromEnvironment();
+            $mockDb = NuMobileMock::questionBank($nuConfig);
         } catch (Throwable $e) {
             error_log('[CENTRAL MOBILE API] Mock connection unavailable: '.get_class($e));
             $mockDb=null;

@@ -25,7 +25,7 @@ mkdir($root.'/admin/mobile',0700,true);
 mkdir($root.'/power-space',0700,true);
 mkdir($root.'/sessions',0700,true);
 copy(dirname(__DIR__).'/public_html/api/central/index.php',$root.'/api/central/index.php');
-foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mobile-app-management.php'] as $path) {
+foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mobile-app-management.php','power-space/mobile-study-setup.php'] as $path) {
     copy(dirname(__DIR__).'/public_html/'.$path, $root.'/'.$path);
 }
 foreach(['workspace','account-settings','profile-photo','companion'] as $module){
@@ -35,10 +35,15 @@ foreach(['workspace','account-settings','profile-photo','companion'] as $module)
 mkdir($root.'/nu-mobile/academic',0700,true);
 mkdir($root.'/nu-mobile/study-commerce',0700,true);
 mkdir($root.'/nu-mobile/tma',0700,true);
+foreach (['mock','pop-practice','migrations'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
+foreach (['mock-native.sql','pop-mobile-grading.sql'] as $migration) {
+    copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
+}
 foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php',
-    'tma/solver.php'] as $file) {
+    'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
+    'pop-practice/cache.php','pop-practice/website-engine.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
 require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
@@ -324,6 +329,7 @@ PHP);
     check(is_resource($generator)&&proc_close($generator)===0,'A clean two-page practice fixture exists for protected reading');
     file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
         'study_pdf_python'=>'/bin/false','premium_paper_python'=>$temp.'/example/bin/python',
+        'mock_db'=>['host'=>'127.0.0.1','name'=>'nu_mobile_router_mock_test','user'=>'root','pass'=>'test-only-password'],
     ],true).';');
     file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
         .var_export($temp.'/nounupdate-private',true).'; } function nu_summary_private_config(): array { return '
@@ -490,6 +496,57 @@ PHP);
     check($status===200&&str_contains($html,'name="csrf" value="fixture-mobile-admin"'),'The private allowlist supports the existing direct Central Account page');
     [$status]=managementRequest('/admin/mobile/academics.php','nu_fixture_session='.str_repeat('b',64));
     check($status===403,'Academic rule management keeps the Central Account access boundary');
+
+    foreach (['nu_mobile_router_mock_test','nu_mobile_router_pop_test'] as $database) {
+        $pdo->exec("DROP DATABASE IF EXISTS `$database`");
+        $pdo->exec("CREATE DATABASE `$database` CHARACTER SET utf8mb4");
+    }
+    $mockSetup=new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_router_mock_test','root','test-only-password',
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    $mockSetup->exec('CREATE TABLE courses(id INT PRIMARY KEY,name VARCHAR(64),title VARCHAR(120),units SMALLINT);
+        CREATE TABLE questions(id INT PRIMARY KEY,course_id INT,question_type VARCHAR(20),options TEXT,answer TEXT)');
+    $popSetup=new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_router_pop_test','root','test-only-password',
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    $popSetup->exec('CREATE TABLE extracted_texts(course_code VARCHAR(20),title VARCHAR(120),units SMALLINT);
+        CREATE TABLE ai_question_cache(course_code VARCHAR(20),difficulty VARCHAR(12),question_text TEXT,model_answer TEXT,marking_scheme TEXT);
+        CREATE TABLE user_exam_history(user_email VARCHAR(191),course_code VARCHAR(20),score INT,total_marks INT,
+            difficulty VARCHAR(12),exam_details JSON,exam_date DATETIME)');
+    file_put_contents($root.'/api/_bootstrap.php', <<<'PHP'
+<?php
+function db_connection(): mysqli {
+    return new mysqli('127.0.0.1','root','test-only-password','nu_mobile_router_pop_test');
+}
+PHP);
+    $setupPage='/power-space/mobile-study-setup.php';
+    [$status]=managementRequest($setupPage);
+    check($status===302,'The Study setup report requires a verified Power Space administrator');
+    [$status]=managementRequest($setupPage,$adminCookie,['feature'=>'mock','csrf'=>str_repeat('0',64)]);
+    check($status===403&&!$mockSetup->query("SHOW TABLES LIKE 'nu_mobile_mock_runs'")->fetchColumn(),
+        'Invalid setup token cannot create tables');
+    [$status,$html]=managementRequest($setupPage,$adminCookie);
+    preg_match('/name="csrf" value="([a-f0-9]{64})"/',$html,$setupToken);
+    check($status===200&&isset($setupToken[1])&&str_contains($html,'nu_mobile_router_mock_test')
+        &&str_contains($html,'nu_mobile_router_pop_test')&&str_contains($html,'nu_mobile_pop_preparation_limits'),
+        'Study setup identifies the websites used for Mock attempts and POP grading');
+    [$status,$result]=request('/mock/status');
+    check($status===503&&$result['error']['code']==='MOCK_STORAGE_SETUP'
+        &&str_contains($result['error']['message'],'Study setup'),'The app reports missing Mock storage before setup');
+    [$status,$html]=managementRequest($setupPage,$adminCookie,['feature'=>'mock','csrf'=>$setupToken[1]]);
+    check($status===200&&str_contains($html,'Mock e-Exam storage is ready')&&$mockSetup->query("SHOW TABLES LIKE 'nu_mobile_mock_runs'")->fetchColumn(),
+        'The authorised setup request creates Mock storage in the configured question-bank database');
+    $mockSetup->exec("INSERT INTO nu_mobile_mock_runs(id,account_id,course_id,course_code,course_title,mode,questions_json,
+        answers_json,visited_json,started_at,question_count) VALUES(REPEAT('1',32),1,1,'GST101','Saved attempt','practice','[]','{}','[]',1,1)");
+    [$status]=managementRequest($setupPage,$adminCookie,['feature'=>'mock','csrf'=>$setupToken[1]]);
+    check($status===200&&(int)$mockSetup->query('SELECT COUNT(*) FROM nu_mobile_mock_runs')->fetchColumn()===1,
+        'Repeating Mock setup preserves saved attempts');
+    [$status,$result]=request('/mock/status');
+    check($status===200&&$result['data']['attempt_storage']===true,'The existing app sees Mock storage on the next check');
+    [$status,$html]=managementRequest($setupPage,$adminCookie,['feature'=>'pop','csrf'=>$setupToken[1]]);
+    check($status===200&&str_contains($html,'POP Exam Practice storage is ready')
+        &&$popSetup->query("SHOW TABLES LIKE 'nu_mobile_pop_submissions'")->fetchColumn()
+        &&$popSetup->query("SHOW TABLES LIKE 'nu_mobile_pop_preparation_limits'")->fetchColumn()
+        &&!$mockSetup->query("SHOW TABLES LIKE 'nu_mobile_pop_submissions'")->fetchColumn(),
+        'POP setup creates only its mobile tables in the website POP database');
 
     echo "$checks central router checks passed.\n";
 }catch(Throwable $error){
