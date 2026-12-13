@@ -356,6 +356,9 @@ class ApiClient {
   }
 
   Future<Uint8List> getPdf(String path) async {
+    if (Uri.tryParse(path)?.path.startsWith('/premium-papers/') ?? false) {
+      throw const ApiException('Open Premium Past Questions in the protected reader.',code:'PAPER_READER_ONLY');
+    }
     final base=Uri.parse(AppConfig.apiBaseUrl);
     final uri=path.startsWith('https://')?Uri.parse(path):_uri(path);
     final privatePdf=_central(path)&&isPrivatePdfPath(Uri.parse(path).path);

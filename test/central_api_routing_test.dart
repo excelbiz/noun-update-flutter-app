@@ -66,13 +66,14 @@ void main() {
     expect(requests[0].url.queryParameters['page'],'2');
     expect(requests[3].url.queryParameters['action'],'check_access');
   });
-  test('paper search and protected copies stay on the authenticated router', () async {
+  test('paper search and protected pages stay on the authenticated router', () async {
     FlutterSecureStorage.setMockInitialValues({'noun_central_access_token':'central-token'});
     final requests=<http.Request>[];
+    const page=[255,216,255,0,255,217];
     final api=ApiClient(client:MockClient((request) async {
       requests.add(request);
-      if(request.url.queryParameters['route']=='/premium-papers/11/pdf'){
-        return http.Response('%PDF-1.4',200,headers:{'Content-Type':'application/pdf'});
+      if(request.url.queryParameters['route']?.endsWith('/page/1')==true){
+        return http.Response.bytes(page,200,headers:{'Content-Type':'image/jpeg'});
       }
       return http.Response(jsonEncode({'data':{'enabled':true,'items':[]}}),200);
     }));
@@ -80,7 +81,17 @@ void main() {
     final response = await api.getSearchJson('/premium-papers/catalog?q=ACC311',abort.future);
     expect(response['data']['enabled'],isTrue);
     expect(requests.single.url.queryParameters['q'],'ACC311');
-    expect(await api.getPdf('/premium-papers/11/pdf'),utf8.encode('%PDF-1.4'));
+    await expectLater(api.getPdf('/premium-papers/11/pdf'),throwsA(isA<ApiException>()
+        .having((error)=>error.code,'code','PAPER_READER_ONLY')));
+    expect(requests,hasLength(1));
+    const revision='0123456789abcdef';
+    expect(await api.getProtectedPage('/premium-papers/11',1,revision),page);
+    expect(await api.getProtectedPage('/downloads/4',1,revision),page);
+    expect(await api.getProtectedPage('/exam-summaries/website/5/1',1,revision),page);
+    for (final request in requests.skip(1)) {
+      expect(request.url.queryParameters['revision'],revision);
+      expect(request.headers['Accept'],'image/jpeg');
+    }
     for (final request in requests) {
       expect(request.url.path,'/api/central/index.php');
       expect(request.method,'GET');

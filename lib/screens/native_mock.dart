@@ -152,7 +152,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                 icon: Icons.edit_note_rounded,
                 title: 'Practice mode',
                 subtitle:
-                    'Work through the same question count with no time limit.'),
+                    'Work through available questions with no time limit.'),
             GlassRow(
                 icon: Icons.save_outlined,
                 title: 'Automatic saving',
