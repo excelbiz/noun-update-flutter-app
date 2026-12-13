@@ -60,6 +60,9 @@ $practice=$me->start(2,'practice');
 ok($practice['deadline']===null&&$practice['mode']==='practice','Practice mode has no clock deadline');
 $separate=new PDO('mysql:host=127.0.0.1;port=3306;dbname=information_schema','root','test-only-password',
     [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$duplicate=['host'=>'127.0.0.1','name'=>'information_schema','user'=>'root','pass'=>'test-only-password'];
+ok(NuMobileMock::attemptDatabase($separate,$pdo,['mock_db'=>$duplicate,'mock_attempt_db'=>$duplicate])===$pdo,
+    'A duplicated question-bank override still discovers the existing Central Account attempt table');
 $split=new NuMobileMock($pdo,72,null,$separate);
 ok($split->courses('GST101')[0]['available']===true,'Question bank works with a separate attempt connection');
 try {

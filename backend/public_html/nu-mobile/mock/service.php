@@ -19,6 +19,18 @@ final class NuMobileMock
         $this->attempts = $attempts ?? $mock;
     }
 
+    public static function attemptDatabase(PDO $bank, PDO $accounts, array $config): PDO
+    {
+        $override=$config['mock_attempt_db']??null;
+        if ($override!==null && $override!=($config['mock_db']??null)) return nu_connect($override);
+
+        // A copy of the question-bank connection still allows the existing
+        // Central Account attempt table to be discovered.
+        $check="SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='nu_mobile_mock_runs'";
+        if (!$bank->query($check)->fetchColumn() && $accounts->query($check)->fetchColumn()) return $accounts;
+        return $bank;
+    }
+
     private static function storageFailure(PDOException $error): NuMockFailure
     {
         error_log('[CENTRAL MOBILE API] Mock attempt SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));

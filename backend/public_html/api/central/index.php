@@ -138,10 +138,15 @@ try {
             if(($nuConfig['academic_classification_enabled']??false)===true){
                 $classify=static function(array $codes)use($nuConfig,$pdo,$accountId):array{
                     $details=(array)(new NuStudentWorkspace($pdo))->get($accountId)['details'];
-                    $rules=new NuAcademicRulebook(nu_connect($nuConfig['content_db']));
-                    $result=$rules->lookup($codes,NuAssessmentClassifier::semester($nuConfig['academic_timetable_semester']??''),
-                        NuAssessmentClassifier::context($details['Programme']??''),
-                        NuAssessmentClassifier::context($details['Faculty']??''));
+                    try {
+                        $rules=new NuAcademicRulebook(nu_connect($nuConfig['content_db']));
+                        $result=$rules->lookup($codes,NuAssessmentClassifier::semester($nuConfig['academic_timetable_semester']??''),
+                            NuAssessmentClassifier::context($details['Programme']??''),
+                            NuAssessmentClassifier::context($details['Faculty']??''));
+                    } catch (RuntimeException $error) {
+                        error_log('[MOBILE POP] Assessment rules unavailable: '.get_class($error).' '.$error->getCode());
+                        throw new NuFailure(503,'POP_RULEBOOK_SETUP','POP assessment rules could not load. Check the website content database and its published rules.');
+                    }
                     return array_column($result['items'],'components','course_code');
                 };
             }
@@ -234,11 +239,7 @@ try {
         if (!$mockDb) failure(503, 'MOCK_UNAVAILABLE', 'The Mock e-Exam question bank is not connected on this server.');
         $verified=verifiedAccountEmail($pdo,$accountId);
         try {
-            $attempts=isset($nuConfig['mock_attempt_db'])?nu_connect($nuConfig['mock_attempt_db']):null;
-            if ($attempts===null) {
-                $check="SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='nu_mobile_mock_runs'";
-                if (!$mockDb->query($check)->fetchColumn() && $pdo->query($check)->fetchColumn()) $attempts=$pdo;
-            }
+            $attempts=NuMobileMock::attemptDatabase($mockDb,$pdo,$nuConfig);
         } catch (Throwable $e) {
             error_log('[CENTRAL MOBILE API] Mock attempt connection failed: '.get_class($e).' '.$e->getCode());
             failure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open saved attempts. Try again shortly.');

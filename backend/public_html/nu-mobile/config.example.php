@@ -23,20 +23,15 @@ return [
     // 'mock_attempt_db' => ['host'=>'localhost', 'name'=>'existing_attempt_database', 'user'=>'existing_attempt_user', 'pass'=>'...'],
     // Reuse the website's Course Summary text/cache database if different from wallet_db.
     // 'summary_db' => ['host'=>'localhost', 'name'=>'existing_summary_database', 'user'=>'existing_summary_user', 'pass'=>'...'],
-    'content_db' => [
-        'host' => getenv('NU_CONTENT_DB_HOST') ?: getenv('DB_HOST'),
-        'name' => getenv('NU_CONTENT_DB_NAME') ?: getenv('DB_NAME'),
-        'user' => getenv('NU_CONTENT_DB_USER') ?: getenv('DB_USER'),
-        'pass' => getenv('NU_CONTENT_DB_PASS') ?: getenv('DB_PASS'),
-    ],
+    // Set only when the website catalogue uses a different database from the defaults.
+    // 'content_db' => ['host'=>'localhost','name'=>'existing_content_database','user'=>'existing_content_user','pass'=>'...'],
     // Retains the existing Exam Summary checkout's 1.5% service charge.
     'exam_fee_basis_points' => 150,
     // Existing files.id => PDF path relative to public_html, inside download_roots.
     // 'exam_summary_local_files' => [123 => 'file_storage/course-summary.pdf'],
-    // Existing cPanel Python executable with PyMuPDF and Pillow, used to render paid reader pages.
-    // 'premium_paper_python' => '/home/your-account/virtualenv/papers/3.12/bin/python',
-    // Optional override if both study readers should use a different Python executable.
-    // 'study_pdf_python' => '/home/your-account/virtualenv/study/3.12/bin/python',
+    // Both readers can use the interpreter in the existing summary-private-storage.php.
+    // Set this only when you have a separate tested executable with PyMuPDF and Pillow.
+    // 'premium_paper_python' => '/absolute/path/to/the/verified/virtualenv/bin/python',
     // The app uses the live TMA core's price. A false value disables app requests.
     // 'tma_solver_enabled' => false,
     // Optional Android/iOS News & Posts banner; leave off before AdMob review.

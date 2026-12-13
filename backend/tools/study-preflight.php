@@ -53,8 +53,14 @@ probe('POP grading storage',static function() use($root): string {
 
 require_once $root.'/nu-mobile/bootstrap.php';
 require_once $root.'/nu-mobile/companion/analytics.php';
+require_once $root.'/nu-mobile/mock/service.php';
+require_once $root.'/nu-mobile/paper-reader.php';
 require_once $root.'/nu-mobile/past-questions/service.php';
 require_once $root.'/nu-mobile/tma/solver.php';
+probe('Protected PDF reader', static function() use($nuConfig): string {
+    if (!(new NuMobilePdfRenderer($nuConfig))->available()) throw new RuntimeException('No usable PDF interpreter.');
+    return 'an executable interpreter is available';
+});
 probe('TMA Solver', static function() use($root,$nuConfig): string {
     if (($nuConfig['tma_solver_enabled']??true)!==true) return 'disabled in mobile configuration';
     $price=isset($nuConfig['tma_expected_price_minor'])?(int)$nuConfig['tma_expected_price_minor']:null;
@@ -76,9 +82,10 @@ probe('Mock question bank', static function() use (&$mock,$nuConfig): string {
     }
     return 'readable';
 });
-probe('Mock attempt storage', static function() use (&$mock,$nuConfig): string {
-    $attempts=isset($nuConfig['mock_attempt_db'])?nu_connect($nuConfig['mock_attempt_db']):$mock;
-    if (!$attempts) throw new RuntimeException();
+probe('Mock attempt storage', static function() use (&$mock,$nuConfig,$root): string {
+    if (!$mock) throw new RuntimeException('Mock question bank unavailable.');
+    require_once $root.'/includes/central-auth.php';
+    $attempts=NuMobileMock::attemptDatabase($mock,nu_auth_pdo(),$nuConfig);
     $attempts->query('SELECT id,account_id,active_account_id,questions_json,answers_json,visited_json,current_index,
         started_at,deadline,finished_at,score,question_count FROM nu_mobile_mock_runs LIMIT 0')->closeCursor();
     return 'readable (write access still requires an app test)';

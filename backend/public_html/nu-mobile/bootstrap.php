@@ -37,18 +37,33 @@ $nuConfig = [
         'pass'=>env_value('NU_CONTENT_DB_PASS', env_value('DB_PASS'))],
     'exam_fee_basis_points' => 150, 'download_roots' => [$nuRoot . '/file_storage'],
 ];
+$overrides=[];
 if (is_file(__DIR__ . '/config.local.php')) {
     $overrides = require __DIR__ . '/config.local.php';
     if (!is_array($overrides)) throw new RuntimeException('Invalid mobile configuration.');
+    if (is_array($overrides['content_db']??null)) {
+        $overrides['content_db']=array_filter($overrides['content_db'],static fn($value)=>is_string($value)&&$value!=='');
+    }
     $nuConfig = array_replace_recursive($nuConfig, $overrides);
+}
+// An empty getenv() template must not hide a working, explicitly selected course database.
+if (is_array($nuConfig['content_db']) && !nu_db_config_ready($nuConfig['content_db'])
+    && !isset($overrides['content_db']['name']) && !getenv('NU_CONTENT_DB_NAME')
+    && is_array($nuConfig['summary_db']??null) && nu_db_config_ready($nuConfig['summary_db'])) {
+    $nuConfig['content_db']=$nuConfig['summary_db'];
 }
 require_once __DIR__ . '/core.php';
 require_once __DIR__ . '/content.php';
 
-function nu_connect(array $config): PDO {
+function nu_db_config_ready(array $config): bool {
     foreach (['host','name','user','pass'] as $key) {
-        if (!isset($config[$key]) || $config[$key] === '') throw new RuntimeException('Database configuration is incomplete.');
+        if (!is_string($config[$key]??null) || $config[$key]==='') return false;
     }
+    return true;
+}
+
+function nu_connect(array $config): PDO {
+    if (!nu_db_config_ready($config)) throw new RuntimeException('Database configuration is incomplete.');
     return new PDO('mysql:host='.$config['host'].';dbname='.$config['name'].';charset=utf8mb4',
         $config['user'], $config['pass'], [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES=>false]);

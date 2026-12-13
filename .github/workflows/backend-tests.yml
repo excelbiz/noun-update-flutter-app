@@ -100,7 +100,7 @@ jobs:
             public_html/power-space/mobile-app-management.php
           )
           zip -q -r ../NOUN-Update-0.10.18-Website-API.zip INSTALL-MOBILE-0.10.18.md INSTALL-MOBILE-0.10.17.md INSTALL-MOBILE-0.10.16.md INSTALL-MOBILE-0.10.15.md INSTALL-MOBILE-0.10.13.md INSTALL-MOBILE-0.10.12.md INSTALL-MOBILE-0.10.11.md INSTALL-MOBILE-0.10.10.md INSTALL-MOBILE-0.10.9.md INSTALL-MOBILE-0.10.8.md INSTALL-MOBILE-0.10.4.md INSTALL-MOBILE-0.10.2.md INSTALL-MOBILE-POWER-SPACE.md public_html/api/v1 public_html/api/central public_html/api/premium-tma/mobile.php public_html/nu-mobile public_html/admin/mobile public_html/power-space/mobile-app-management.php sql templates tools
-          zip -q -r ../NOUN-Update-0.10.18-cPanel-Update.zip INSTALL-MOBILE-0.10.18.md sql/study-commerce.sql sql/mobile-editorial.sql sql/mock-native.sql sql/pop-mobile-grading.sql sql/mobile-paper-access.sql sql/mobile-wallet-funding.sql public_html/api/central/index.php public_html/nu-mobile tools/study-preflight.php "${power_space_admin_files[@]}"
+          zip -q -r ../NOUN-Update-0.10.18-cPanel-Update.zip INSTALL-MOBILE-0.10.18.md sql/study-commerce.sql sql/mobile-editorial.sql sql/mock-native.sql sql/pop-mobile-grading.sql sql/academic-classification.sql sql/mobile-paper-access.sql sql/mobile-wallet-funding.sql public_html/api/central/index.php public_html/nu-mobile tools/study-preflight.php "${power_space_admin_files[@]}"
           zip -q ../NOUN-Update-Mobile-Power-Space-Admin.zip "${power_space_admin_files[@]}"
 
       - name: Upload website API package

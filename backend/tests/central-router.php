@@ -322,7 +322,12 @@ PHP);
     $generator=proc_open([$python,'-c','import fitz, sys; d=fitz.open(); d.new_page(); d.new_page(); d.save(sys.argv[1])',$root.'/file_storage/fixture.pdf'],
         [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$log,'a']],$unused);
     check(is_resource($generator)&&proc_close($generator)===0,'A clean two-page practice fixture exists for protected reading');
-    file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export(['premium_paper_python'=>$python],true).';');
+    file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
+        'study_pdf_python'=>'/bin/false','premium_paper_python'=>$temp.'/example/bin/python',
+    ],true).';');
+    file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
+        .var_export($temp.'/nounupdate-private',true).'; } function nu_summary_private_config(): array { return '
+        .var_export(['python'=>$python],true).'; }');
     [$status,$result]=request('/premium-papers/11/read');
     check($status===200&&$result['data']['pages']===2,'An existing website purchase opens in the reader without a second payment');
     [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>100]);
@@ -337,7 +342,7 @@ PHP);
     $revision=$result['data']['revision']??'';
     check($status===200&&$result['data']['pages']===2,'The reader opens an owned paper with no document password');
     [$status,$jpeg]=request('/premium-papers/13/page/1',query:['revision'=>$revision]);
-    check($status===200&&str_starts_with($jpeg,"\xff\xd8\xff"),'Reading returns only a watermarked page image');
+    check($status===200&&str_starts_with($jpeg,"\xff\xd8\xff"),'Reading reuses the website interpreter when both app paths fail');
     [$status]=request('/premium-papers/13/page/1',identity:'b',query:['revision'=>$revision]);
     check($status===403,'Another account cannot read or fetch the buyer’s pages');
     [$status]=request('/premium-papers/13/pdf');
@@ -355,8 +360,6 @@ PHP);
     check($status===404,'A website purchase cannot be accessed from a different verified email');
     $master=str_repeat('c',48);
     copy($root.'/file_storage/fixture.pdf',$temp.'/nounupdate-private/masters/'.$master.'.pdf');
-    file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
-        .var_export($temp.'/nounupdate-private',true).'; }');
     $pdo->prepare('UPDATE orders SET purchased_files=? WHERE id=1')->execute([json_encode([
         ['file_name'=>'Website summary','file_path'=>'file_storage/fixture.pdf'],
         ['file_name'=>'Protected website summary','file_path'=>$master,'file_id'=>82,'storage_type'=>'private_local','security_level'=>2],

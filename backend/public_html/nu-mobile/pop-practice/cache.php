@@ -105,10 +105,17 @@ final class NuWebsitePopBank
             try { return $this->paper($id); }
             catch (NuFailure $error) { if ($error->reason!=='POP_CACHE_INCOMPLETE') throw $error; }
             $hour = (string)intdiv(time(),3600);
-            $limit = $this->database->prepare('INSERT INTO nu_mobile_pop_preparation_limits(account_id,window_hour,requests)
-                VALUES(?,?,1) ON DUPLICATE KEY UPDATE requests=IF(window_hour=VALUES(window_hour),requests+1,1),window_hour=VALUES(window_hour)');
-            if (!$limit || !$limit->execute([(string)$accountId,$hour])) throw new RuntimeException('POP preparation storage unavailable.');
-            $limit->close();
+            try {
+                $limit = $this->database->prepare('INSERT INTO nu_mobile_pop_preparation_limits(account_id,window_hour,requests)
+                    VALUES(?,?,1) ON DUPLICATE KEY UPDATE requests=IF(window_hour=VALUES(window_hour),requests+1,1),window_hour=VALUES(window_hour)');
+                if (!$limit || !$limit->execute([(string)$accountId,$hour])) {
+                    throw new RuntimeException('POP preparation storage unavailable.', (int)($limit?$limit->errno:$this->database->errno));
+                }
+                $limit->close();
+            } catch (RuntimeException $error) {
+                if ($error->getCode()!==1146) throw $error;
+                throw new NuFailure(503,'POP_PREPARATION_SETUP','New POP papers need the updated POP grading tables on the website.');
+            }
             $requests = (int)($this->rows('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=?',(string)$accountId)[0]['requests']??0);
             if ($requests>4) throw new NuFailure(429,'POP_PREPARATION_LIMIT','You can still open saved papers. Try preparing a new one later.');
             if ($generate) $generate($code,$level);

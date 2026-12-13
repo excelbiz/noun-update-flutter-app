@@ -91,10 +91,11 @@ file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
 $config=static fn(string $db)=>['host'=>'127.0.0.1','name'=>$db,'user'=>'root','pass'=>'test-only-password'];
 $python=getenv('NU_TEST_PYTHON')?:'/usr/bin/python3';
 file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
-    'content_db'=>$config($contentName),'summary_db'=>$config($contentName),'mock_db'=>$config('nu_mobile_mock_test'),
+    'content_db'=>['host'=>false,'name'=>false,'user'=>false,'pass'=>false],
+    'summary_db'=>$config($contentName),'mock_db'=>$config('nu_mobile_mock_test'),
     'academic_classification_enabled'=>true,'academic_timetable_semester'=>'2026_2',
     'exam_summary_local_files'=>[5=>'file_storage/published.pdf'],'wallet_db'=>$config('nu_unconfigured_legacy_test'),'past_questions_file'=>$temp.'/papers.json','course_summary_price'=>500,
-    'study_pdf_python'=>$python,
+    'study_pdf_python'=>$temp.'/example/bin/python','premium_paper_python'=>$python,
 ],true).';');
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
 <?php
@@ -158,7 +159,7 @@ try{
     $balance=static fn()=>(int)$wallet->query('SELECT balance_minor FROM nu_cwallet_accounts WHERE wallet_user_id=70')->fetchColumn();
     $debits=static fn()=>(int)$wallet->query("SELECT COUNT(*) FROM nu_cwallet_ledger WHERE entry_type='debit'")->fetchColumn();
     [$status,$json]=request('/exam-summaries',null,null,['q'=>'GST101'],true);
-    check($status===200&&$json['data']['items'][0]['id']===3,'Public Exam Summaries catalogue works without the old wallet database');
+    check($status===200&&$json['data']['items'][0]['id']===3,'Empty content override reuses the configured site database for Exam Summaries');
     [$status,$json]=request('/course-summaries/catalogue',null,null,['q'=>'GST 101'],true);
     check($status===200&&$json['data']['items'][0]['course_code']==='GST101','Course catalogue reads the existing text database directly');
     [$status,$json]=request('/past-questions',null,null,['q'=>'GST 101'],true);
@@ -230,6 +231,10 @@ try{
     check(count($fresh['questions'])===6&&$fresh['difficulty']==='easy'
         &&$bank->prepare(12,'JIL100','easy',$generate)===$fresh&&$generated===1,
         'POP prepares a missing paper once and reopens the website cache');
+    $content->exec('DROP TABLE nu_mobile_pop_preparation_limits');
+    [$status,$json]=request('/pop-bank/prepare',['course_code'=>'JIL100','difficulty'=>'hard']);
+    check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','Missing POP preparation SQL reports the deployment issue before calling the website generator');
+    $content->exec(file_get_contents($base.'/sql/pop-mobile-grading.sql'));
     [$status,$json]=request('/mock/status');
     check($status===200&&$json['data']===['question_bank'=>true,'attempt_storage'=>true],'Mock status probes question and attempt storage');
     [$status,$json]=request('/mock/courses',null,'a',['q'=>'GST101']);
@@ -333,7 +338,8 @@ try{
     $content->exec("ALTER TABLE files ADD storage_type VARCHAR(20) NULL, ADD security_level INT NULL");
     $content->prepare("INSERT INTO files VALUES (7,'Private Exam Summary',100,?,'private_local',2)")->execute([$master]);
     [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[7]]);
-    check($status===200&&!str_contains(json_encode($json),$master)&&$debits()===4,'A summary stored as a private key can be quoted');
+    check($status===200&&!str_contains(json_encode($json),$master)&&$debits()===4,
+        'Protected summary quote skips a broken Python override and verifies the master before debit');
     $privateQuote=$json['data']['quote_id'];
     [$status,$json]=request('/exam-summaries/purchase',['quote_id'=>$privateQuote]);
     $reader=$json['data']['items'][0]['reader_path']??'';
