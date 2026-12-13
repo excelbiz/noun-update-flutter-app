@@ -85,7 +85,7 @@ try {
         if ($content === null) failure(404, 'POST_NOT_FOUND', 'This post is unavailable.');
         response(['data' => $content]);
     }
-    if (str_starts_with($route,'/premium') || str_starts_with($route,'/motivation') || $route==='/profile/preferences') {
+    if (str_starts_with($route,'/premium/') || str_starts_with($route,'/motivation') || $route==='/profile/preferences') {
         require_once $root.'/nu-mobile/companion/service.php';
         $companion=new NuCompanion($pdo,null,static function() use($root): PDO {
             require_once $root.'/includes/central-wallet-bootstrap.php';

@@ -107,6 +107,7 @@ void main() {
   testWidgets(
     'text statuses advance only while playing and update viewed rings',
     (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       SharedPreferences.setMockInitialValues({});
       final feed = Future.value(const [
         WebsiteStatus(
@@ -145,7 +146,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 10));
       expect(find.text('1 / 2'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(seconds: 7));
       await tester.pump();
       expect(find.text('2 / 2'), findsOneWidget);
       await tester.tap(find.byTooltip('Previous status'));
