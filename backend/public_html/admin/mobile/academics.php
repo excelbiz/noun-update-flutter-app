@@ -8,12 +8,8 @@ header('X-Content-Type-Options: nosniff');
 
 $root = dirname(__DIR__, 2);
 require_once $root.'/includes/central-wallet-auth.php';
-$account = nu_current_account(true);
-$allowed = array_map('trim', explode(',', (string)getenv('NU_MOBILE_ADMIN_ACCOUNT_IDS')));
-if (!$account || !in_array((string)$account['id'], $allowed, true)) {
-    http_response_code(403);
-    exit('Authorised mobile administrators only.');
-}
+require_once $root.'/nu-mobile/admin-access.php';
+$account = nu_mobile_require_central_admin('/admin/mobile/academics.php');
 require_once $root.'/nu-mobile/bootstrap.php';
 require_once $root.'/nu-mobile/academic/classification.php';
 

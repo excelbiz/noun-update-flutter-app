@@ -18,6 +18,8 @@ The Android preview improves Status Views, adds a course-based Home suggestion a
 4. Confirm the website already runs `public_html/includes/premium-pq-core.php` with the live Premium Past Questions tables and protected delivery service. Use existing approved deployment credentials. The mobile adapter uses the canonical Central Account and wallet mapping.
 5. Open **Premium Papers** in Mobile App Management. Enable browsing and purchased PDFs on staging with an audit reason. Check the catalog and search, open one previously purchased protected PDF, and verify that a second account receives no access to that PDF. Then enable it for students when ready. [Mobile App Management](https://nounupdate.com/admin/mobile/#papers)
 
+For access through the Power Space admin login and sidebar, also install the [Power Space files](INSTALL-MOBILE-POWER-SPACE.md).
+
 The switch starts off. Turn it off again to roll back the native catalog and downloads. Restore the backed-up website entry point and admin page to roll back the upload. The adapter reads the existing catalog and purchase records.
 
 ## API contract

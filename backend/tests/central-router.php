@@ -15,13 +15,19 @@ $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_REMOVE(feature
 $root=sys_get_temp_dir().'/nu-central-router-'.bin2hex(random_bytes(8));
 mkdir($root.'/api/central',0700,true);
 mkdir($root.'/includes',0700,true);
+mkdir($root.'/admin/mobile',0700,true);
+mkdir($root.'/power-space',0700,true);
+mkdir($root.'/sessions',0700,true);
 copy(dirname(__DIR__).'/public_html/api/central/index.php',$root.'/api/central/index.php');
-foreach(['workspace','account-settings','profile-photo'] as $module){
+foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mobile-app-management.php'] as $path) {
+    copy(dirname(__DIR__).'/public_html/'.$path, $root.'/'.$path);
+}
+foreach(['workspace','account-settings','profile-photo','companion'] as $module){
     mkdir($root.'/nu-mobile/'.$module,0700,true);
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
 mkdir($root.'/nu-mobile/academic',0700,true);
-foreach (['academic/course-code.php','academic/classification.php','content.php','editorial.php','premium-papers.php'] as $file) {
+foreach (['academic/course-code.php','academic/classification.php','content.php','editorial.php','premium-papers.php','admin-access.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
 require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
@@ -43,6 +49,27 @@ function nu_current_account(bool $touch=true): ?array {
     };
 }
 PHP);
+file_put_contents($root.'/includes/central-wallet-auth.php', <<<'PHP'
+<?php
+require_once __DIR__.'/central-auth.php';
+function nu_wallet_csrf_token(string $scope): string {return 'fixture-'.$scope;}
+function nu_wallet_verify_csrf(string $token,string $scope): void {
+    if(!hash_equals(nu_wallet_csrf_token($scope),$token))throw new InvalidArgumentException('Invalid token.');
+}
+PHP);
+file_put_contents($root.'/power-space/connection-string.php', <<<'PHP'
+<?php
+$conn=new mysqli('127.0.0.1','root','test-only-password','nu_mobile_router_test',3306);
+PHP);
+$pdo->exec('CREATE TABLE IF NOT EXISTS admin_login (id INT PRIMARY KEY, username VARCHAR(80) UNIQUE)');
+$pdo->exec("INSERT IGNORE INTO admin_login VALUES (51,'fixture-power-admin')");
+$powerSession=str_repeat('a3',16);
+$unknownSession=str_repeat('b2',16);
+$legacySession=str_repeat('d4',16);
+file_put_contents($root.'/sessions/sess_'.$powerSession,'username|'.serialize('fixture-power-admin'));
+file_put_contents($root.'/sessions/sess_'.$unknownSession,'username|'.serialize('unknown'));
+file_put_contents($root.'/sessions/sess_'.$legacySession,'admin_id|'.serialize(51));
+putenv('NU_MOBILE_ADMIN_ACCOUNT_IDS');
 // Emulate the deployed validation failure without installing wallet tables.
 file_put_contents($root.'/includes/central-wallet-bootstrap.php', <<<'PHP'
 <?php
@@ -53,7 +80,8 @@ if(!$socket)throw new RuntimeException($errstr);
 $address=stream_socket_get_name($socket,false);
 fclose($socket);
 $log=$root.'/server.log';
-$process=proc_open([PHP_BINARY,'-S',$address,'-t',$root],[0=>['pipe','r'],1=>['file',$log,'a'],2=>['file',$log,'a']],$pipes);
+$process=proc_open([PHP_BINARY,'-d','session.save_path='.$root.'/sessions','-d','session.name=PHPSESSID','-S',$address,'-t',$root],
+    [0=>['pipe','r'],1=>['file',$log,'a'],2=>['file',$log,'a']],$pipes);
 if(!is_resource($process))throw new RuntimeException('HTTP test server did not start');
 fclose($pipes[0]);
 $checks=0;
@@ -70,6 +98,19 @@ function request(string $route,string $method='GET',array|string|null $body=null
     $status=(int)($match[1]??0);
     $json=array_filter($http_response_header,static fn($h)=>stripos($h,'Content-Type: application/json')===0);
     return [$status,$json&&$status!==304?json_decode((string)$response,true,512,JSON_THROW_ON_ERROR):$response,$http_response_header];
+}
+function managementRequest(string $path, string $cookie='', ?array $fields=null): array {
+    global $address;
+    $headers=['Connection: close'];
+    if($cookie!=='')$headers[]='Cookie: '.$cookie;
+    if($fields!==null)$headers[]='Content-Type: application/x-www-form-urlencoded';
+    $context=stream_context_create(['http'=>[
+        'method'=>$fields===null?'GET':'POST', 'content'=>$fields===null?'':http_build_query($fields),
+        'header'=>implode("\r\n",$headers),'ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,
+    ]]);
+    $body=file_get_contents('http://'.$address.$path,false,$context);
+    preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
+    return [(int)($match[1]??0),(string)$body,$http_response_header];
 }
 try{
     $ready=false;
@@ -245,6 +286,43 @@ PHP);
     check($status===200&&$data==='%PDF-fixture','The buyer receives the website’s protected delivery');
     [$status]=request('/premium-papers/purchases','POST',['paper_ids'=>[11]]);
     check($status===405,'The browse adapter cannot accept payment or create an entitlement');
+
+    $powerPage='/power-space/mobile-app-management.php';
+    $centralPage='/admin/mobile/';
+    $adminCookie='PHPSESSID='.$powerSession;
+    [$status,,$headers]=managementRequest($powerPage);
+    check($status===302&&in_array('Location: /power-space/',$headers,true),'The Power Space manager uses the Power Space sign-in');
+    [$status]=managementRequest($powerPage,'nu_fixture_session='.str_repeat('a',64));
+    check($status===302,'A Central Account session alone cannot enter the Power Space manager');
+    [$status]=managementRequest($powerPage,'PHPSESSID='.$unknownSession);
+    check($status===403,'The Power Space manager rejects a session missing from the administrator database');
+    [$status,$html]=managementRequest($powerPage,$adminCookie);
+    check($status===200&&str_contains($html,'Premium Papers'),'A verified Power Space administrator can open the mobile controls');
+    [$status]=managementRequest($powerPage,'PHPSESSID='.$legacySession);
+    check($status===200,'The existing numeric Power Space administrator session is supported');
+    preg_match('/name="csrf" value="([a-f0-9]{64})"/',$html,$token);
+    check(isset($token[1]),'The Power Space form uses a session-bound CSRF token');
+    $auditCount=(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_admin_audit')->fetchColumn();
+    $form=['action'=>'paper_catalogue','reason'=>'Test admin switch'];
+    [$status,$html]=managementRequest($powerPage,$adminCookie,$form);
+    check($status===200&&str_contains($html,'Reload Mobile App Management')
+        &&(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_admin_audit')->fetchColumn()===$auditCount,
+        'A Power Space write with no matching token is rejected before auditing');
+    [$status,,$headers]=managementRequest($powerPage,$adminCookie,$form+['csrf'=>$token[1]]);
+    $audit=$pdo->query('SELECT admin_id, action FROM nu_mobile_admin_audit ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+    check($status===303&&in_array('Location: '.$powerPage.'?saved=1#papers',$headers,true)
+        &&$audit['admin_id']==='power-space:51'&&$audit['action']==='paper_catalogue',
+        'An authorised setting change returns to Power Space and records the correct administrator namespace');
+    [$status,$html]=managementRequest($centralPage,$adminCookie);
+    check($status===401&&str_contains($html,$powerPage),'The original URL explains how to open Mobile App Management in Power Space');
+    [$status,$html]=managementRequest($centralPage,'nu_fixture_session='.str_repeat('b',64));
+    check($status===403&&str_contains($html,'Your Central Account ID is 2.'),'A signed-in Central Account sees only its own ID when access is denied');
+    file_put_contents($root.'/nu-mobile/mobile-admin.local.php','<?php return ["1"];');
+    [$status,$html]=managementRequest($centralPage,'nu_fixture_session='.str_repeat('a',64));
+    check($status===200&&str_contains($html,'name="csrf" value="fixture-mobile-admin"'),'The private allowlist supports the existing direct Central Account page');
+    [$status]=managementRequest('/admin/mobile/academics.php','nu_fixture_session='.str_repeat('b',64));
+    check($status===403,'Academic rule management keeps the Central Account access boundary');
+
     echo "$checks central router checks passed.\n";
 }finally{
     proc_terminate($process);proc_close($process);

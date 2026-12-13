@@ -4,13 +4,22 @@ ini_set('display_errors','0');
 header('Cache-Control: no-store');
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
-require_once dirname(__DIR__,2).'/includes/central-wallet-auth.php';
-require_once dirname(__DIR__,2).'/nu-mobile/companion/service.php';
-require_once dirname(__DIR__,2).'/nu-mobile/editorial.php';
-// Explicit central-account allowlist: no inference from email, legacy IDs or client fields.
-$account=nu_current_account(true);
-$allowed=array_filter(array_map('trim',explode(',',(string)getenv('NU_MOBILE_ADMIN_ACCOUNT_IDS'))),static fn($v)=>ctype_digit($v));
-if(!$account||!in_array((string)$account['id'],$allowed,true)){http_response_code(403);exit('Authorised mobile administrators only.');}
+$root=dirname(__DIR__,2);
+require_once $root.'/nu-mobile/admin-access.php';
+$powerSpaceId=null;
+$returnPage='/admin/mobile/';
+if(defined('NU_MOBILE_MANAGEMENT_IN_POWER_SPACE') && NU_MOBILE_MANAGEMENT_IN_POWER_SPACE === true){
+ $powerSpaceId=nu_mobile_require_power_space_admin($root);
+ $actor='power-space:'.$powerSpaceId;
+ $returnPage='/power-space/mobile-app-management.php';
+ require_once $root.'/includes/central-auth.php';
+}else{
+ require_once $root.'/includes/central-wallet-auth.php';
+ $account=nu_mobile_require_central_admin($returnPage);
+ $actor=(string)$account['id'];
+}
+require_once $root.'/nu-mobile/companion/service.php';
+require_once $root.'/nu-mobile/editorial.php';
 $pdo=nu_auth_pdo();$service=new NuCompanion($pdo);
 $editorial=new NuMobileEditorial($pdo,rtrim(getenv('NU_SITE_URL')?:'https://nounupdate.com','/'));
 function h(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
@@ -21,7 +30,7 @@ function row(PDO $db,string $sql,array $args=[]):array{$s=$db->prepare($sql);$s-
 $message='';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  try{
-  nu_wallet_verify_csrf(textInput('csrf',100),'mobile-admin');
+  nu_mobile_manager_verify_csrf(textInput('csrf',100),$powerSpaceId);
   $reason=textInput('reason');if($reason==='')throw new InvalidArgumentException('Enter an audit reason.');
   $action=textInput('action',50);$target=null;$old=[];$new=[];
   $pdo->beginTransaction();
@@ -81,12 +90,12 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
    }else throw new InvalidArgumentException('Invalid access action.');
    $new=$service->entitlement($target);
   }else throw new InvalidArgumentException('Invalid action.');
-  $pdo->prepare('INSERT INTO nu_mobile_admin_audit(admin_id,account_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?)')->execute([(string)$account['id'],$target,$action,json_encode($old),json_encode($new),$reason]);
+  $pdo->prepare('INSERT INTO nu_mobile_admin_audit(admin_id,account_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?)')->execute([$actor,$target,$action,json_encode($old),json_encode($new),$reason]);
   $fragment=match($action){'editorial_post'=>'#posts','quote'=>'#quotes','paper_catalogue'=>'#papers',default=>''};
-  $pdo->commit();header('Location: ./?saved=1'.$fragment,true,303);exit;
+  $pdo->commit();header('Location: '.$returnPage.'?saved=1'.$fragment,true,303);exit;
  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();error_log('[MOBILE ADMIN] '.$e->getMessage());$message=$e instanceof InvalidArgumentException?$e->getMessage():'The change could not be saved. Reload and try again.';}
 }
-$csrf=nu_wallet_csrf_token('mobile-admin');
+$csrf=nu_mobile_manager_csrf_token($powerSpaceId);
 $config=$service->configuration();$plans=$pdo->query('SELECT * FROM nu_mobile_premium_plans ORDER BY sort_order')->fetchAll(PDO::FETCH_ASSOC);
 $quotes=$pdo->query('SELECT * FROM nu_mobile_motivation ORDER BY id DESC LIMIT 100')->fetchAll(PDO::FETCH_ASSOC);
 try{$editorialPosts=$editorial->recent();}
@@ -99,7 +108,7 @@ function dateValue(?string $v):string{return $v?substr(str_replace(' ','T',$v),0
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile App Management | NOUN Update</title><style>
 body{font:16px system-ui;background:#f4f7f2;color:#173a2a;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,details{background:white;padding:22px;border:1px solid #d9e4dc;border-radius:14px;margin:16px 0}h1,h2{line-height:1.2}label{display:block;margin:12px 0}input,textarea,select{display:block;padding:10px;border:1px solid #a7bbb0;border-radius:6px;width:100%;box-sizing:border-box;font:inherit}input[type=checkbox]{display:inline;width:auto}button{background:#005538;color:white;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}small{color:#53685e}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.notice{padding:15px;background:#fff0c0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #ddd}</style></head><body><main>
 <h1>Mobile App Management</h1>
-<nav><a href="#posts">Announcement and Exam Posts</a> · <a href="#quotes">Quote Dashboard</a> · <a href="#papers">Premium Papers</a> · <a href="academics.php">Course and Examination Management</a></nav>
+<nav><?php if($powerSpaceId!==null):?><a href="/power-space/">Power Space</a> · <?php endif;?><a href="#posts">Announcement and Exam Posts</a> · <a href="#quotes">Quote Dashboard</a> · <a href="#papers">Premium Papers</a> · <a href="/admin/mobile/academics.php">Course and Examination Management</a></nav>
 <?php if($message):?><p class="notice"><?=h($message)?></p><?php endif;?><?php if(isset($_GET['saved'])):?><p class="notice">Changes saved and audited.</p><?php endif;?>
 <p><strong><?=$active?></strong> active Premium accounts. Dates and promotion times below use UTC. Quotes use the Nigerian calendar date.</p>
 <section><h2>Premium master control</h2><form method="post"><?php hiddenFields('configuration');?><label><input type="checkbox" name="premium_enabled" <?=$config['premium_enabled']?'checked':''?>> Premium system enabled</label><label><input type="checkbox" name="new_subscriptions_enabled" <?=$config['new_subscriptions_enabled']?'checked':''?>> Allow new Premium purchases from the central wallet</label><label><input type="checkbox" name="renewals_enabled" <?=$config['renewals_enabled']?'checked':''?>> Allow Premium renewals/extensions from the central wallet</label><?php foreach(['ad_free'=>'Ad-free','premium_skins'=>'Premium skins'] as $k=>$label):?><label><input type="checkbox" name="<?=h($k)?>" <?=!empty($config['premium_features'][$k])?'checked':''?>> <?=h($label)?></label><?php endforeach;?><p>Wallet purchase switches are OFF by default. Enable them only after the latest mobile Premium backend is deployed and a real low-value test account has passed purchase, duplicate retry, insufficient balance and recovery checks.</p><?php reason();?></form></section>

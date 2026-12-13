@@ -17,6 +17,7 @@ key.properties
 
 # Server credentials, uploads and local validation artifacts
 **/config.local.php
+**/mobile-admin.local.php
 **/.noun-summary.env
 **/error_log
 backend/tests/output/
