@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/api_client.dart';
+import '../core/content_links.dart';
 import '../core/website_statuses.dart';
 import 'native_ui.dart';
 
@@ -22,20 +23,28 @@ class _StatusFeedPageState extends State<StatusFeedPage> {
   late Future<List<WebsiteStatus>> _feed =
       widget.initial ?? widget.api.getWebsiteStatuses();
 
+  Future<void> _refresh() async {
+    final next = widget.api.getWebsiteStatuses();
+    setState(() => _feed = next);
+    try {
+      await next;
+    } catch (_) {
+      // The status panel displays the retry action.
+    }
+  }
+
   @override
   Widget build(BuildContext context) => NuPage(
     title: 'Status Views',
-    child: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        StatusUpdates(
-          feed: _feed,
-          refresh: () => setState(() {
-            _feed = widget.api.getWebsiteStatuses();
-          }),
-          showLoading: true,
-        ),
-      ],
+    child: RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          StatusUpdates(feed: _feed, refresh: _refresh, showLoading: true),
+        ],
+      ),
     ),
   );
 }
@@ -105,11 +114,21 @@ class _StatusUpdatesState extends State<StatusUpdates> {
   }
 
   void _open(BuildContext context, List<WebsiteStatus> items, int index) {
+    final selected = items[index];
+    final now = DateTime.now();
+    final active = items.where((status) => status.activeAt(now)).toList();
+    if (active.isEmpty) {
+      (widget.onEmpty ?? widget.refresh)();
+      return;
+    }
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) =>
-            StatusViewer(items: items, start: index, onView: _markSeen),
+        builder: (_) => StatusViewer(
+          items: active,
+          start: active.contains(selected) ? active.indexOf(selected) : 0,
+          onView: _markSeen,
+        ),
       ),
     );
   }
@@ -163,21 +182,19 @@ class _StatusUpdatesState extends State<StatusUpdates> {
             if (items.isEmpty)
               Text('No active status updates', style: theme.textTheme.bodySmall)
             else
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var index = 0; index < items.length; index++)
-                      _StatusTile(
-                        status: items[index],
-                        ring: _seen.contains(items[index].seenKey)
-                            ? scheme.outlineVariant
-                            : scheme.primary,
-                        seen: _seen.contains(items[index].seenKey),
-                        onTap: () => _open(context, items, index),
-                      ),
-                  ],
+              SizedBox(
+                height: 68 + MediaQuery.textScalerOf(context).scale(13) * 2.6,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => _StatusTile(
+                    status: items[index],
+                    ring: _seen.contains(items[index].seenKey)
+                        ? scheme.outlineVariant
+                        : scheme.primary,
+                    seen: _seen.contains(items[index].seenKey),
+                    onTap: () => _open(context, items, index),
+                  ),
                 ),
               ),
           ],
@@ -289,28 +306,42 @@ class StatusViewer extends StatefulWidget {
 class _StatusViewerState extends State<StatusViewer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _background = Color(0xff101916);
+  static const _segmentMs = 60000;
   late final _progress = AnimationController(vsync: this);
   late int _index = widget.start;
+  final _durations = <String, int>{};
+  int _segment = 0;
   int _generation = 0;
   var _ready = false;
   var _failed = false;
   var _held = false;
   var _paused = false;
-  var _muted = false;
+  var _muted = true;
   var _closing = false;
-  var _active = true;
+  late bool _active = switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed => true,
+    _ => false,
+  };
+  var _openingLink = false;
+  var _seeking = false;
   var _advanceScheduled = false;
+  int? _pointer;
+  double _dragDown = 0;
+  ImageProvider? _image;
   VideoPlayerController? _video;
 
   WebsiteStatus get _item => widget.items[_index];
-  bool get _play => _active && !_held && !_paused && !_closing;
+  bool get _play =>
+      _active && !_held && !_paused && !_closing && !_openingLink && !_seeking;
+  int _segments(WebsiteStatus item) =>
+      ((_durations[item.seenKey] ?? 1) + _segmentMs - 1) ~/ _segmentMs;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _progress.addStatusListener((status) {
-      if (status == AnimationStatus.completed) _advance();
+      if (_video == null && status == AnimationStatus.completed) _advance();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_show(_index));
@@ -323,6 +354,9 @@ class _StatusViewerState extends State<StatusViewer>
     _progress.reset();
     setState(() {
       _index = index;
+      _image = null;
+      _segment = 0;
+      _seeking = false;
       _ready = false;
       _failed = false;
     });
@@ -337,13 +371,28 @@ class _StatusViewerState extends State<StatusViewer>
           if (!mounted || generation != _generation) return;
           await video.setVolume(_muted ? 0 : 1);
           if (!mounted || generation != _generation) return;
+          _durations[item.seenKey] = video.value.duration.inMilliseconds.clamp(
+            1,
+            86400000,
+          );
           video.addListener(_onVideo);
         case StatusMedia.image:
-          await precacheImage(
+          final width =
+              (MediaQuery.sizeOf(context).width *
+                      MediaQuery.devicePixelRatioOf(context))
+                  .round()
+                  .clamp(480, 1080);
+          final image = ResizeImage(
             NetworkImage(item.media.toString()),
+            width: width,
+          );
+          await precacheImage(
+            image,
             context,
             onError: (_, _) => _mediaFailed(generation),
           ).timeout(const Duration(seconds: 20));
+          if (!mounted || generation != _generation) return;
+          _image = image;
         case StatusMedia.text:
           break;
       }
@@ -354,9 +403,7 @@ class _StatusViewerState extends State<StatusViewer>
     if (!mounted || generation != _generation || _failed) return;
     setState(() => _ready = true);
     widget.onView(item);
-    _progress.duration = Duration(
-      seconds: (item.caption.length ~/ 17 + 7).clamp(7, 28),
-    );
+    _progress.duration = item.readingTime;
     _syncPlayback();
   }
 
@@ -374,22 +421,30 @@ class _StatusViewerState extends State<StatusViewer>
       _mediaFailed(_generation);
       return;
     }
-    if (value.duration.inMilliseconds > 0) {
-      _progress.value =
-          (value.position.inMilliseconds / value.duration.inMilliseconds)
-              .clamp(0, 1)
-              .toDouble();
+    final total = value.duration.inMilliseconds;
+    if (total > 0) {
+      final position = value.position.inMilliseconds.clamp(0, total);
+      final currentSegment = (position ~/ _segmentMs).clamp(
+        0,
+        _segments(_item) - 1,
+      );
+      if (currentSegment != _segment) setState(() => _segment = currentSegment);
+      final start = _segment * _segmentMs;
+      final end = (start + _segmentMs).clamp(start + 1, total);
+      _progress.value = ((position - start) / (end - start))
+          .clamp(0, 1)
+          .toDouble();
     }
-    if (value.isCompleted) _advance();
+    if (value.isCompleted && _play) _advance();
   }
 
   void _advance() {
-    if (_advanceScheduled || _closing) return;
+    if (_advanceScheduled || !_play) return;
     _advanceScheduled = true;
     final generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _advanceScheduled = false;
-      if (mounted && !_closing && generation == _generation) _next();
+      if (mounted && _play && generation == _generation) _nextItem();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -398,13 +453,21 @@ class _StatusViewerState extends State<StatusViewer>
     if (!_ready || _failed) return;
     final video = _video;
     if (video != null) {
+      if (_play && video.value.isCompleted) {
+        _advance();
+        return;
+      }
       unawaited(
         (_play ? video.play() : video.pause()).catchError((Object _) {
           if (identical(_video, video)) _mediaFailed(_generation);
         }),
       );
     } else if (_play) {
-      _progress.forward();
+      if (_progress.isCompleted) {
+        _advance();
+      } else {
+        _progress.forward();
+      }
     } else {
       _progress.stop();
     }
@@ -418,6 +481,22 @@ class _StatusViewerState extends State<StatusViewer>
   void _hold(bool held) {
     _held = held;
     _syncPlayback();
+  }
+
+  void _endHold(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    _hold(false);
+  }
+
+  Future<void> _openLink(Uri link) async {
+    _openingLink = true;
+    _syncPlayback();
+    final opened = await openContentLink(link);
+    if (!mounted || _closing) return;
+    _openingLink = false;
+    _syncPlayback();
+    if (!opened) nuMessage(context, 'This link could not be opened.');
   }
 
   Future<void> _toggleSound() async {
@@ -439,12 +518,42 @@ class _StatusViewerState extends State<StatusViewer>
     unawaited(video.dispose());
   }
 
+  Future<void> _seek(int segment) async {
+    final video = _video;
+    if (video == null || _seeking) return;
+    _seeking = true;
+    _syncPlayback();
+    try {
+      await video.seekTo(Duration(milliseconds: segment * _segmentMs));
+    } catch (_) {
+      if (identical(_video, video)) _mediaFailed(_generation);
+    } finally {
+      if (mounted && identical(_video, video)) {
+        _seeking = false;
+        _syncPlayback();
+      }
+    }
+  }
+
   void _previous() {
-    if (!_closing)
-      unawaited(_show((_index - 1).clamp(0, widget.items.length - 1)));
+    if (_closing || _seeking) return;
+    if (_segment > 0) {
+      unawaited(_seek(_segment - 1));
+    } else if (_index > 0) {
+      unawaited(_show(_index - 1));
+    }
   }
 
   void _next() {
+    if (_closing || _seeking) return;
+    if (_ready && _video != null && _segment + 1 < _segments(_item)) {
+      unawaited(_seek(_segment + 1));
+    } else {
+      _nextItem();
+    }
+  }
+
+  void _nextItem() {
     if (_index + 1 == widget.items.length) {
       _close();
     } else {
@@ -541,16 +650,32 @@ class _StatusViewerState extends State<StatusViewer>
               ),
               Expanded(
                 child: LayoutBuilder(
-                  builder: (context, constraints) => GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapUp: (tap) =>
-                        tap.localPosition.dx < constraints.maxWidth / 3
-                        ? _previous()
-                        : _next(),
-                    onLongPressStart: (_) => _hold(true),
-                    onLongPressEnd: (_) => _hold(false),
-                    onLongPressCancel: () => _hold(false),
-                    child: SizedBox.expand(child: _stage()),
+                  builder: (context, constraints) => Listener(
+                    onPointerDown: (event) {
+                      if (_pointer != null) return;
+                      _pointer = event.pointer;
+                      _hold(true);
+                    },
+                    onPointerUp: _endHold,
+                    onPointerCancel: _endHold,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      excludeFromSemantics: true,
+                      onTapUp: (tap) =>
+                          tap.localPosition.dx < constraints.maxWidth / 2
+                          ? _previous()
+                          : _next(),
+                      onLongPress: () {},
+                      onVerticalDragStart: (_) => _dragDown = 0,
+                      onVerticalDragUpdate: (event) =>
+                          _dragDown += event.primaryDelta ?? 0,
+                      onVerticalDragEnd: (event) {
+                        if (_dragDown > 64 ||
+                            (event.primaryVelocity ?? 0) > 650)
+                          _close();
+                      },
+                      child: SizedBox.expand(child: _stage()),
+                    ),
                   ),
                 ),
               ),
@@ -570,6 +695,13 @@ class _StatusViewerState extends State<StatusViewer>
                     ),
                   ),
                 ),
+              if (_item.link case final link?)
+                TextButton.icon(
+                  onPressed: () => _openLink(link),
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  icon: const Icon(Icons.link),
+                  label: const Text('Open link'),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
@@ -577,7 +709,7 @@ class _StatusViewerState extends State<StatusViewer>
                   children: [
                     IconButton(
                       tooltip: 'Previous status',
-                      onPressed: _index > 0 ? _previous : null,
+                      onPressed: _index > 0 || _segment > 0 ? _previous : null,
                       icon: const Icon(Icons.chevron_left),
                     ),
                     Text(
@@ -599,32 +731,43 @@ class _StatusViewerState extends State<StatusViewer>
     );
   }
 
-  Widget _progressStrip() => AnimatedBuilder(
-    animation: _progress,
-    builder: (context, child) => Padding(
+  Widget _progressStrip() => ExcludeSemantics(
+    child: Padding(
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 0),
       child: Row(
         children: [
           for (var i = 0; i < widget.items.length; i++)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: LinearProgressIndicator(
-                  minHeight: 3,
-                  borderRadius: BorderRadius.circular(3),
-                  value: i < _index
-                      ? 1
-                      : i == _index
-                      ? _progress.value
-                      : 0,
-                  color: Colors.white,
-                  backgroundColor: Colors.white30,
+            for (
+              var segment = 0;
+              segment < _segments(widget.items[i]);
+              segment++
+            )
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1.4),
+                  child: i == _index && segment == _segment
+                      ? AnimatedBuilder(
+                          animation: _progress,
+                          builder: (_, _) => _progressBar(_progress.value),
+                        )
+                      : _progressBar(
+                          i < _index || (i == _index && segment < _segment)
+                              ? 1
+                              : 0,
+                        ),
                 ),
               ),
-            ),
         ],
       ),
     ),
+  );
+
+  Widget _progressBar(double value) => LinearProgressIndicator(
+    minHeight: 3,
+    borderRadius: BorderRadius.circular(3),
+    value: value,
+    color: Colors.white,
+    backgroundColor: Colors.white30,
   );
 
   Widget _stage() {
@@ -649,8 +792,8 @@ class _StatusViewerState extends State<StatusViewer>
     }
     switch (_item.kind) {
       case StatusMedia.image:
-        return Image.network(
-          _item.media.toString(),
+        return Image(
+          image: _image!,
           fit: BoxFit.contain,
           semanticLabel: _item.caption.isEmpty ? 'Status image' : _item.caption,
         );

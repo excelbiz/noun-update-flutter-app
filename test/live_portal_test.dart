@@ -566,6 +566,7 @@ void main() {
         (widget.image as AssetImage).assetName == 'assets/images/noun_update_logo.png'), findsOneWidget);
       expect(find.text('₦4,850.00'), findsOneWidget);
       expect(find.text('Academic Phase: Examination'), findsOneWidget);
+      expect(find.text('Revise CHM310'), findsOneWidget);
       expect(find.text('E-Exam'), findsOneWidget);
       expect(find.text('POP'), findsOneWidget);
       expect(find.text('Upcoming Exams'), findsOneWidget);

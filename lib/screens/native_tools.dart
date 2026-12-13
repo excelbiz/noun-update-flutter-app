@@ -10,6 +10,7 @@ import '../core/api_client.dart';
 import '../core/content_links.dart';
 import '../core/offline_materials.dart';
 import '../core/study_state_store.dart';
+import '../core/study_activity.dart';
 import '../widgets/resource_bookmark.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/glass_components.dart';
@@ -32,7 +33,8 @@ class _NativePdfState extends State<NativePdf>{
  Uint8List? purchasedBytes;
  int? pdfSession;
  bool exporting=false;
- bool get purchased=>RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(widget.path);
+ bool get purchased=>ApiClient.isPrivatePdfPath(widget.path);
+ bool get protectedPaper=>widget.path.startsWith('/premium-papers/');
  Object? error;
  bool saved=false,saving=false,fullScreen=false;
  int? bookmark;
@@ -97,6 +99,22 @@ class _NativePdfState extends State<NativePdf>{
    nuMessage(context,'This PDF link could not be opened.');
   }
  }
+ Future<String?> _paperPassword()async{
+  if(!mounted||pdfSession!=widget.api.sessionGeneration)return null;
+  var password='';
+  return showDialog<String>(context:context,builder:(context)=>AlertDialog(
+   title:const Text('Unlock protected PDF'),
+   content:TextField(
+    autofocus:true,obscureText:true,autocorrect:false,enableSuggestions:false,
+    textInputAction:TextInputAction.done,
+    decoration:const InputDecoration(labelText:'Matriculation number'),
+    onChanged:(value)=>password=value.trim().toLowerCase(),
+    onSubmitted:(_){if(password.isNotEmpty)Navigator.pop(context,password);}),
+   actions:[
+    TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
+    FilledButton(onPressed:(){if(password.isNotEmpty)Navigator.pop(context,password);},child:const Text('Unlock')),
+   ]));
+ }
  Widget _pdfViewer(BuildContext context){
   final scheme=Theme.of(context).colorScheme;
   final params=PdfViewerParams(
@@ -112,7 +130,8 @@ class _NativePdfState extends State<NativePdf>{
   final path=_documentPath;
   return path!=null
    ?PdfViewer.file(path,key:ValueKey(_documentLoad),controller:controller,params:params,initialPageNumber:_initialPage)
-   :PdfViewer.data(_documentBytes!,sourceName:widget.path,key:ValueKey(_documentLoad),controller:controller,params:params,initialPageNumber:_initialPage);
+   :PdfViewer.data(_documentBytes!,sourceName:widget.path,key:ValueKey(_documentLoad),controller:controller,params:params,
+      passwordProvider:protectedPaper?_paperPassword:null,initialPageNumber:_initialPage);
  }
  Future<void> save()async{
   if(saving||saved||!canDownload)return;
@@ -221,7 +240,7 @@ class _NativePdfState extends State<NativePdf>{
      const PopupMenuItem(value:'full',child:Text('Full-screen reading')),
      if(purchased&&purchasedBytes!=null) ...[
        PopupMenuItem(value:'download',enabled:!exporting,child:const Text('Download PDF')),
-       PopupMenuItem(value:'print',enabled:!exporting,child:const Text('Print PDF')),
+       if(!protectedPaper)PopupMenuItem(value:'print',enabled:!exporting,child:const Text('Print PDF')),
      ],
      if(canDownload)PopupMenuItem(value:'offline',enabled:!saving&&!saved,
        child:Text(saved?'Available offline':'Save for offline reading')),
@@ -422,6 +441,7 @@ class _NativeStudyState extends State<NativeStudy>{
   try{
     final data=unpack(await widget.api.getJson('/study/$code'));
     sections=records(data['sections']);
+    if(mounted&&sections.isNotEmpty)await StudyActivity.opened(widget.userId??'guest',code);
     try{await state.rememberUnitCount(sections.length);}catch(_){/* Cache metadata is optional. */}
   }catch(e){materialError=e;}
   await state.load();
@@ -443,7 +463,7 @@ class _NativeStudyState extends State<NativeStudy>{
  if(tab=='Notes')... [NuTitle('My notes & review',subtitle:'Keep your own explanations, highlights and revision questions.'),if(state.hasConflict)conflictPanel(),TextField(controller:notes,maxLines:14,enabled:stateReady&&!saving,decoration:InputDecoration(hintText:'What did you learn today?')),FilledButton(onPressed:stateReady&&!saving?save:null,child:Text(saving?'Saving…':'Save notes'))]
  else if(tab=='Quiz')...[NuTitle('Active recall'),Text('Practise recalling a course unit, then reveal the material to check your understanding.'),FilledButton(onPressed:sections.isEmpty?null:()=>pushNu(context,StudyRecall(sections)),child:Text('Start recall practice'))]
  else if(tab=='Reader')... [NuTitle('Course material'),FilledButton.icon(onPressed:()=>pushNu(context,NativePdf(api:widget.api,path:'/materials/${widget.row['id']}/pdf',title:code)),icon:Icon(Icons.menu_book),label:Text('Open PDF reader'))]
- else ...[NuPanel(color:nuMint,child:Row(children:[Expanded(child:Text('Build your knowledge, one unit at a time.',style:TextStyle(fontWeight:FontWeight.w700,color:nuInk(context)))),ToolArtwork(icon:Icons.menu_book_rounded)])),NuTitle('Course modules'),if(loading)LinearProgressIndicator(),if(error!=null)AsyncError(error!,load),for(var i=0;i<sections.length;i++)NuPanel(padding:4,child:ListTile(leading:GlossIcon(Icons.menu_book_rounded,label:'${i+1}',size:40,color:i%3==1?nuGold:i%3==2?nuRed:nuGreen),title:Text('${sections[i]['unit_title']}',style:TextStyle(fontSize:14,fontWeight:FontWeight.w700)),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${sections[i]['module_title']}',style:TextStyle(fontSize:11)),SizedBox(height:6),LinearProgressIndicator(value:done.contains(i)?1:0,backgroundColor:nuMint)]),trailing:Icon(done.contains(i)?Icons.check_circle:Icons.chevron_right,color:nuGreen),onTap:()async{final complete=await pushNu<bool>(context,NuPage(title:'${sections[i]['unit_title']}',child:ListView(padding:EdgeInsets.all(22),children:[SelectableText('${sections[i]['source_text']}',style:TextStyle(fontSize:16,height:1.7)),SizedBox(height:24),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Mark as read'))])));if(complete==true&&mounted){setState(()=>done.add(i));await save();}}))],
+ else ...[NuPanel(color:nuMint,child:Row(children:[Expanded(child:Text('Build your knowledge, one unit at a time.',style:TextStyle(fontWeight:FontWeight.w700,color:nuInk(context)))),ToolArtwork(icon:Icons.menu_book_rounded)])),NuTitle('Course modules'),if(loading)LinearProgressIndicator(),if(error!=null)AsyncError(error!,load),for(var i=0;i<sections.length;i++)NuPanel(padding:4,child:ListTile(leading:GlossIcon(Icons.menu_book_rounded,label:'${i+1}',size:40,color:i%3==1?nuGold:i%3==2?nuRed:nuGreen),title:Text('${sections[i]['unit_title']}',style:TextStyle(fontSize:14,fontWeight:FontWeight.w700)),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${sections[i]['module_title']}',style:TextStyle(fontSize:11)),SizedBox(height:6),LinearProgressIndicator(value:done.contains(i)?1:0,backgroundColor:nuMint)]),trailing:Icon(done.contains(i)?Icons.check_circle:Icons.chevron_right,color:nuGreen),onTap:()async{final complete=await pushNu<bool>(context,NuPage(title:'${sections[i]['unit_title']}',child:ListView(padding:EdgeInsets.all(22),children:[SelectableText('${sections[i]['source_text']}',style:TextStyle(fontSize:16,height:1.7)),SizedBox(height:24),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Mark as read'))])));if(complete==true&&mounted&&stateReady&&!saving&&!done.contains(i)){setState(()=>done.add(i));await StudyActivity.completed(widget.userId??'guest',DateTime.now());if(mounted)await save();}}))],
  NuTitle('Study tools'),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
  for(final t in [('Summarize',Icons.summarize_rounded,nuGreen),('Explain',Icons.chat_bubble_rounded,nuRed),('Active Recall',Icons.psychology_rounded,nuGold),('Pomodoro',Icons.timer_rounded,nuGreen),('Voice Reader',Icons.volume_up_rounded,nuRed)])Expanded(child:InkWell(onTap:()=>pushNu(context,switch(t.$1){'Summarize'=>NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId),'Pomodoro'=>FocusTimer(),'Active Recall'=>StudyRecall(sections),_=>NativeUnavailable(t.$1)}),child:Column(children:[GlossIcon(t.$2,color:t.$3,size:40),SizedBox(height:7),Text(t.$1,textAlign:TextAlign.center,style:TextStyle(fontSize:9,fontWeight:FontWeight.w700))])))]),
  SizedBox(height:18),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:NuPanel(color:Color(0xfffff0b7),padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Smart Course Summary',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('A focused summary for your revision.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>pushNu(context,NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId)),child:Text('Open summary',style:TextStyle(fontSize:10)))]))),SizedBox(width:10),Expanded(child:NuPanel(color:nuMint,padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('My Notes & Review',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('Keep your notes and revision questions.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>setState(()=>tab='Notes'),child:Text('Open notebook',style:TextStyle(fontSize:10)))])))]),SizedBox(height:20)]));}}
@@ -776,7 +796,7 @@ class _SavedMaterialPageState extends State<SavedMaterialPage>{
   Future<void> load()async{
     setState(()=>error=null);
     try{
-      if(!RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(widget.code))throw const ApiException('Invalid saved course.');
+      if(widget.code.length>32||!RegExp(r'^(?:[A-Z0-9]{1,10}-)*[A-Z]{2,8}[0-9]{3}[A-Z0-9]{0,5}(?:[-_][A-Z0-9]{1,10})*$').hasMatch(widget.code))throw const ApiException('Invalid saved course.');
       final data=unpack(await widget.api.getJson('/materials?q=${Uri.encodeQueryComponent(widget.code)}&page=1'));
       final matches=records(data['items']).where((r)=>'${r['course_code']}'.replaceAll(' ','').toUpperCase()==widget.code);
       if(matches.isEmpty)throw const ApiException('This material is no longer listed. Check the course library for an updated version.');

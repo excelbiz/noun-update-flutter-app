@@ -41,6 +41,10 @@ class GlassDock extends StatelessWidget {
     final dark = colors.brightness == Brightness.dark;
     final radius = BorderRadius.circular(24);
     final fill = colors.surface.withValues(alpha: translucent ? .80 : 1);
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 210);
+    final index = selected?.index ?? 0;
     final dock = SizedBox(
       height: _height(context),
       child: DecoratedBox(
@@ -55,20 +59,50 @@ class GlassDock extends StatelessWidget {
           color: Colors.transparent,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-            child: Row(
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                for (final tab in GlassDockTab.values)
-                  Expanded(
-                    child: _DockItem(
-                      tab: tab,
-                      selected: selected == tab,
-                      onTap: () {
-                        if (selected != tab)
-                          unawaited(HapticFeedback.selectionClick());
-                        onSelected(tab);
-                      },
+                AnimatedAlign(
+                  duration: motion,
+                  curve: Curves.easeOutCubic,
+                  alignment: AlignmentDirectional(
+                    -1 + (2 * index / (GlassDockTab.values.length - 1)),
+                    0,
+                  ),
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / GlassDockTab.values.length,
+                    heightFactor: 1,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: AnimatedContainer(
+                        duration: motion,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          color: selected == null
+                              ? colors.secondaryContainer.withValues(alpha: 0)
+                              : colors.secondaryContainer,
+                        ),
+                      ),
                     ),
                   ),
+                ),
+                Row(
+                  children: [
+                    for (final tab in GlassDockTab.values)
+                      Expanded(
+                        child: _DockItem(
+                          tab: tab,
+                          selected: selected == tab,
+                          onTap: () {
+                            if (selected != tab) {
+                              unawaited(HapticFeedback.selectionClick());
+                            }
+                            onSelected(tab);
+                          },
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -135,40 +169,36 @@ class _DockItem extends StatelessWidget {
       child: ExcludeSemantics(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 150),
-            decoration: BoxDecoration(
-              color: selected ? colors.secondaryContainer : Colors.transparent,
-              borderRadius: radius,
-            ),
-            child: InkWell(
-              borderRadius: radius,
-              onTap: onTap,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(tab.icon, size: 22, color: ink),
-                  const SizedBox(height: 3),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 1),
-                    child: Text(
-                      tab.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 10.5,
-                        height: 1.08,
-                        fontWeight: selected
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                      ),
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedScale(
+                  scale: selected ? 1.06 : 1,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(tab.icon, size: 22, color: ink),
+                ),
+                const SizedBox(height: 3),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1),
+                  child: Text(
+                    tab.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 10.5,
+                      height: 1.08,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

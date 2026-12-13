@@ -128,6 +128,7 @@ class ApiClient {
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
+      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/pdf)$').hasMatch(route)
       ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
       ||RegExp(r'^/downloads/[1-9][0-9]*(/pdf)?$').hasMatch(route);
@@ -159,17 +160,33 @@ class ApiClient {
     if (response.statusCode != 200 || response.bodyBytes.length > 1000000) {
       throw const ApiException('Status updates could not load.');
     }
-    return decodeWebsiteStatuses(utf8.decode(response.bodyBytes), source);
+    return decodeWebsiteStatuses(utf8.decode(response.bodyBytes), source, now: DateTime.now());
   }
 
-  Future<Map<String, dynamic>> getJson(String path) async {
+  Future<Map<String, dynamic>> getJson(String path) => _readJson(path);
+
+  Future<Map<String, dynamic>> getSearchJson(String path, Future<void> abort) =>
+      _readJson(path, abort: abort);
+
+  Future<Map<String, dynamic>> _readJson(String path, {Future<void>? abort}) async {
+    Future<http.Response> request(Duration limit) async {
+      final uri = _uri(path);
+      final headers = await _headers(path);
+      if (abort == null) return _client.get(uri, headers: headers).timeout(limit);
+      final req = http.AbortableRequest('GET', uri, abortTrigger: abort)
+        ..followRedirects = false
+        ..headers.addAll(headers);
+      return _client.send(req).then(http.Response.fromStream).timeout(limit);
+    }
+
     final generation=_sessionGeneration;
-    var response = await _client
-        .get(_uri(path), headers: await _headers(path))
-        .timeout(const Duration(seconds: 12));
+    var response = await request(const Duration(seconds: 12));
     if (response.statusCode == 401 && _central(path) && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
-      response = await _client.get(_uri(path), headers: await _headers(path)).timeout(const Duration(seconds: 20));
+      response = await request(const Duration(seconds: 20));
+    }
+    if (abort != null && generation != _sessionGeneration) {
+      throw const ApiException('Your session changed. Open this page again.',code:'SESSION_CHANGED');
     }
     final result = _decode(response);
     final post = path.startsWith('/posts/');
@@ -302,10 +319,13 @@ class ApiClient {
     _decode(response);
   }
 
+  static bool isPrivatePdfPath(String path) =>
+      RegExp(r'^/(downloads/[1-9][0-9]*|premium-papers/[1-9][0-9]{0,9})/pdf$').hasMatch(path);
+
   Future<Uint8List> getPdf(String path) async {
     final base=Uri.parse(AppConfig.apiBaseUrl);
     final uri=path.startsWith('https://')?Uri.parse(path):_uri(path);
-    final privatePdf=_central(path)&&RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(Uri.parse(path).path);
+    final privatePdf=_central(path)&&isPrivatePdfPath(Uri.parse(path).path);
     final archivePdf=publicArchiveDocument(uri,base.origin)!=null&&
       uri.pathSegments.last.toLowerCase().endsWith('.pdf');
     if(uri.origin!=base.origin||uri.userInfo.isNotEmpty||
@@ -400,7 +420,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.15',
+      'X-App-Version': '0.10.16',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

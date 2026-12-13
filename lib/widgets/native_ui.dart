@@ -15,9 +15,28 @@ Map<String,dynamic> unpack(Map<String,dynamic> r)=>Map<String,dynamic>.from(r['d
 List<Map<String,dynamic>> records(dynamic x)=>(x as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
 Future<T?> pushNu<T>(BuildContext context,Widget page){
  final navigator=Navigator.of(context);
- if(GreenGlass.of(context)!=null)return navigator.push<T>(MaterialPageRoute(builder:(_)=>page));
+ if(GreenGlass.of(context)!=null){
+  final reduced=MediaQuery.disableAnimationsOf(context);
+  if(reduced||Theme.of(context).platform==TargetPlatform.android){
+   return navigator.push<T>(_NuPageRoute(builder:(_)=>page,reduced:reduced));
+  }
+  return navigator.push<T>(MaterialPageRoute(builder:(_)=>page));
+ }
  final themes=InheritedTheme.capture(from:context,to:navigator.context);
  return navigator.push<T>(MaterialPageRoute(builder:(_)=>themes.wrap(page)));
+}
+class _NuPageRoute<T> extends MaterialPageRoute<T> {
+ _NuPageRoute({required super.builder,required this.reduced});
+ final bool reduced;
+ @override Duration get transitionDuration=>reduced?Duration.zero:const Duration(milliseconds:220);
+ @override Duration get reverseTransitionDuration=>reduced?Duration.zero:const Duration(milliseconds:180);
+
+ @override Widget buildTransitions(BuildContext context,Animation<double> animation,Animation<double> secondary,Widget child){
+  if(reduced)return child;
+  final progress=animation.drive(CurveTween(curve:Curves.easeOutCubic));
+  return FadeTransition(opacity:progress,child:SlideTransition(
+   position:progress.drive(Tween(begin:const Offset(0,.025),end:Offset.zero)),child:child));
+ }
 }
 void nuMessage(BuildContext context,Object message)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$message')));
 class BrandLogo extends StatelessWidget {

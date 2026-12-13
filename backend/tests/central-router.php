@@ -11,6 +11,7 @@ $pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_profile_photos');
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_editorial_posts');
 $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/companion.sql'));
+$pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_REMOVE(features_json,'$.premium_papers_browse') WHERE id=1");
 $root=sys_get_temp_dir().'/nu-central-router-'.bin2hex(random_bytes(8));
 mkdir($root.'/api/central',0700,true);
 mkdir($root.'/includes',0700,true);
@@ -20,7 +21,7 @@ foreach(['workspace','account-settings','profile-photo'] as $module){
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
 mkdir($root.'/nu-mobile/academic',0700,true);
-foreach (['academic/course-code.php','academic/classification.php','content.php','editorial.php'] as $file) {
+foreach (['academic/course-code.php','academic/classification.php','content.php','editorial.php','premium-papers.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
 require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
@@ -57,14 +58,14 @@ if(!is_resource($process))throw new RuntimeException('HTTP test server did not s
 fclose($pipes[0]);
 $checks=0;
 function check(bool $ok,string $message): void {global $checks;if(!$ok)throw new RuntimeException($message);$checks++;echo "PASS: $message\n";}
-function request(string $route,string $method='GET',array|string|null $body=null,bool $bearer=true,bool $cookie=false,string $media='application/json',string $identity='a',?string $etag=null): array {
+function request(string $route,string $method='GET',array|string|null $body=null,bool $bearer=true,bool $cookie=false,string $media='application/json',string $identity='a',?string $etag=null,array $query=[]): array {
     global $address;
     $headers=['Content-Type: '.$media,'Connection: close'];
     if($etag!==null)$headers[]='If-None-Match: '.$etag;
     if($bearer)$headers[]='Authorization: Bearer '.str_repeat($identity,64);
     if($cookie)$headers[]='Cookie: nu_fixture_session='.str_repeat('a',64);
     $context=stream_context_create(['http'=>['method'=>$method,'header'=>implode("\r\n",$headers),'content'=>is_array($body)?json_encode($body):($body??''),'ignore_errors'=>true,'timeout'=>5]]);
-    $response=file_get_contents('http://'.$address.'/api/central/index.php?route='.rawurlencode($route),false,$context);
+    $response=file_get_contents('http://'.$address.'/api/central/index.php?'.http_build_query(['route'=>$route]+$query),false,$context);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
     $status=(int)($match[1]??0);
     $json=array_filter($http_response_header,static fn($h)=>stripos($h,'Content-Type: application/json')===0);
@@ -193,6 +194,54 @@ try{
     [$status]=request('/profile/photo');
     check($status===404&&(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_profile_photos')->fetchColumn()===0,
         'An account can remove its own photo');
+
+    [$status,$data]=request('/premium-papers/catalog');
+    check($status===200&&$data['data']['enabled']===false&&$data['data']['items']===[],'Premium paper browsing starts disabled');
+    [$status]=request('/premium-papers/catalog','GET',null,false,true);
+    check($status===401,'A website cookie cannot open the mobile Premium Papers route');
+    $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_SET(features_json,'$.premium_papers_browse',CAST('true' AS JSON)) WHERE id=1");
+    [$status,$data]=request('/premium-papers/catalog');
+    check($status===503&&$data['error']['code']==='PAPERS_UNAVAILABLE','Missing website paper service fails gracefully');
+    foreach (['nu_account_wallet_links','nu_ppq_courses','nu_ppq_papers','nu_ppq_purchases','nu_ppq_delivery'] as $table) {
+        $pdo->exec("DROP TABLE IF EXISTS $table");
+    }
+    $pdo->exec('CREATE TABLE nu_account_wallet_links(account_id INT PRIMARY KEY, wallet_user_id INT NOT NULL);
+        CREATE TABLE nu_ppq_courses(semester CHAR(6), course_code VARCHAR(12), title VARCHAR(80), eligible BOOL);
+        CREATE TABLE nu_ppq_papers(id INT PRIMARY KEY, semester CHAR(6), course_code VARCHAR(12),
+            price_minor INT, page_count INT, question_count INT, active BOOL);
+        CREATE TABLE nu_ppq_purchases(paper_id INT, wallet_user_id INT, created_at DATETIME);
+        CREATE TABLE nu_ppq_delivery(paper_id INT, wallet_user_id INT, private_file VARCHAR(100))');
+    $pdo->exec("INSERT INTO nu_account_wallet_links VALUES (1,101),(2,102);
+        INSERT INTO nu_ppq_courses VALUES ('2026_2','ACC311','Accounting',1),('2026_2','ACC318','Taxation',1),('2026_1','BIO411','Biology',1);
+        INSERT INTO nu_ppq_papers VALUES (11,'2026_2','ACC311',20000,2,4,1),(12,'2026_2','ACC318',21000,3,5,0),(13,'2026_1','BIO411',20000,2,3,1);
+        INSERT INTO nu_ppq_purchases VALUES (11,101,UTC_TIMESTAMP());
+        INSERT INTO nu_ppq_delivery VALUES (11,101,'/private/test.pdf')");
+    file_put_contents($root.'/includes/premium-pq-core.php', <<<'PHP'
+<?php
+function ppq_db(): PDO {return nu_auth_pdo();}
+function ppq_delivery(PDO $pdo,int $uid,int $id): array {
+    if($uid!==101||$id!==11)throw new LogicException('Foreign entitlement reached website delivery');
+    return ['fixture'=>true];
+}
+function ppq_download(array $row): never {
+    header('Content-Type: application/pdf');
+    echo '%PDF-fixture';
+    exit;
+}
+PHP);
+    [$status,$data]=request('/premium-papers/catalog',query:['q'=>'account']);
+    $items=$data['data']['items']??[];
+    check($status===200&&array_column($items,'id')===[11]
+        &&$items[0]['price_kobo']===20000&&$items[0]['protected_ready']===true,
+        'Catalogue searches published papers and uses the canonical price and delivery state');
+    [$status,$data]=request('/premium-papers/purchases',identity:'b');
+    check($status===200&&$data['data']['items']===[],'Another account cannot list the purchased paper');
+    [$status]=request('/premium-papers/11/pdf',identity:'b');
+    check($status===404,'Another account cannot download a protected paper');
+    [$status,$data]=request('/premium-papers/11/pdf');
+    check($status===200&&$data==='%PDF-fixture','The buyer receives the website’s protected delivery');
+    [$status]=request('/premium-papers/purchases','POST',['paper_ids'=>[11]]);
+    check($status===405,'The browse adapter cannot accept payment or create an entitlement');
     echo "$checks central router checks passed.\n";
 }finally{
     proc_terminate($process);proc_close($process);

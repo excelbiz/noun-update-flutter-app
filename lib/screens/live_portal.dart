@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
 import '../core/appearance.dart';
+import '../core/study_activity.dart';
 import '../core/archive_catalogue.dart';
 import '../core/notification_service.dart';
 import '../core/notification_destination.dart';
@@ -50,6 +51,9 @@ import 'student_workspace.dart';
 import 'published_article.dart';
 import 'scholar_study.dart';
 import 'basic_reminders.dart';
+import 'study_roadmap.dart';
+import 'study_today.dart';
+import 'premium_papers.dart';
 
 export 'published_article.dart' show ArticlePage;
 
@@ -103,6 +107,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  late final PublishedUpdates _published;
  Future<List<WebsiteStatus>>? _statusFeed;
  int _dashboardQuoteRefresh=0;
+ int _studyRevision=0;
  Future<void> _refreshStatusUpdates({bool rebuild=true}) async {
   if(widget.preview)return;
   final next=api.getWebsiteStatuses();
@@ -209,7 +214,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    _startNotificationPoll();
    _refreshNotifications();
    unawaited(_refreshStatusUpdates());
-   setState(()=>_dashboardQuoteRefresh++);
+   setState((){_dashboardQuoteRefresh++;_studyRevision++;});
    if(profile!=null)_loadAccount();
   }else{
    _notificationPoll?.cancel();
@@ -375,7 +380,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.info=>NativeInformation(api:api,id:id,title:title),
    _=>NativeUnavailable(title),
   };
-  pushNu(context,page).then((_)async{if(!mounted)return;await _loadAccount();await _refreshTimetable();});
+  pushNu(context,page).then((_)async{if(!mounted)return;setState(()=>_studyRevision++);await _loadAccount();await _refreshTimetable();});
  }
  NativeTmaSolver _tmaSolver([String code=''])=>NativeTmaSolver(
   api:api,signedIn:profile!=null,course:code,onSignIn:_signInForStudy,
@@ -449,6 +454,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     (Icons.menu_book_outlined,'My Courses',_courses),
     (Icons.account_balance_wallet_outlined,'Wallet & transactions',_openWallet),
     (Icons.campaign_outlined,'NOUN News and Updates',()=>_service({'id':'news','label':'News'})),
+    (Icons.groups_outlined,'Student Community',()=>_dashboardAction('community')),
+    (Icons.upcoming_outlined,'Coming Soon',()=>_dashboardAction('coming-soon')),
     (Icons.tune_rounded,'App Settings',()=>pushNu(context,AppearanceSettings(api:api))),
    ])GlassRow(icon:row.$1,title:row.$2,compact:true,onTap:(){Navigator.pop(context);row.$3();}),
    if(profile==null)GlassAction(label:'Sign in',onPressed:(){Navigator.pop(context);_login();}),
@@ -531,14 +538,23 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   switch(id){
    case 'scholar-ai':setState(()=>tab=6);
    case 'academic-calendar-tab':setState(()=>tab=7);
+   case 'premium-papers':pushNu(context,PremiumPapers(api:api,signedIn:profile!=null,onSignIn:_signInForStudy));
+   case 'study-rewards':pushNu(context,StudyRewards(activity:StudyActivity.read(workspace.scope)));
+   case 'community':pushNu(context,const PlannedStudyPage(tool:PlannedStudyTool.community));
+   case 'coming-soon':pushNu(context,const StudyRoadmap());
    default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
   }
+ }
+ Future<void> _openStudyCourse(String code)async{
+  if(!workspace.courses.contains(code))return;
+  await pushNu(context,SavedMaterialPage(api:api,code:code,userId:profile?['id']?.toString()));
+  if(mounted)setState(()=>_studyRevision++);
  }
  Widget _dashboardStatus(){
   Widget shortcut(VoidCallback onTap,bool unread)=>DashboardShortcut(
    label:'Status Views',icon:Icons.donut_large_rounded,unread:unread,onTap:onTap,
   );
-  void openStatus()=>pushNu(context,StatusFeedPage(api:api,initial:_statusFeed));
+  void openStatus()=>pushNu(context,StatusFeedPage(api:api,initial:widget.preview?_statusFeed:null));
   final feed=_statusFeed;
   return feed==null?shortcut(openStatus,false):StatusUpdates(
    feed:feed,refresh:()=>unawaited(_refreshStatusUpdates()),
@@ -554,7 +570,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  ));
  Future<void> _refreshDashboard() async {
   final calendar=_loadDashboardCalendar();
-  setState((){_dashboardCalendar=calendar;_dashboardQuoteRefresh++;});
+  setState((){_dashboardCalendar=calendar;_dashboardQuoteRefresh++;_studyRevision++;});
   await Future.wait([
    _published.refresh(),_loadAccount(),_refreshStatusUpdates(),
    calendar.then<void>((_) {},onError:(Object _,StackTrace __) {}),
@@ -576,6 +592,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    ],
   )),
   statusShortcut:_dashboardStatus(),
+  studyToday:StudyToday(api:api,scope:workspace.scope,courses:List<String>.from(workspace.courses),
+    nextExamCode:dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull?.courseCode,
+    revision:_studyRevision,onOpen:_openStudyCourse),
   quoteDashboard:MotivationCard(api:api,preview:widget.preview,dashboard:true,
     refreshRevision:_dashboardQuoteRefresh),
   greeting:_dashboardGreeting,studentDetails:_dashboardStudentDetails,
@@ -677,6 +696,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     const NuTitle('Your collection'),
     GlassRow(icon:Icons.bookmark_border,title:'Saved resources',onTap:_saved),
     GlassRow(icon:Icons.download_outlined,title:'Downloads',onTap:()=>pushNu(context,NativeDownloads(api:api))),
+    GlassRow(icon:Icons.upcoming_outlined,title:'Coming Soon',subtitle:'Community, lectures, voice reader and more',
+      onTap:()=>_dashboardAction('coming-soon')),
     MotivationCard(api:api,preview:widget.preview),
   ]);
   if(_tech)return _techResources(_studyServices,true);
@@ -744,7 +765,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    NuTitle('My tools & purchases'),NuPanel(padding:0,child:Column(children:[for(final t in [('course-summary','Smart Course Summary','Understand your course, unit by unit'),('exam-summary','Exam Summary','Focused resources for revision'),('study-hub','Study Hub','Your materials, notes and progress')])ListTile(leading:GlossIcon(serviceIcon(t.$1),color:serviceColour(t.$1),size:38),title:Text(t.$2,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800)),subtitle:Text(t.$3,style:const TextStyle(fontSize:10)),trailing:const Icon(Icons.chevron_right,size:18),onTap:()=>_service({'id':t.$1,'label':t.$2}))])),
    if(pendingReference!=null)NuPanel(child:Column(children:[const Text('A payment is awaiting confirmation.'),SelectableText(pendingReference!,style:const TextStyle(fontSize:11)),TextButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Recheck payment'))])),
    NuTitle('My account'),NuPanel(padding:0,child:Column(children:[ListTile(leading:Icon(Icons.description_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('My Exam Summaries'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,OrdersPage(api:api))),ListTile(leading:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary),title:const Text('Profile details'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount())),if(PremiumService.instance.isPremium)ListTile(leading:Icon(Icons.auto_awesome_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('Profile style'),subtitle:const Text('Premium frame and profile appearance'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,ProfileCosmeticsPage(api:api,name:'${profile!['name']}')).then((_)=>setState((){})))])),
-   OutlinedButton(onPressed:busy?null:()=>_run(()async{final revoked=await api.signOut();PremiumService.instance.clear();if(mounted)setState((){profile=null;wallet=null;walletFundingAvailable=false;pendingReference=null;accountError=null;});if(mounted)_published.setUser(null);await _workspace('guest');if(!revoked&&mounted)nuMessage(context,'Signed out on this device. The server could not confirm session revocation.');}),child:const Text('Sign out')),
+   OutlinedButton(onPressed:busy?null:()=>_run(_glassSignOut),child:const Text('Sign out')),
   ],const NuTitle('Library & membership'),NuPanel(padding:0,child:Column(children:[_row('Saved items','Your reading list',Icons.bookmark_border,_saved),_row('Downloads','Manage offline resources',Icons.download_outlined,()=>pushNu(context,NativeDownloads(api:api))),_row('Premium','Membership and benefits',Icons.workspace_premium_outlined,()=>pushNu(context,PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount)))])),if(profile!=null)NuPanel(padding:0,child:_row('Birthday','Let NOUN Update celebrate with you',Icons.cake_outlined,()=>pushNu(context,BirthdaySettings(api:api)).then((_){if(mounted)setState((){});}))),NuPanel(padding:0,child:_row('Saved Motivation','Your favourite quotes',Icons.favorite_border,()=>pushNu(context,SavedMotivation(api:api)))),const NuTitle('Preferences'),NuPanel(padding:0,child:ListTile(leading:const Icon(Icons.tune_rounded),title:const Text('Appearance & settings'),subtitle:const Text('Reading font, display mode and connection'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,AppearanceSettings(api:api)))),NuPanel(padding:0,child:Column(children:[_row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),_row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Website passwords and payment keys are never stored in the app. Sign out from Profile to end your session.'))))))])),const NuTitle('Help & support'),const NuPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
   if(_glass)NuPanel(padding:0,child:Column(children:[
    _row('About NOUN Update','Who we are',Icons.info_outline,()=>_service({'id':'about','label':'About NOUN Update'})),
@@ -753,7 +774,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   ])),
  ]);
  Future<void> _glassSignOut()async{
+  final scope=profile?['id']?.toString()??workspace.scope;
   final revoked=await api.signOut();
+  if(scope!='guest')await StudyActivity.clear(scope);
   PremiumService.instance.clear();
   if(!mounted)return;
   unawaited(photos.sync(null,null));
@@ -833,7 +856,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     _row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),
     _row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Sign out from Profile to end your session.')))))),
    ])),
-   if(profile!=null)...[const SizedBox(height:16),OutlinedButton(onPressed:busy?null:()=>_run(()async{final revoked=await api.signOut();PremiumService.instance.clear();if(mounted)setState((){profile=null;wallet=null;walletFundingAvailable=false;pendingReference=null;accountError=null;});if(mounted)_published.setUser(null);await _workspace('guest');if(!revoked&&mounted)nuMessage(context,'Signed out on this device. The server could not confirm session revocation.');}),child:const Text('Sign out'))],
+   if(profile!=null)...[const SizedBox(height:16),OutlinedButton(onPressed:busy?null:()=>_run(_glassSignOut),child:const Text('Sign out'))],
    const EditorialHeading('Help & support'),const EditorialPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
   ]);
  }

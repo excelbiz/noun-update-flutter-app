@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -64,5 +65,27 @@ void main() {
     }
     expect(requests[0].url.queryParameters['page'],'2');
     expect(requests[3].url.queryParameters['action'],'check_access');
+  });
+  test('paper search and protected copies stay on the authenticated router', () async {
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token':'central-token'});
+    final requests=<http.Request>[];
+    final api=ApiClient(client:MockClient((request) async {
+      requests.add(request);
+      if(request.url.queryParameters['route']=='/premium-papers/11/pdf'){
+        return http.Response('%PDF-1.4',200,headers:{'Content-Type':'application/pdf'});
+      }
+      return http.Response(jsonEncode({'data':{'enabled':true,'items':[]}}),200);
+    }));
+    final abort = Completer<void>();
+    final response = await api.getSearchJson('/premium-papers/catalog?q=ACC311',abort.future);
+    expect(response['data']['enabled'],isTrue);
+    expect(requests.single.url.queryParameters['q'],'ACC311');
+    expect(await api.getPdf('/premium-papers/11/pdf'),utf8.encode('%PDF-1.4'));
+    for (final request in requests) {
+      expect(request.url.path,'/api/central/index.php');
+      expect(request.method,'GET');
+      expect(request.followRedirects,isFalse);
+      expect(request.headers['Authorization'],'Bearer central-token');
+    }
   });
 }

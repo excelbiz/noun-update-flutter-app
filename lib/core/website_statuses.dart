@@ -13,6 +13,9 @@ class WebsiteStatus {
     required this.postedAt,
     required this.kind,
     this.media,
+    this.isPoster = false,
+    this.link,
+    this.expiresAt,
   });
 
   final String id;
@@ -21,18 +24,57 @@ class WebsiteStatus {
   final String postedAt;
   final StatusMedia kind;
   final Uri? media;
+  final bool isPoster;
+  final Uri? link;
+  final DateTime? expiresAt;
 
   String get seenKey => '$id|$postedAt';
+
+  bool activeAt(DateTime now) {
+    final posted = _statusDate(postedAt);
+    return (expiresAt == null || now.isBefore(expiresAt!)) &&
+        (posted == null || now.isBefore(posted.add(const Duration(hours: 24))));
+  }
+
+  Duration get readingTime {
+    final words = caption.trim().split(RegExp(r'\s+')).length;
+    final seconds = switch (kind) {
+      StatusMedia.image when isPoster => (20 + words ~/ 3).clamp(20, 30),
+      StatusMedia.image => (10 + words ~/ 3).clamp(10, 15),
+      _ => (15 + words ~/ 3).clamp(15, 30),
+    };
+    return Duration(seconds: seconds);
+  }
 }
 
-List<WebsiteStatus> decodeWebsiteStatuses(String body, Uri source) {
+DateTime? _statusDate(String text) {
+  final value = DateTime.tryParse(text);
+  if (value == null || value.isUtc) return value;
+  // Website timestamps without an offset use Nigerian local time.
+  return DateTime.utc(
+    value.year,
+    value.month,
+    value.day,
+    value.hour,
+    value.minute,
+    value.second,
+  ).subtract(const Duration(hours: 1));
+}
+
+List<WebsiteStatus> decodeWebsiteStatuses(
+  String body,
+  Uri source, {
+  DateTime? now,
+}) {
   final decoded = jsonDecode(body);
   final items = decoded is Map ? decoded['statuses'] : decoded;
   if (items is! List) throw const FormatException('Invalid status feed.');
   final statuses = <String, WebsiteStatus>{};
   for (final row in items.whereType<Map>()) {
     final item = _status(row, source);
-    if (item != null) statuses.putIfAbsent(item.seenKey, () => item);
+    if (item != null && (now == null || item.activeAt(now))) {
+      statuses.putIfAbsent(item.seenKey, () => item);
+    }
     if (statuses.length >= 60) break;
   }
   return statuses.values.toList(growable: false);
@@ -51,12 +93,18 @@ WebsiteStatus? _status(Map row, Uri source) {
   final path = _value([row['file_path'], row['path'], row['src']]);
   final media =
       _media(_value([row['full_path']]), source) ?? _media(path, source);
-  final kind = _mediaKind(
-    _value([row['file_type'], row['type']]).toLowerCase(),
-    media,
-  );
+  final type = _value([row['file_type'], row['type']]).toLowerCase();
+  final poster =
+      row['is_poster'] == true || type == 'poster' || type == 'flyer';
+  final kind = _mediaKind(poster ? 'image' : type, media);
   if (kind == StatusMedia.text && text.isEmpty && title.isEmpty) return null;
   final id = _value([row['id']]);
+  final base = source.resolve('/');
+  final link =
+      contentLink(_value([row['link_url'], row['link']]), relativeTo: base) ??
+      articleRuns({
+        'text': text,
+      }, base).map((run) => run.url).nonNulls.firstOrNull;
   return WebsiteStatus(
     id: id.isNotEmpty ? id : media?.toString() ?? '$title|$text',
     title: title.isNotEmpty ? title : 'NOUN Update',
@@ -64,6 +112,9 @@ WebsiteStatus? _status(Map row, Uri source) {
     postedAt: postedAt,
     kind: kind,
     media: kind == StatusMedia.text ? null : media,
+    isPoster: poster,
+    link: link,
+    expiresAt: _statusDate(_value([row['expires_at'], row['expires']])),
   );
 }
 

@@ -334,6 +334,7 @@ class AcademicDashboard extends StatelessWidget {
     this.timetableLoading = false,
     this.timetableUnavailable = false,
     this.notice,
+    this.studyToday,
   });
 
   final Widget avatar, statusShortcut, quoteDashboard;
@@ -349,7 +350,7 @@ class AcademicDashboard extends StatelessWidget {
   final VoidCallback onReminders;
   final double bottomInset;
   final bool timetableLoading, timetableUnavailable;
-  final Widget? notice;
+  final Widget? notice, studyToday;
 
   @override
   Widget build(BuildContext context) {
@@ -510,8 +511,48 @@ class AcademicDashboard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (studyToday != null) studyToday!,
               const SizedBox(height: 8),
               DashboardTools(onOpen: onOpen),
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final tool in [
+                    (
+                      'Premium Papers',
+                      'premium-papers',
+                      Icons.description_outlined,
+                    ),
+                    ('Rewards', 'study-rewards', Icons.redeem_outlined),
+                  ]) ...[
+                    if (tool.$2 == 'study-rewards') const SizedBox(width: 7),
+                    Expanded(
+                      child: GlassSurface(
+                        onTap: () => onOpen(tool.$2),
+                        padding: const EdgeInsets.all(9),
+                        child: Row(
+                          children: [
+                            Icon(
+                              tool.$3,
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                tool.$1,
+                                style: theme.textTheme.labelLarge,
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right_rounded, size: 17),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
               const SizedBox(height: 5),
               _SectionHeading(
                 title: 'Upcoming Exams',

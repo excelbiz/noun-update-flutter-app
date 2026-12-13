@@ -68,6 +68,42 @@ void main() {
     expect(decodeWebsiteStatuses('{"statuses":[]}', site), isEmpty);
   });
 
+  test(
+    'status duration follows content and expired updates stay out of the feed',
+    () {
+      final statuses = decodeWebsiteStatuses(
+        jsonEncode([
+          {
+            'id': 1,
+            'caption': 'A short text post',
+            'created_at': '2026-12-12 13:00:00',
+          },
+          {
+            'id': 2,
+            'file_type': 'poster',
+            'src': 'poster.png',
+            'created_at': '2026-12-13 11:00:00',
+          },
+          {
+            'id': 3,
+            'caption': List.filled(72, 'word').join(' '),
+            'link_url': '/news/',
+          },
+          {'id': 4, 'file_type': 'image', 'src': 'photo.jpg'},
+        ]),
+        Uri.parse('https://nounupdate.com/fetch_statuses.php'),
+        now: DateTime.utc(2026, 12, 13, 12),
+      );
+      expect(statuses.map((status) => status.id), ['2', '3', '4']);
+      expect(statuses.map((status) => status.readingTime.inSeconds), [
+        20,
+        30,
+        10,
+      ]);
+      expect(statuses[1].link.toString(), 'https://nounupdate.com/news/');
+    },
+  );
+
   testWidgets(
     'text statuses advance only while playing and update viewed rings',
     (tester) async {
@@ -108,6 +144,8 @@ void main() {
       await tester.tap(find.byTooltip('Play status'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 10));
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
       await tester.pump();
       expect(find.text('2 / 2'), findsOneWidget);
       await tester.tap(find.byTooltip('Previous status'));
@@ -123,4 +161,50 @@ void main() {
       );
     },
   );
+
+  testWidgets('holding an update pauses the timer and swiping down closes it', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              child: const Text('View status'),
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => StatusViewer(
+                    items: const [
+                      WebsiteStatus(
+                        id: '1',
+                        title: 'NOUN Update',
+                        caption: 'Revision starts here',
+                        postedAt: '',
+                        kind: StatusMedia.text,
+                      ),
+                    ],
+                    start: 0,
+                    onView: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('View status'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final content = find.text('Revision starts here');
+    final touch = await tester.startGesture(tester.getCenter(content));
+    await tester.pump(const Duration(seconds: 19));
+    expect(content, findsOneWidget);
+    await touch.cancel();
+    await tester.drag(content, const Offset(0, 180));
+    await tester.pumpAndSettle();
+    expect(find.byType(StatusViewer), findsNothing);
+  });
 }

@@ -106,6 +106,11 @@ try {
     header_remove('Set-Cookie');
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
+    if (preg_match('#^/premium-papers/(?:catalog|purchases|[1-9][0-9]{0,9}/pdf)$#D', $route)) {
+        if ($method !== 'GET') failure(405, 'METHOD_NOT_ALLOWED', 'This route only reads Premium Papers.');
+        require_once $root.'/nu-mobile/premium-papers.php';
+        nu_mobile_premium_papers($pdo, $accountId, $route, $root);
+    }
     if ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper)) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/workspace/service.php';

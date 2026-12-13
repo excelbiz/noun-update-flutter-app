@@ -20,15 +20,43 @@ class GlassSurface extends StatelessWidget {
     final dashboardStyle=GreenGlass.of(context)!=null;
     final b=Color.lerp(a,tone??s.surfaceContainer,dashboardStyle ? .73 : (highlight ? .52 : .56))!;
     final border=highlight?Color.lerp(s.outlineVariant,s.primary,.25)!:s.outlineVariant;
-    return DecoratedBox(decoration:BoxDecoration(borderRadius:curve,
+    final decoration=BoxDecoration(borderRadius:curve,
       gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[a,b]),
       border:Border.all(color:dashboardStyle?border.withValues(alpha:dark ? .74 : .58):border,width:.8),
       boxShadow:[
         BoxShadow(color:Color(dark?0x58001109:0x100f3222),blurRadius:6,offset:const Offset(0,2)),
         if(!dark)const BoxShadow(color:Color(0xc4ffffff),blurRadius:1,offset:Offset(0,-1)),
-      ]),
-      child:Material(type:MaterialType.transparency,borderRadius:curve,
-        child:InkWell(onTap:onTap,borderRadius:curve,child:Padding(padding:padding,child:child))));
+      ]);
+    final content=Padding(padding:padding,child:child);
+    if(onTap==null)return DecoratedBox(decoration:decoration,
+      child:Material(type:MaterialType.transparency,borderRadius:curve,child:content));
+    return _GlassPress(decoration:decoration,radius:curve,onTap:onTap!,child:content);
+  }
+}
+
+class _GlassPress extends StatefulWidget {
+  const _GlassPress({required this.decoration,required this.radius,required this.onTap,required this.child});
+  final BoxDecoration decoration;
+  final BorderRadius radius;
+  final VoidCallback onTap;
+  final Widget child;
+  @override State<_GlassPress> createState()=>_GlassPressState();
+}
+class _GlassPressState extends State<_GlassPress> {
+  bool _pressed=false;
+  @override Widget build(BuildContext context) {
+    final reduce=MediaQuery.disableAnimationsOf(context);
+    return AnimatedScale(
+      scale: _pressed && !reduce ? .986 : 1,
+      duration:reduce?Duration.zero:const Duration(milliseconds:120),
+      curve:Curves.easeOutCubic,
+      child:DecoratedBox(decoration:widget.decoration,child:Material(
+        type:MaterialType.transparency,borderRadius:widget.radius,
+        child:InkWell(borderRadius:widget.radius,onTap:widget.onTap,
+          onHighlightChanged:reduce?null:(pressed)=>setState(()=>_pressed=pressed),
+          child:widget.child),
+      )),
+    );
   }
 }
 
