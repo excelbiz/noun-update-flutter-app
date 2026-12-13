@@ -89,10 +89,12 @@ file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
     ['published'=>false,'course_code'=>'GST101','filename'=>'draft.pdf','title'=>'Draft'],
 ]],JSON_THROW_ON_ERROR));
 $config=static fn(string $db)=>['host'=>'127.0.0.1','name'=>$db,'user'=>'root','pass'=>'test-only-password'];
+$python=getenv('NU_TEST_PYTHON')?:'/usr/bin/python3';
 file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export([
     'content_db'=>$config($contentName),'summary_db'=>$config($contentName),'mock_db'=>$config('nu_mobile_mock_test'),
     'academic_classification_enabled'=>true,'academic_timetable_semester'=>'2026_2',
     'exam_summary_local_files'=>[5=>'file_storage/published.pdf'],'wallet_db'=>$config('nu_unconfigured_legacy_test'),'past_questions_file'=>$temp.'/papers.json','course_summary_price'=>500,
+    'study_pdf_python'=>$python,
 ],true).';');
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
 <?php
@@ -321,15 +323,11 @@ try{
     check($status===200&&$json['data']['recent'][0]['score']===66,
         'Premium POP analytics reads the same history as the website grader');
 
-    $python=getenv('NU_TEST_PYTHON')?:'/usr/bin/python3';
     $master=str_repeat('a',48);
     mkdir($temp.'/private/masters',0700,true);
     $generator=proc_open([$python,'-c','import fitz, sys; d=fitz.open(); d.new_page(); d.save(sys.argv[1])',
         $temp.'/private/masters/'.$master.'.pdf'],[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$temp.'/server.log','a']],$unused);
     check(is_resource($generator)&&proc_close($generator)===0,'Private catalogue has a real PDF master');
-    $settings=require $root.'/nu-mobile/config.local.php';
-    $settings['study_pdf_python']=$python;
-    file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export($settings,true).';');
     file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
         .var_export($temp.'/private',true).'; }');
     $content->exec("ALTER TABLE files ADD storage_type VARCHAR(20) NULL, ADD security_level INT NULL");

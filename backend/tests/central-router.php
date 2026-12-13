@@ -85,7 +85,10 @@ putenv('NU_MOBILE_ADMIN_ACCOUNT_IDS');
 // Emulate the deployed validation failure without installing wallet tables.
 file_put_contents($root.'/includes/central-wallet-bootstrap.php', <<<'PHP'
 <?php
-function nu_cwallet_pdo(): PDO {throw new RuntimeException('Fixture: wallet tables unavailable');}
+function nu_cwallet_pdo(): PDO {
+    if (!is_file(dirname(__DIR__).'/wallet-ready')) throw new RuntimeException('Fixture: wallet tables unavailable');
+    return nu_auth_pdo();
+}
 PHP);
 $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$errstr);
 if(!$socket)throw new RuntimeException($errstr);
@@ -373,7 +376,7 @@ PHP);
     $pdo->exec("CREATE TABLE wallet_payment_intents(id INT AUTO_INCREMENT PRIMARY KEY,intent_reference VARCHAR(100) UNIQUE,
         wallet_user_id INT,provider VARCHAR(20),purpose VARCHAR(20),status VARCHAR(20),currency CHAR(3),
         metadata_json JSON,expires_at DATETIME,credited_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-    file_put_contents($root.'/includes/central-wallet-bootstrap.php','<?php function nu_cwallet_pdo(): PDO { return nu_auth_pdo(); }');
+    touch($root.'/wallet-ready');
     $pdo->exec("CREATE TABLE nutma_answer_requests(id INT PRIMARY KEY,wallet_user_id INT,course_code VARCHAR(20),
         tma CHAR(1),state VARCHAR(20),encrypted_answer TEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
     $tmaAnswer=['answer_text'=>'Fixture TMA answer','answer_label'=>'B','confidence_score'=>91,'material_page'=>12];
