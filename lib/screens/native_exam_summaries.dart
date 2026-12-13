@@ -371,7 +371,7 @@ class _OrderReaderState extends State<_OrderReader> {
         child: FutureBuilder(
           future: order,
           builder: (context, snapshot) {
-            final rows = snapshot.hasData
+            final rows = snapshot.connectionState == ConnectionState.done && snapshot.hasData
                 ? records(snapshot.data!['items'])
                 : <Map<String, dynamic>>[];
             return ListView(

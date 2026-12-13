@@ -909,9 +909,15 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     if(open==true)await openContentLink(Uri.https('nounupdate.com','/wallet.php'));
     return;
   }
-  var provider='${methods.first['code']}';
   final minimum=(config['minimum_kobo'] as int)~/100;
   final maximum=(config['maximum_kobo'] as int)~/100;
+  final prefs=await SharedPreferences.getInstance();
+  if(!mounted||generation!=api.sessionGeneration)return;
+  final slot='nu_fund_${profile!['id']}';
+  final priorAmount=prefs.getInt('${slot}_amount');
+  final priorProvider=prefs.getString('${slot}_provider');
+  if(priorAmount!=null&&priorAmount>=minimum&&priorAmount<=maximum)amount.text='$priorAmount';
+  var provider=methods.any((gateway)=>gateway['code']==priorProvider)?priorProvider!:'${methods.first['code']}';
   final choice=await showDialog<(int,String)>(context:context,builder:(c)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
     title:const Text('Add funds'),content:Column(mainAxisSize:MainAxisSize.min,children:[
       TextField(controller:amount,keyboardType:TextInputType.number,inputFormatters:[FilteringTextInputFormatter.digitsOnly],

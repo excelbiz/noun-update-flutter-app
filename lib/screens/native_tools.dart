@@ -97,6 +97,19 @@ class _NativePdfState extends State<NativePdf>{
    nuMessage(context,'This PDF link could not be opened.');
   }
  }
+ Future<String?> _summaryPassword() async {
+  if(!mounted||pdfSession!=widget.api.sessionGeneration)return null;
+  var matric='';
+  return showDialog<String>(context:context,builder:(dialog)=>AlertDialog(
+    title:const Text('Open protected Exam Summary'),
+    content:TextField(autofocus:true,obscureText:true,autocorrect:false,enableSuggestions:false,
+      decoration:const InputDecoration(labelText:'Matriculation number used at checkout'),
+      onChanged:(value)=>matric=value.trim().toLowerCase(),
+      onSubmitted:(_){if(matric.isNotEmpty)Navigator.pop(dialog,matric);}),
+    actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Cancel')),
+      FilledButton(onPressed:(){if(matric.isNotEmpty)Navigator.pop(dialog,matric);},child:const Text('Open PDF'))],
+  ));
+ }
  Widget _pdfViewer(BuildContext context){
   final scheme=Theme.of(context).colorScheme;
   final params=PdfViewerParams(
@@ -110,10 +123,11 @@ class _NativePdfState extends State<NativePdf>{
    ),
   );
   final path=_documentPath;
+  final examSummary=widget.path.startsWith('/downloads/')||widget.path.startsWith('/exam-summaries/website/');
   return path!=null
    ?PdfViewer.file(path,key:ValueKey(_documentLoad),controller:controller,params:params,initialPageNumber:_initialPage)
    :PdfViewer.data(_documentBytes!,sourceName:widget.path,key:ValueKey(_documentLoad),controller:controller,params:params,
-      initialPageNumber:_initialPage);
+      passwordProvider:examSummary?_summaryPassword:null,initialPageNumber:_initialPage);
  }
  Future<void> save()async{
   if(saving||saved||!canDownload)return;

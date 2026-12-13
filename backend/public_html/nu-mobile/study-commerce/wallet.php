@@ -9,7 +9,7 @@ final class NuStudyWallet
     public function __construct(
         private readonly PDO $db,
         public readonly int $account,
-        private readonly int $walletUser,
+        public readonly int $walletUser,
     ) {}
 
     public function run(string $sql, array $args=[]): PDOStatement
