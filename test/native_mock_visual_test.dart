@@ -52,23 +52,28 @@ final mockResult = <String, dynamic>{
 class FixtureApi extends ApiClient {
   final List<(String, Map<String, dynamic>)> requests = [];
   Map<String, dynamic> start = {...attempt, 'status': 'active'};
+  Map<String, dynamic>? active, resumed;
   bool activated = true;
   Completer<void>? pendingSave;
   @override
-  Future<Map<String, dynamic>> getJson(String path) async => {
-        'data': {
-          'items': [
-            {
-              'id': 1,
-              'code': 'CIT842',
-              'title': 'Research Methods in IT',
-              'units': 2,
-              'available': activated,
-              'access': activated ? 'activated' : 'activation_required',
-            },
-          ],
-        },
-      };
+  Future<Map<String, dynamic>> getJson(String path) async {
+    if (path == '/mock/active') return {'data': {'attempt': active}};
+    if (path.startsWith('/mock/attempt/')) return {'data': resumed};
+    return {
+      'data': {
+        'items': [
+          {
+            'id': 1,
+            'code': 'CIT842',
+            'title': 'Research Methods in IT',
+            'units': 2,
+            'available': activated,
+            'access': activated ? 'activated' : 'activation_required',
+          },
+        ],
+      },
+    };
+  }
   @override
   Future<Map<String, dynamic>> postJson(
     String path,
@@ -240,19 +245,25 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('The server countdown submits when time runs out', (
+  testWidgets('Resuming uses the latest server countdown and submits at zero', (
     tester,
   ) async {
     final api = FixtureApi();
+    api.active = {...api.start, 'server_now': '1000', 'deadline': '1065'};
+    api.resumed = {...api.active!, 'server_now': '1062'};
     await tester.pumpWidget(
       MaterialApp(
         theme: buildGreenGlass(),
-        home: MockQuestions(
+        home: NativeMockSetup(
           api: api,
-          attempt: {...attempt, 'server_now': '1000', 'deadline': '1003'},
+          signedIn: true,
+          onLogin: () async => true,
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Resume your mock exam'));
+    await tester.pumpAndSettle();
     expect(find.text('Time left 00:00:03'), findsOneWidget);
     await tester.tap(find.byTooltip('Question Navigator'));
     await tester.pumpAndSettle();

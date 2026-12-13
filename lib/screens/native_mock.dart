@@ -151,6 +151,21 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
     if (mounted) await _load();
   }
 
+  Future<void> _resume() async {
+    final id = _active?['id'];
+    if (_busy || id is! String) return;
+    setState(() => _busy = true);
+    try {
+      // The setup page may have been open for a while. Use the latest clock.
+      final attempt = unpack(await widget.api.getJson('/mock/attempt/$id'));
+      await _open(attempt);
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _start() async {
     final selected = _course;
     if (_busy || selected == null || selected['available'] != true) return;
@@ -266,7 +281,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                     ? '${_active!['course_code']} · ${_active!['mode'] == 'timed' ? 'Timed mode' : 'Practice mode'}'
                     : '${_active!['course_code']}',
                 highlight: true,
-                onTap: () => _open(_active!),
+                onTap: _busy ? null : _resume,
               ),
             if (_error != null) ...[
               StudyError(
