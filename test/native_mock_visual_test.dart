@@ -219,7 +219,10 @@ void main() {
       ),
     );
     expect(find.text('Time left 00:01:05'), findsOneWidget);
-    final input = find.byType(EditableText);
+    final input = find.descendant(
+      of: find.byType(TextField),
+      matching: find.byType(EditableText),
+    );
     await tester.enterText(input, 'Gr');
     await tester.pump(const Duration(milliseconds: 700));
     expect(api.requests.single.$2, {'index': 0, 'answer': 'Gr'});
