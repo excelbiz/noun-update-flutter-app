@@ -15,6 +15,8 @@ In the existing `nu-mobile/config.local.php`, keep any tested settings and use t
 
 Sign in to Power Space and open [Study setup](https://nounupdate.com/power-space/mobile-study-setup.php). Each exam section shows the database the app uses and any missing mobile tables. Click **Install missing tables** in the affected section. This applies the same SQL supplied for phpMyAdmin and preserves existing exam records. If the PHP database user lacks CREATE access, import the corresponding SQL file in the database shown on the page.
 
+For a direct Mock repair in phpMyAdmin, select the database configured for mobile attempts and import `sql/mock-native.sql`. If you use the same database for the Mock bank and attempts, select the database named in `mock_db` in your existing mobile configuration. The SQL creates the mobile attempt table only when it is missing.
+
 After the page reports exam storage ready, run **Study connections** in the 0.10.18 app. Open **GST101** in Mock Practice Mode and try preparing a written paper for a published POP course.
 
 Run the read-only connectivity check from cPanel Terminal using an available POP course and an Exam Summary catalogue ID. Keep the script outside `public_html`.

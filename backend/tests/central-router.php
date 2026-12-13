@@ -528,6 +528,29 @@ PHP);
     check($status===200&&isset($setupToken[1])&&str_contains($html,'nu_mobile_router_mock_test')
         &&str_contains($html,'nu_mobile_router_pop_test')&&str_contains($html,'nu_mobile_pop_preparation_limits'),
         'Study setup identifies the websites used for Mock attempts and POP grading');
+
+    $legacy=$temp.'/legacy-mobile';
+    foreach (['mock','companion','pop-practice','academic'] as $directory) mkdir($legacy.'/'.$directory,0700,true);
+    foreach (['bootstrap.php','core.php','content.php','config.local.php','study-setup.php','companion/analytics.php',
+        'pop-practice/cache.php','pop-practice/website-engine.php','academic/course-code.php'] as $file) {
+        copy($root.'/nu-mobile/'.$file,$legacy.'/'.$file);
+    }
+    file_put_contents($legacy.'/mock/service.php','<?php final class NuMobileMock {}');
+    $legacyCheck=<<<'PHP'
+require $argv[1].'/bootstrap.php';
+require $argv[1].'/study-setup.php';
+$accounts=new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_router_test','root','test-only-password');
+echo json_encode((new NuMobileStudySetup($argv[1],$accounts,$nuConfig))->check('mock'),JSON_THROW_ON_ERROR);
+PHP;
+    $legacyProcess=proc_open([PHP_BINARY,'-r',$legacyCheck,$legacy],
+        [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file',$log,'a']],$legacyPipes);
+    if (!is_resource($legacyProcess)) throw new RuntimeException('Old Mock compatibility fixture did not start.');
+    $legacyJson=stream_get_contents($legacyPipes[1]);
+    fclose($legacyPipes[1]);
+    check(proc_close($legacyProcess)===0&&json_decode($legacyJson,true)===[
+        'database'=>'nu_mobile_router_mock_test','missing'=>['nu_mobile_mock_runs'],
+    ],'Study setup finds the configured Mock database with older Mock PHP files');
+
     [$status,$result]=request('/mock/status');
     check($status===503&&$result['error']['code']==='MOCK_STORAGE_SETUP'
         &&str_contains($result['error']['message'],'Study setup'),'The app reports missing Mock storage before setup');

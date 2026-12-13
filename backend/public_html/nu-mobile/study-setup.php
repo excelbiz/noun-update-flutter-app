@@ -26,15 +26,39 @@ final class NuMobileStudySetup
 
     public function __construct(private readonly string $root, private readonly PDO $accounts, private readonly array $config) {}
 
-    private function connection(string $feature): PDO|mysqli
+    private function mockConnection(): PDO
     {
-        if ($feature==='mock') {
-            $bank=NuMobileMock::questionBank($this->config);
+        $stage='Connecting to the Mock question bank';
+        try {
+            // This admin page can be uploaded before existing Mock PHP files
+            // have been replaced with their matching versions.
+            $bank=is_callable([NuMobileMock::class,'questionBank'])
+                ? NuMobileMock::questionBank($this->config)
+                : (isset($this->config['mock_db'])
+                    ? nu_connect($this->config['mock_db'])
+                    : NuPremiumAnalytics::mockPdoFromEnvironment());
             if (!$bank) throw new NuFailure(503,'MOCK_BANK_SETUP','Check the mobile Mock question-bank connection.');
+            $stage='Reading the Mock website tables';
             self::query($bank,'SELECT id,name,title,units FROM courses LIMIT 0');
             self::query($bank,'SELECT id,course_id,question_type,options,answer FROM questions LIMIT 0');
-            return NuMobileMock::attemptDatabase($bank,$this->accounts,$this->config);
+            $stage='Selecting the Mock attempt database';
+            if (is_callable([NuMobileMock::class,'attemptDatabase'])) {
+                return NuMobileMock::attemptDatabase($bank,$this->accounts,$this->config);
+            }
+            $override=$this->config['mock_attempt_db']??null;
+            if ($override!==null && $override!=($this->config['mock_db']??null)) return nu_connect($override);
+            $check="SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='nu_mobile_mock_runs'";
+            if (!$bank->query($check)->fetchColumn() && $this->accounts->query($check)->fetchColumn()) return $this->accounts;
+            return $bank;
+        } catch (Throwable $error) {
+            error_log('[MOBILE STUDY SETUP] '.$stage.' failed ('.get_class($error).' '.self::driverCode($error).').');
+            throw new NuFailure(503,'MOCK_SETUP_FAILED',$stage.' failed. '.self::message($error));
         }
+    }
+
+    private function connection(string $feature): PDO|mysqli
+    {
+        if ($feature==='mock') return $this->mockConnection();
         if ($feature==='pop') {
             $db=NuWebsitePopBank::connect($this->root)->connection();
             self::query($db,'SELECT course_code,title,units FROM extracted_texts LIMIT 0');
@@ -63,11 +87,16 @@ final class NuMobileStudySetup
     public static function message(Throwable $error): string
     {
         if ($error instanceof NuFailure) return $error->getMessage();
-        return match(self::driverCode($error)) {
+        $code=self::driverCode($error);
+        return match($code) {
             1044, 1045, 1142 => 'The configured database user needs access to the selected database. If CREATE is restricted, import the SQL in cPanel phpMyAdmin.',
+            1049 => 'Check that the database name in the mobile configuration matches an existing cPanel database.',
             1146 => 'An existing website question or history table is missing from the configured database.',
             1054 => 'An existing database table has a different structure. Check the cPanel PHP error log before changing it.',
-            default => 'The database check could not finish. Check the cPanel PHP error log for the failed step.',
+            2002, 2003, 2005 => 'Check the database host and connectivity for the mobile connection.',
+            default => $code>0
+                ? 'The database check failed with error '.$code.'. See the cPanel PHP error log.'
+                : 'Check the mobile database configuration and verify the matching PHP files are installed. See the cPanel PHP error log.',
         };
     }
 
