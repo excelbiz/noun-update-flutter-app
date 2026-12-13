@@ -59,7 +59,8 @@ final class NuMobileFunding
                 if ($row) return $row;
                 if (!in_array($provider,$methods,true)) throw new NuFailure(409,'GATEWAY_UNAVAILABLE','Choose an available payment method.');
                 $pending=$this->wallet->row("SELECT r.request_key FROM nu_mobile_funding_requests r
-                    LEFT JOIN wallet_payment_intents i ON i.intent_reference=r.intent_reference AND i.wallet_user_id=r.wallet_user_id
+                    LEFT JOIN wallet_payment_intents i ON CAST(i.intent_reference AS BINARY)=CAST(r.intent_reference AS BINARY)
+                        AND i.wallet_user_id=r.wallet_user_id
                     WHERE r.wallet_user_id=? AND r.created_at>NOW()-INTERVAL 40 MINUTE
                     AND (i.status IS NULL OR i.status IN ('created','initialized','pending','paid')) LIMIT 1",[$uid]);
                 if ($pending) throw new NuFailure(409,'FUNDING_PENDING','Recheck your existing wallet payment before starting another.');
@@ -106,13 +107,13 @@ final class NuMobileFunding
     {
         $row=$this->wallet->row("SELECT i.intent_reference,i.provider,i.status,i.credited_at,
             i.expires_at<=NOW() AS expired,r.checkout_url FROM wallet_payment_intents i
-            LEFT JOIN nu_mobile_funding_requests r ON r.intent_reference=i.intent_reference AND r.wallet_user_id=i.wallet_user_id
+            LEFT JOIN nu_mobile_funding_requests r ON CAST(r.intent_reference AS BINARY)=CAST(i.intent_reference AS BINARY)
+                AND r.wallet_user_id=i.wallet_user_id
             WHERE i.intent_reference=? AND i.wallet_user_id=? AND i.purpose='wallet_funding' AND i.currency='NGN'",
             [$reference,$this->wallet->walletUser]);
         if (!$row) throw new NuFailure(404,'FUNDING_NOT_FOUND','This wallet payment is unavailable.');
         // The provider-verified website flow alone sets credited_at and writes the wallet ledger.
-        $status=$row['status']==='credited' && $row['credited_at'] ? 'credited' : $row['status'];
-        if ($status==='credited' && !$row['credited_at']) $status='pending';
+        $status=$row['status']==='credited' && !$row['credited_at'] ? 'pending' : $row['status'];
         if ((int)$row['expired']===1 && in_array($status,['created','initialized'],true)) $status='expired';
         $url=(string)($row['checkout_url']??'');
         return ['reference'=>$reference,'status'=>$status,'provider'=>$row['provider'],

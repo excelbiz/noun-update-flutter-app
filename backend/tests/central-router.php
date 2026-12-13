@@ -345,7 +345,7 @@ PHP);
 
     $pdo->exec("CREATE TABLE wallet_payment_intents(id INT AUTO_INCREMENT PRIMARY KEY,intent_reference VARCHAR(100) UNIQUE,
         wallet_user_id INT,provider VARCHAR(20),purpose VARCHAR(20),status VARCHAR(20),currency CHAR(3),
-        metadata_json JSON,expires_at DATETIME,credited_at DATETIME NULL) ENGINE=InnoDB");
+        metadata_json JSON,expires_at DATETIME,credited_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     file_put_contents($root.'/includes/central-wallet-bootstrap.php','<?php function nu_cwallet_pdo(): PDO { return nu_auth_pdo(); }');
     file_put_contents($root.'/includes/wallet-funding-service.php', <<<'PHP'
 <?php
@@ -367,7 +367,8 @@ PHP);
     $funding=['provider'=>'paystack','amount_kobo'=>50000];
     [$status,$result]=request('/wallet/fund','POST',$funding,requestKey:'funding-test-same-request');
     $ref=$result['data']['reference']??'';
-    check($status===200&&str_contains($ref,'FIXTURE-WALLET-'),'An explicit wallet action initializes the selected provider');
+    check($status===200&&str_contains($ref,'FIXTURE-WALLET-'),'An explicit wallet action initializes the selected provider'
+        .($status===200?'':' (HTTP '.$status.' '.($result['error']['code']??'unknown').')'));
     [$status,$result]=request('/wallet/fund','POST',$funding,requestKey:'funding-test-same-request');
     check($status===200&&$result['data']['reference']===$ref&&(int)$pdo->query('SELECT COUNT(*) FROM wallet_payment_intents')->fetchColumn()===1,
         'A retry reuses the same funding intent and checkout URL');
@@ -415,6 +416,9 @@ PHP);
     check($status===403,'Academic rule management keeps the Central Account access boundary');
 
     echo "$checks central router checks passed.\n";
+}catch(Throwable $error){
+    fwrite(STDERR,implode('',array_slice(file($log)?:[],-12)));
+    throw $error;
 }finally{
     proc_terminate($process);proc_close($process);
     $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);

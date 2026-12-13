@@ -30,7 +30,7 @@ class PremiumPapers extends StatefulWidget {
   State<PremiumPapers> createState() => _PremiumPapersState();
 }
 
-class _PremiumPapersState extends State<PremiumPapers> {
+class _PremiumPapersState extends State<PremiumPapers> with WidgetsBindingObserver {
   bool get _supportsReader => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   late bool _signedIn = widget.signedIn;
   bool _purchases = false;
@@ -39,6 +39,7 @@ class _PremiumPapersState extends State<PremiumPapers> {
   bool _more = false;
   bool _enabled = true;
   bool _acting = false;
+  bool _refreshOnReturn = false;
   String _query = '';
   String? _semester, _error;
   int _page = 1;
@@ -50,6 +51,7 @@ class _PremiumPapersState extends State<PremiumPapers> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_signedIn) unawaited(_load());
   }
 
@@ -61,8 +63,17 @@ class _PremiumPapersState extends State<PremiumPapers> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state==AppLifecycleState.resumed && _refreshOnReturn && _signedIn) {
+      _refreshOnReturn=false;
+      unawaited(_load());
+    }
   }
 
   Future<void> _login() async {
@@ -198,8 +209,11 @@ class _PremiumPapersState extends State<PremiumPapers> {
       final url=Uri.https('nounupdate.com','/premium-past-questions.php',{
         'semester':'${paper['semester']}','q':'${paper['course_code']}',
       });
-      if (!await openContentLink(url) && mounted) nuMessage(context,'Could not open the website checkout.');
-      if (mounted) unawaited(_load());
+      _refreshOnReturn=true;
+      if (!await openContentLink(url) && mounted) {
+        _refreshOnReturn=false;
+        nuMessage(context,'Could not open the website checkout.');
+      }
       return;
     }
     if (action=='buy') {

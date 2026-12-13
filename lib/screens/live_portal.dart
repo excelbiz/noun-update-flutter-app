@@ -278,7 +278,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final currentGeneration=api.sessionGeneration;
   final hasSession=await api.hasSession();
   if(!mounted||currentGeneration!=api.sessionGeneration||(generation!=currentGeneration&&hasSession))return;
-  if(e is ApiException&&e.statusCode==401){
+  if(e is ApiException&&e.statusCode==401&&e.code=='LOGIN_REQUIRED'){
    if(hasSession)await api.clearSession();PremiumService.instance.clear();
    unawaited(photos.sync(null,null));
    if(mounted)setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError='$e';});
