@@ -37,4 +37,16 @@ and adds `/api/v1/`. The central wallet shares the existing Course Summary accou
 and balance, rather than copying or merging money from unverified legacy accounts.
 Other service wallets require separate adapters before joining the central balance.
 
-Public archives, the protected TMA Solver setup, optional AdMob and site integration checks are documented in [the 0.10.9 setup guide](backend/INSTALL-MOBILE-0.10.9.md).
+Public archives, the protected TMA Solver setup, and site integration checks are documented in [the 0.10.9 setup guide](backend/INSTALL-MOBILE-0.10.9.md).
+
+## Android native ads
+
+The Android runner uses AdMob app ID `ca-app-pub-9566024781213403~1450346170`.
+Production builds use native unit `ca-app-pub-9566024781213403/7273372702`.
+Preview APKs use Google's native test unit. To see the placement, sign in as a
+free member and scroll past the fourth story in **News & Posts**. Keep **Data
+Saver** off for this check.
+
+The app checks consent before requesting an ad. Production requests use the
+existing `mobile_news_ads_enabled` setting in `public_html/nu-mobile/config.local.php`.
+The feed collapses the slot if it cannot load an ad.

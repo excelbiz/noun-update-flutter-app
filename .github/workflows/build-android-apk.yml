@@ -23,6 +23,8 @@ jobs:
     name: Test, sign and verify release APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ADMOB_TEST_ADS: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
     steps:
       - name: Check out source
@@ -92,8 +94,6 @@ jobs:
           PY
 
       - name: Configure Android advertising metadata
-        env:
-          ADMOB_ANDROID_APP_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_APP_ID || '' }}
         run: python tools/configure_admob.py android
 
       - name: Analyse live app
@@ -101,6 +101,9 @@ jobs:
 
       - name: Run tests
         run: flutter test
+
+      - name: Check production native ad configuration
+        run: flutter test --dart-define=ADMOB_TEST_ADS=false test/ad_policy_test.dart
 
       - name: Upload native screen previews
         if: always()
@@ -113,14 +116,13 @@ jobs:
       - name: Build physical-device APKs
         env:
           ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
-          ADMOB_ANDROID_BANNER_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_BANNER_ID || '' }}
         run: >-
           flutter build apk
           --release
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
           --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
-          --dart-define="ADMOB_ANDROID_BANNER_ID=$ADMOB_ANDROID_BANNER_ID"
+          --dart-define="ADMOB_TEST_ADS=$ADMOB_TEST_ADS"
 
       - name: Preserve universal APK
         run: |
@@ -130,7 +132,6 @@ jobs:
       - name: Build smaller per-device APKs
         env:
           ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
-          ADMOB_ANDROID_BANNER_ID: ${{ github.ref == 'refs/heads/main' && vars.ADMOB_ANDROID_BANNER_ID || '' }}
         run: >-
           flutter build apk
           --release
@@ -138,7 +139,7 @@ jobs:
           --target-platform android-arm,android-arm64
           --dart-define=ENABLE_DEMO_FALLBACK=false
           --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
-          --dart-define="ADMOB_ANDROID_BANNER_ID=$ADMOB_ANDROID_BANNER_ID"
+          --dart-define="ADMOB_TEST_ADS=$ADMOB_TEST_ADS"
 
       - name: Stage per-device APKs
         run: |
@@ -155,8 +156,12 @@ jobs:
           test -n "$AAPT"
           for apk in dist/*.apk; do
             "$APKSIGNER" verify --verbose --print-certs "$apk"
+            "$AAPT" dump xmltree "$apk" AndroidManifest.xml |
+              grep -F -A 1 'com.google.android.gms.ads.APPLICATION_ID' |
+              grep -F 'ca-app-pub-9566024781213403~1450346170'
           done
           "$AAPT" dump badging dist/NOUN-Update-Student-App-universal.apk | tee dist/package-info.txt
+          printf 'admob-test-ads: %s\n' "$ADMOB_TEST_ADS" >> dist/package-info.txt
           if [ -n "$ONESIGNAL_APP_ID" ]; then
             echo "onesignal-app-id: configured" >> dist/package-info.txt
           else

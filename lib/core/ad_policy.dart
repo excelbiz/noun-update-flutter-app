@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
-const admobTestMode = bool.fromEnvironment('ADMOB_TEST_ADS');
+const admobTestMode = bool.fromEnvironment(
+  'ADMOB_TEST_ADS',
+  defaultValue: !kReleaseMode,
+);
 
 class AdPolicy extends ChangeNotifier {
   AdPolicy._();
@@ -14,25 +17,30 @@ class AdPolicy extends ChangeNotifier {
   bool privacyOptionsAvailable = false;
   int revision = 0;
 
-  static String? get bannerId {
+  static bool get usesNativeNewsAd =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static String? get newsUnitId {
     if (kIsWeb) return null;
     final id = switch (defaultTargetPlatform) {
-      TargetPlatform.android => admobTestMode
-          ? 'ca-app-pub-3940256099942544/6300978111'
-          : const String.fromEnvironment('ADMOB_ANDROID_BANNER_ID'),
-      TargetPlatform.iOS => admobTestMode
-          ? 'ca-app-pub-3940256099942544/2934735716'
-          : const String.fromEnvironment('ADMOB_IOS_BANNER_ID'),
+      TargetPlatform.android =>
+        admobTestMode
+            ? 'ca-app-pub-3940256099942544/2247696110'
+            : 'ca-app-pub-9566024781213403/7273372702',
+      TargetPlatform.iOS =>
+        admobTestMode
+            ? 'ca-app-pub-3940256099942544/2934735716'
+            : const String.fromEnvironment('ADMOB_IOS_BANNER_ID'),
       _ => '',
     };
     return RegExp(r'^ca-app-pub-\d{16}/\d{10}$').hasMatch(id) ? id : null;
   }
 
   Future<bool> consent(FutureOr<bool> Function() stillVisible) async {
-    if (bannerId == null || !await stillVisible()) return false;
+    if (newsUnitId == null || !await stillVisible()) return false;
     return _sessionConsent ??= _request(stillVisible).then((ok) {
       // If the visitor left before a consent form could be presented, a
-      // later visit can ask again. A denied request never loads a banner.
+      // later visit can ask again.
       if (!ok) _sessionConsent = null;
       return ok;
     });
@@ -42,11 +50,15 @@ class AdPolicy extends ChangeNotifier {
     final info = ConsentInformation.instance;
     try {
       final synced = Completer<bool>();
-      info.requestConsentInfoUpdate(ConsentRequestParameters(), () {
-        if (!synced.isCompleted) synced.complete(true);
-      }, (_) {
-        if (!synced.isCompleted) synced.complete(false);
-      });
+      info.requestConsentInfoUpdate(
+        ConsentRequestParameters(),
+        () {
+          if (!synced.isCompleted) synced.complete(true);
+        },
+        (_) {
+          if (!synced.isCompleted) synced.complete(false);
+        },
+      );
       if (!await synced.future.timeout(const Duration(seconds: 12)))
         return false;
       await _updatePrivacyOptions();
@@ -67,12 +79,14 @@ class AdPolicy extends ChangeNotifier {
     await MobileAds.instance.updateRequestConfiguration(
       RequestConfiguration(maxAdContentRating: MaxAdContentRating.g),
     );
-    await (_initializing ??= MobileAds.instance.initialize())
-        .timeout(const Duration(seconds: 12));
+    await (_initializing ??= MobileAds.instance.initialize()).timeout(
+      const Duration(seconds: 12),
+    );
   }
 
   Future<void> _updatePrivacyOptions() async {
-    privacyOptionsAvailable = await ConsentInformation.instance
+    privacyOptionsAvailable =
+        await ConsentInformation.instance
             .getPrivacyOptionsRequirementStatus() ==
         PrivacyOptionsRequirementStatus.required;
     notifyListeners();

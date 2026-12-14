@@ -1,7 +1,7 @@
 import '../widgets/glass_components.dart';
 import '../widgets/glass_dock.dart';
 import '../widgets/academic_dashboard.dart';
-import '../widgets/news_banner_ad.dart';
+import '../widgets/news_feed_ad.dart';
 import '../widgets/status_updates.dart';
 import '../widgets/whatsapp_support.dart';
 import 'dart:async';
@@ -673,7 +673,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      return Padding(padding:const EdgeInsets.only(bottom:12),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
        PublishedStoryCard(post:post,featured:index==1,onTap:()=>_openStory(post)),
-       if(withFilters&&(source==null||source==PostSource.news)&&index==4&&!widget.preview)NewsBannerAd(api:api,accountId:profile?['id']?.toString()),
+       if(withFilters&&(source==null||source==PostSource.news)&&index==4&&!widget.preview)NewsFeedAd(api:api,accountId:profile?['id']?.toString()),
       ]));
     },
    ),

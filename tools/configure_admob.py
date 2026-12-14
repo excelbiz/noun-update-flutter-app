@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add SDK metadata to a generated Flutter runner, without enabling live ads."""
+"""Add Google Mobile Ads SDK metadata to a generated Flutter runner."""
 import argparse
 import os
 import plistlib
@@ -11,12 +11,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("platform", choices=["android", "ios"])
 args = parser.parse_args()
 platform = args.platform
-demo = "ca-app-pub-3940256099942544~" + {
-    "android": "3347511713", "ios": "1458002511"
+default_app_id = {
+    "android": "ca-app-pub-9566024781213403~1450346170",
+    "ios": "ca-app-pub-3940256099942544~1458002511",
 }[platform]
-app_id = os.environ.get("ADMOB_" + platform.upper() + "_APP_ID") or demo
+app_id = os.environ.get("ADMOB_" + platform.upper() + "_APP_ID") or default_app_id
 if not re.fullmatch(r"ca-app-pub-[0-9]{16}~[0-9]{10}", app_id):
-    raise SystemExit("Expected a valid AdMob app ID (with ~), not a banner ad unit ID.")
+    raise SystemExit("Expected a valid AdMob app ID containing ~.")
 
 if platform == "android":
     android_ns = "http://schemas.android.com/apk/res/android"
@@ -40,7 +41,7 @@ if platform == "android":
             node = ET.SubElement(app, "meta-data", {a + "name": key})
         node.set(a + "value", value)
 
-    # The News banner does not require the advertising identifier.
+    # News ads use non-personalized requests.
     key = "com.google.android.gms.permission.AD_ID"
     existing = next((n for n in root.findall("uses-permission") if n.get(a + "name") == key), None)
     if existing is None:
