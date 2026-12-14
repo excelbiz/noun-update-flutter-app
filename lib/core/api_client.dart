@@ -430,9 +430,9 @@ class ApiClient {
       if (reply != null) 'reply': jsonEncode(reply),
     });
     request.files.add(http.MultipartFile.fromBytes('media', data, filename: 'attachment'));
-    final reply = await _client.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 55));
+    final response = await _client.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 55));
     if (generation != _sessionGeneration) throw const ApiException('Your account changed.');
-    return _decode(reply);
+    return _decode(response);
   }
 
   Future<Uint8List> getCommunityAttachment(String room, String id) async {

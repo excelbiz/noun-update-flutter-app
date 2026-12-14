@@ -19,12 +19,19 @@ class CommunityVault {
   Future<void> _writes = Future<void>.value();
 
   static Future<CommunityVault> open(String accountId) async {
-    if (!RegExp(r'^[1-9][0-9]{0,18}$').hasMatch(accountId)) {
-      throw const ApiException('Sign in to open your local community history.');
-    }
     final directory = Platform.isAndroid
         ? Directory((await communityMedia.invokeMethod<String>('storagePath'))!)
         : await getApplicationSupportDirectory();
+    return fromAppDirectory(directory, accountId);
+  }
+
+  static Future<CommunityVault> fromAppDirectory(
+    Directory directory,
+    String accountId,
+  ) async {
+    if (!RegExp(r'^[1-9][0-9]{0,18}$').hasMatch(accountId)) {
+      throw const ApiException('Sign in to open your local community history.');
+    }
     final root = Directory('${directory.path}/noun-community/$accountId');
     await root.create(recursive: true);
     return CommunityVault._(root);
@@ -137,21 +144,28 @@ class CommunityVault {
       throw const ApiException('Choose an attachment smaller than 12 MB.');
     }
     final file = attachment(room, id);
-    await file.parent.create(recursive: true);
-    final temporary = await source.copy('${file.path}.pending');
-    await temporary.rename(file.path);
+    await _serial(() async {
+      await file.parent.create(recursive: true);
+      final temporary = await source.copy('${file.path}.pending');
+      await temporary.rename(file.path);
+    });
   }
 
-  Future<void> storeAttachment(String room, String id, Uint8List bytes) async {
+  Future<void> storeAttachment(String room, String id, Uint8List bytes) {
     final file = attachment(room, id);
-    await file.parent.create(recursive: true);
-    final temporary = File('${file.path}.pending');
-    await temporary.writeAsBytes(bytes, flush: true);
-    await temporary.rename(file.path);
+    return _serial(() async {
+      if (await file.exists()) return;
+      await file.parent.create(recursive: true);
+      final temporary = File('${file.path}.pending');
+      await temporary.writeAsBytes(bytes, flush: true);
+      await temporary.rename(file.path);
+    });
   }
 
-  Future<void> removeAttachment(String room, String id) async {
+  Future<void> removeAttachment(String room, String id) {
     final file = attachment(room, id);
-    if (await file.exists()) await file.delete();
+    return _serial(() async {
+      if (await file.exists()) await file.delete();
+    });
   }
 }

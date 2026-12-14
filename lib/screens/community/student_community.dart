@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
+import '../../core/appearance.dart';
 import '../../widgets/glass_components.dart';
 import '../../widgets/native_ui.dart';
 import 'community_vault.dart';
@@ -39,6 +40,7 @@ class _StudentCommunityState extends State<StudentCommunity>
   bool _inbox = false;
   Timer? _poll;
   Map<String, dynamic> _chats = {};
+  final _expiredMedia = <String>{};
 
   @override
   void initState() {
@@ -137,61 +139,88 @@ class _StudentCommunityState extends State<StudentCommunity>
     List<Map<String, dynamic>> rooms,
     int session,
   ) async {
+    bool active() =>
+        mounted &&
+        _active &&
+        !_conversationOpen &&
+        session == widget.api.sessionGeneration;
     var fetched = 0;
+    var savedMedia = false;
+    final blocked = await vault.blocks();
     for (final room in rooms) {
-      if (!mounted ||
-          !_active ||
-          _conversationOpen ||
-          session != widget.api.sessionGeneration ||
-          fetched >= 3)
-        return;
+      if (!active()) return;
       final id = room['id'] as String;
       if (room['kind'] != 'direct' && !_chats.containsKey(id)) continue;
       final recent = room['last_sequence'] as int? ?? 0;
       if (recent == 0) continue;
       final saved = await vault.room(id);
       final cursor = saved['cursor'] as int? ?? 0;
-      if (recent <= cursor ||
-          records(saved['messages']).any((row) => row['pending'] == true))
-        continue;
-      fetched++;
+      var messages = records(saved['messages']);
+      if (messages.any((row) => row['pending'] == true)) continue;
       try {
-        final data = unpack(
-          await widget.api.getJson(
-            '/community/rooms/$id/messages?after=$cursor',
-          ),
-        );
-        if (!mounted ||
-            _conversationOpen ||
-            session != widget.api.sessionGeneration)
-          return;
-        final removed = (data['removed'] as List? ?? [])
-            .whereType<String>()
-            .toSet();
-        final combined = <String, Map<String, dynamic>>{
-          for (final row in records(saved['messages']))
-            row['id'] as String: removed.contains(row['id'])
-                ? {
-                    'id': row['id'],
-                    'sequence': row['sequence'],
-                    'removed': true,
-                  }
-                : row,
-          for (final row in records(data['items'])) row['id'] as String: row,
-        };
-        final merged = combined.values.toList()
-          ..sort(
-            (a, b) => (b['sequence'] as int).compareTo(a['sequence'] as int),
+        if (recent > cursor && fetched < 3 && active()) {
+          fetched++;
+          final data = unpack(
+            await widget.api.getJson(
+              '/community/rooms/$id/messages?after=$cursor',
+            ),
           );
-        await vault.saveRoom(id, {
-          'messages': merged,
-          'cursor': data['cursor'] ?? cursor,
-        });
-        for (final idOfMessage in removed) {
-          await vault.removeAttachment(id, idOfMessage);
+          if (!active()) return;
+          final removed = (data['removed'] as List? ?? [])
+              .whereType<String>()
+              .toSet();
+          final combined = <String, Map<String, dynamic>>{
+            for (final row in messages)
+              row['id'] as String: removed.contains(row['id'])
+                  ? {
+                      'id': row['id'],
+                      'sequence': row['sequence'],
+                      'removed': true,
+                    }
+                  : row,
+            for (final row in records(data['items'])) row['id'] as String: row,
+          };
+          messages = combined.values.toList()
+            ..sort(
+              (a, b) => (b['sequence'] as int).compareTo(a['sequence'] as int),
+            );
+          await vault.saveRoom(id, {
+            'messages': messages,
+            'cursor': data['cursor'] ?? cursor,
+          });
+          for (final message in removed) {
+            await vault.removeAttachment(id, message);
+          }
+        }
+        if (active() && !savedMedia && !Appearance.instance.dataSaver) {
+          final cutoff =
+              DateTime.now().millisecondsSinceEpoch ~/ 1000 - 72 * 3600;
+          final item = messages.reversed
+              .where(
+                (row) =>
+                    row['attachment'] is Map &&
+                    (row['time'] as int? ?? 0) > cutoff &&
+                    !blocked.containsKey(row['sender_id']) &&
+                    !_expiredMedia.contains(row['id']) &&
+                    !vault.attachment(id, row['id'] as String).existsSync(),
+              )
+              .firstOrNull;
+          if (item != null) {
+            savedMedia = true;
+            final idOfMessage = item['id'] as String;
+            try {
+              final bytes = await widget.api.getCommunityAttachment(
+                id,
+                idOfMessage,
+              );
+              if (active()) await vault.storeAttachment(id, idOfMessage, bytes);
+            } on ApiException catch (error) {
+              if (error.statusCode == 404) _expiredMedia.add(idOfMessage);
+            }
+          }
         }
       } catch (_) {
-        // Requests can change while a student uses another phone. Retry on refresh.
+        // Access and connectivity can change between inbox refreshes.
       }
     }
   }

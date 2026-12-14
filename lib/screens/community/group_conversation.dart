@@ -31,6 +31,8 @@ class _GroupConversationState extends State<GroupConversation>
     with WidgetsBindingObserver {
   final _composer = TextEditingController();
   final _input = FocusNode();
+  final _search = TextEditingController();
+  bool _searching = false;
   final _imagePicker = ImagePicker();
   final _downloading = <String>{};
   final _failedDownloads = <String>{};
@@ -242,7 +244,11 @@ class _GroupConversationState extends State<GroupConversation>
     try {
       final kind = queued['kind'] as String;
       final text = queued['text'] as String;
-      final response = kind == 'text'
+      final media = kind == 'text'
+          ? null
+          : await widget.vault.attachment(_room, id).readAsBytes();
+      if (!_current) return;
+      final response = media == null
           ? await widget.api.postJson('$_route/messages', {
               'request_id': id,
               'kind': kind,
@@ -254,7 +260,7 @@ class _GroupConversationState extends State<GroupConversation>
               id,
               kind,
               text,
-              await widget.vault.attachment(_room, id).readAsBytes(),
+              media,
               reply: queued['reply'] as Map<String, dynamic>?,
             );
       if (!_current) return;
@@ -995,8 +1001,16 @@ class _GroupConversationState extends State<GroupConversation>
 
   @override
   Widget build(BuildContext context) {
+    final query = _search.text.trim().toLowerCase();
     final visible = _messages
-        .where((row) => !_blocked.contains(row['sender_id']))
+        .where(
+          (row) =>
+              !_blocked.contains(row['sender_id']) &&
+              (query.isEmpty ||
+                  '${row['sender'] ?? ''} ${row['text'] ?? ''}'
+                      .toLowerCase()
+                      .contains(query)),
+        )
         .toList();
     final restricted =
         _error is ApiException &&
@@ -1013,6 +1027,10 @@ class _GroupConversationState extends State<GroupConversation>
               child: Text(_pinned ? 'Unpin chat' : 'Pin chat'),
             ),
             const PopupMenuItem(
+              value: 'search',
+              child: Text('Search saved messages'),
+            ),
+            const PopupMenuItem(
               value: 'refresh',
               child: Text('Refresh messages'),
             ),
@@ -1022,6 +1040,7 @@ class _GroupConversationState extends State<GroupConversation>
             ),
           ],
           onSelected: (value) {
+            if (value == 'search') setState(() => _searching = true);
             if (value == 'pin') unawaited(_setPinned());
             if (value == 'refresh') unawaited(_refresh());
             if (value == 'clear') unawaited(_clearChat());
@@ -1040,6 +1059,27 @@ class _GroupConversationState extends State<GroupConversation>
                     child: Text('Saved chat on this device.'),
                   ),
                 _requestBanner(),
+                if (_searching)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                    child: TextField(
+                      controller: _search,
+                      autofocus: true,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Search saved messages',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: IconButton(
+                          tooltip: 'Close message search',
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _searching = false;
+                          }),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 5, 12, 0),
@@ -1051,7 +1091,13 @@ class _GroupConversationState extends State<GroupConversation>
                   ),
                 Expanded(
                   child: visible.isEmpty
-                      ? const Center(child: Text('Messages will appear here.'))
+                      ? Center(
+                          child: Text(
+                            query.isEmpty
+                                ? 'Messages will appear here.'
+                                : 'No saved messages match your search.',
+                          ),
+                        )
                       : ListView.builder(
                           reverse: true,
                           padding: const EdgeInsets.fromLTRB(13, 12, 13, 8),
@@ -1061,7 +1107,7 @@ class _GroupConversationState extends State<GroupConversation>
                           itemBuilder: (context, i) => _bubble(visible[i]),
                         ),
                 ),
-                if (!restricted && _canWrite) _buildComposer(),
+                if (!restricted && _canWrite && !_searching) _buildComposer(),
               ],
             ),
     );
@@ -1083,6 +1129,7 @@ class _GroupConversationState extends State<GroupConversation>
     _voiceLimit?.cancel();
     _composer.dispose();
     _input.dispose();
+    _search.dispose();
     if (_stagedVoice case final path?) unawaited(_discardFile(path));
     if (_recording)
       unawaited(

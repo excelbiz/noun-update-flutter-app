@@ -21,13 +21,24 @@ class CommunityUpdates extends StatefulWidget {
 }
 
 class _CommunityUpdatesState extends State<CommunityUpdates> {
-  late Future<Map<String, dynamic>> _feed = _fetch();
+  late Future<Map<String, dynamic>> _feed;
   final _reacting = <String>{};
   String? _openingMedia;
-  late final _account = widget.api.sessionGeneration;
+  late final int _account;
 
-  Future<Map<String, dynamic>> _fetch() async =>
-      unpack(await widget.api.getJson('/community/updates'));
+  @override
+  void initState() {
+    super.initState();
+    _account = widget.api.sessionGeneration;
+    _feed = _fetch();
+  }
+
+  Future<Map<String, dynamic>> _fetch() async {
+    final feed = unpack(await widget.api.getJson('/community/updates'));
+    if (_account != widget.api.sessionGeneration)
+      throw const ApiException('Reopen Community for the active account.');
+    return feed;
+  }
 
   Future<void> _reload() async {
     if (!mounted) return;
@@ -42,6 +53,7 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
   String _path(Map<String, dynamic> item) => '/community/rooms/${item['room']}';
 
   Future<void> _compose({required bool status}) async {
+    if (_account != widget.api.sessionGeneration) return;
     final published = await pushNu<bool>(
       context,
       _PublishUpdate(api: widget.api, rooms: widget.rooms, status: status),
@@ -297,6 +309,12 @@ class _PublishUpdateState extends State<_PublishUpdate> {
   bool _busy = false, _picking = false;
   String _room = 'general', _kind = 'text';
   String? _error, _request;
+  late final int _account;
+  @override
+  void initState() {
+    super.initState();
+    _account = widget.api.sessionGeneration;
+  }
 
   @override
   void dispose() {
@@ -341,6 +359,10 @@ class _PublishUpdateState extends State<_PublishUpdate> {
 
   Future<void> _publish() async {
     if (_busy || _picking) return;
+    if (_account != widget.api.sessionGeneration) {
+      setState(() => _error = 'Reopen Community for the active account.');
+      return;
+    }
     final text = _text.text.trim();
     if (text.isEmpty && _media == null) {
       setState(() => _error = 'Write an update or choose a photo or video.');
@@ -355,12 +377,14 @@ class _PublishUpdateState extends State<_PublishUpdate> {
     });
     try {
       if (_media case final media?) {
+        final bytes = await media.readAsBytes();
+        if (!mounted || _account != widget.api.sessionGeneration) return;
         await widget.api.sendCommunityAttachment(
           room,
           request,
           _kind,
           text,
-          await media.readAsBytes(),
+          bytes,
           category: category,
         );
       } else {
