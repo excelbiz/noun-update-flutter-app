@@ -22,6 +22,7 @@ class Appearance extends ChangeNotifier {
   // Part of the device's display setup. Old account APIs can continue syncing
   // school and appearance settings without resetting this local choice.
   bool transparentDock = false;
+  bool guidedHelp = false;
   bool accountSyncPending = false;
   String? get family => fonts[font]!.isEmpty ? null : fonts[font];
   Color get colour => accents[accent]!;
@@ -46,15 +47,16 @@ class Appearance extends ChangeNotifier {
       accent = accents.containsKey(value['accent']) ? value['accent'] as String : 'Emerald';
       dataSaver = value['dataSaver'] == true;
       transparentDock = value['transparentDock'] == true;
+      guidedHelp = value['guidedHelp'] == true;
       accountSyncPending = value['accountSyncPending'] == true;
-    } catch (_) { mode=ThemeMode.system; automatic=true; textSize='Default'; font='Modern sans'; accent='Emerald'; dataSaver=false; transparentDock=false; accountSyncPending=false; }
+    } catch (_) { mode=ThemeMode.system; automatic=true; textSize='Default'; font='Modern sans'; accent='Emerald'; dataSaver=false; transparentDock=false; guidedHelp=false; accountSyncPending=false; }
     notifyListeners();
   }
 
   Future<void> _persist() async {
     final ok=await (await SharedPreferences.getInstance()).setString(storageKey,jsonEncode({
       'automatic':automatic,'textSize':textSize,'mode':mode.name,'font':font,'accent':accent,
-      'dataSaver':dataSaver,'transparentDock':transparentDock,'accountSyncPending':accountSyncPending,
+      'dataSaver':dataSaver,'transparentDock':transparentDock,'guidedHelp':guidedHelp,'accountSyncPending':accountSyncPending,
     }));
     if(!ok)throw StateError('Your preference could not be saved. Please try again.');
   }
@@ -67,6 +69,19 @@ class Appearance extends ChangeNotifier {
       await _persist();
     } catch (_) {
       transparentDock = previous;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> setGuidedHelp(bool enabled) async {
+    final previous = guidedHelp;
+    guidedHelp = enabled;
+    notifyListeners();
+    try {
+      await _persist();
+    } catch (_) {
+      guidedHelp = previous;
       notifyListeners();
       rethrow;
     }

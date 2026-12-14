@@ -7,7 +7,7 @@ $pdo = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', 'test-o
 $pdo->exec('CREATE DATABASE IF NOT EXISTS nu_mobile_router_test CHARACTER SET utf8mb4');
 $pdo->exec('USE nu_mobile_router_test');
 $pdo->exec("CREATE TABLE IF NOT EXISTS nu_accounts (id BIGINT UNSIGNED PRIMARY KEY, email VARCHAR(191) NOT NULL, email_verified_at TIMESTAMP NULL) ENGINE=InnoDB");
-$pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test')");
+$pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test'),(3,'separate@example.test')");
 $pdo->exec('CREATE TABLE IF NOT EXISTS nu_auth_sessions(token_hash CHAR(64) PRIMARY KEY, revoked_at DATETIME NULL, expires_at DATETIME NOT NULL)');
 $pdo->exec('DELETE FROM nu_auth_sessions');
 $pdo->exec('CREATE TABLE IF NOT EXISTS nu_auth_login_attempts(identifier_hash CHAR(64),attempted_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
@@ -42,7 +42,7 @@ foreach (['mock','pop-practice','migrations'] as $module) mkdir($root.'/nu-mobil
 foreach (['mock-native.sql','mock-website-sync.sql','pop-mobile-grading.sql'] as $migration) {
     copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
 }
-foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
+foreach (['community/sharing.php','academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
@@ -83,6 +83,7 @@ function nu_current_account(bool $touch=true): ?array {
     return match($_COOKIE[NU_AUTH_COOKIE]??''){
         str_repeat('a',64)=>['id'=>1,'email'=>'fixture@example.test','display_name'=>'Fixture Student'],
         str_repeat('b',64)=>['id'=>2,'email'=>'other@example.test','display_name'=>'Other Student'],
+        str_repeat('c',64)=>['id'=>3,'email'=>'separate@example.test','display_name'=>'Separate Student'],
         default=>null,
     };
 }
@@ -202,7 +203,7 @@ try{
         &&count($community['data']['rooms'])===4,'Community groups follow the signed-in student’s courses, centre and programme');
     [$status]=request('/community/rooms/general/messages');
     check($status===403,'Community chat requires acceptance of the group rules');
-    [$status]=request('/community/terms','POST',['version'=>1]);
+    [$status]=request('/community/terms','POST',['version'=>2]);
     check($status===200,'The signed-in student can accept the community rules');
     [$status]=request('/community/rooms/course-cit341/messages',identity:'b');
     check($status===404,'A student outside a course room cannot retrieve its messages');
@@ -216,6 +217,72 @@ try{
         'The private relay delivers a sent message to its course room');
     [$status,$report]=request('/community/rooms/course-cit341/report/'.$chatId,'POST',['reason'=>'Other']);
     check($status===200&&!empty($report['data']['reported']),'Community moderation accepts reports on a visible room message');
+    $chat=static fn(string $seed,string $text,array $more=[]):array=>['request_id'=>md5($seed),'text'=>$text,'kind'=>'text']+$more;
+    foreach (['https://external.example/path','external.example','https://nounupdate.com/resources/guide.pdf'] as $link) {
+        [$status,$rejected]=request('/community/rooms/general/messages','POST',$chat($link,'Please check '.$link));
+        check($status===422&&in_array($rejected['error']['code'],['COMMUNITY_LINK','COMMUNITY_DOCUMENT'],true),
+            'External links and direct document shares are blocked in Community');
+    }
+    $boundary='community-check-boundary';
+    $document='';
+    foreach (['request_id'=>md5('document'),'kind'=>'image'] as $field=>$value) {
+        $document.="--$boundary\r\nContent-Disposition: form-data; name=\"$field\"\r\n\r\n$value\r\n";
+    }
+    $document.="--$boundary\r\nContent-Disposition: form-data; name=\"media\"; filename=\"Summary.png\"\r\n"
+        ."Content-Type: image/png\r\n\r\n%PDF-1.4\n%%EOF\r\n--$boundary--\r\n";
+    [$status,$rejected]=request('/community/rooms/general/attachment','POST',$document,media:'multipart/form-data; boundary='.$boundary);
+    check($status===422&&$rejected['error']['code']==='COMMUNITY_DOCUMENT','The upload endpoint rejects a document presented as an image');
+    [$status,$original]=request('/community/rooms/course-cit341/messages','POST',$chat('site','Read https://elearn.nou.edu.ng/ and nounupdate.com'));
+    check($status===200&&isset($original['data']['quote']['proof']),'A NOUN link sends successfully and gets a signed reply reference');
+    [$status,$quoted]=request('/community/rooms/course-cit341/messages','POST',$chat('reply','Thank you',['reply'=>$original['data']['quote']]));
+    check($status===200&&$quoted['data']['reply']['id']===$original['data']['id'],'Replies retain the original message reference and text');
+    [$status]=request('/community/rooms/general/messages','POST',$chat('cross-room','Wrong group',['reply'=>$original['data']['quote']]));
+    check($status===422,'A reply reference cannot be reused in a different chat');
+    [$status]=request('/community/terms','POST',['version'=>2],identity:'b');
+    check($status===200,'A second student can enter Community');
+    [$status]=request('/community/terms','POST',['version'=>2],identity:'c');
+    check($status===200,'A third student can enter Community');
+    [$status,$shared]=request('/community/rooms/general/messages','POST',$chat('shared','Hello, students'),identity:'b');
+    check($status===200,'Students can see a sender in a shared group');
+    [$status,$direct]=request('/community/inbox','POST',['room'=>'general','message_id'=>$shared['data']['id']]);
+    $directRoom=$direct['data']['id']??'';
+    check($status===200&&($direct['data']['state']??'')==='pending','A private chat starts as a request from a shared group');
+    [$status]=request('/community/rooms/'.$directRoom.'/messages','POST',$chat('intro','Hello, let us compare study notes.'));
+    check($status===200,'The student can include one introduction in a private chat request');
+    [$status]=request('/community/rooms/'.$directRoom.'/messages','POST',$chat('second-intro','Waiting for your answer'));
+    check($status===403,'Extra messages wait for the student to accept the request');
+    [$status]=request('/community/rooms/'.$directRoom.'/messages',identity:'c');
+    check($status===404,'An unrelated student cannot read the private inbox');
+    [$status,$inbox]=request('/community/rooms',identity:'b');
+    check($status===200&&($inbox['data']['inbox'][0]['incoming']??false),'The recipient sees the request in their own inbox');
+    [$status,$accepted]=request('/community/rooms/'.$directRoom.'/decision','POST',['decision'=>'accept'],identity:'b');
+    check($status===200&&$accepted['data']['state']==='accepted','The recipient can accept a private conversation');
+    [$status,$private]=request('/community/rooms/'.$directRoom.'/messages','POST',$chat('accepted','Nice to meet you'),identity:'b');
+    check($status===200&&$private['data']['mine'],'Both members can now send messages');
+    [$status]=request('/community/blocks','POST',['student_id'=>'1','blocked'=>true],identity:'b');
+    check($status===200,'A student can block a private sender');
+    [$status]=request('/community/rooms/'.$directRoom.'/messages','POST',$chat('blocked','This message should be stopped'));
+    check($status===403,'Blocking stops private messages at the server');
+    $centre=array_column($community['data']['rooms'],null,'kind')['centre']['id'];
+    [$status,$post]=request('/community/rooms/'.$centre.'/messages','POST',$chat('centre-post','Study centre orientation this week',['category'=>'post']));
+    check($status===200,'Students can post to their own study centre');
+    [$status,$courier]=request('/community/rooms/general/messages','POST',$chat('campus-status','Reviewing for class',['category'=>'status']));
+    check($status===200,'A student can publish a community status');
+    [$status,$feed]=request('/community/updates');
+    check($status===200&&count($feed['data']['posts'])===1&&count($feed['data']['statuses'])===1,'Community updates deliver study centre posts and active statuses separately');
+    [$status,$feed]=request('/community/updates',identity:'c');
+    check($status===200&&$feed['data']['posts']===[]&&count($feed['data']['statuses'])===1,'Study centre notices are visible only to members of that centre');
+    [$status,$reaction]=request('/community/rooms/'.$centre.'/react/'.$post['data']['id'],'POST',['reaction'=>'like']);
+    check($status===200&&$reaction['data']['my_reaction']==='like'&&$reaction['data']['reaction_counts']['like']===1,
+        'Likes are recorded and returned as a count without exposing reacting account IDs');
+    [$status,$reaction]=request('/community/rooms/'.$centre.'/react/'.$post['data']['id'],'POST',['reaction'=>'love']);
+    check($status===200&&isset($reaction['data']['reaction_counts']['love'])&&!isset($reaction['data']['reaction_counts']['like']),
+        'Changing a reaction replaces the previous choice');
+    [$status,$reaction]=request('/community/rooms/'.$centre.'/react/'.$post['data']['id'],'POST',['reaction'=>null]);
+    check($status===200&&empty($reaction['data']['reaction_counts']),'A student can remove their own reaction');
+    [$status,$publicChat]=request('/community/rooms/general/messages');
+    check($status===200&&!in_array($courier['data']['id'],array_column($publicChat['data']['items'],'id'),true),
+        'Community statuses stay separate from the group conversation');
     [$status,$response]=request('/wallet');
     check($status===503&&$response['error']['code']==='UNAVAILABLE','Wallet access fails closed when its validated database is unavailable');
     [$status,$response]=request('/unknown');

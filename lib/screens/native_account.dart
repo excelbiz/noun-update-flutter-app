@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
+import '../core/feature_help.dart';
 import '../core/green_glass.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/feature_guidance.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/skin_art.dart';
 import '../core/skin_theme.dart';
@@ -303,6 +305,11 @@ class _NativeAuthState extends State<NativeAuth> {
         onPressed: busy ? null : () => Navigator.pop(context),
         child: const Text('Continue as guest'),
       ),
+    TextButton.icon(
+      onPressed: busy ? null : () => showFeatureGuide(context,guideForService('sign-in')!),
+      icon: const Icon(Icons.help_outline_rounded),
+      label: const Text('Help with signing in'),
+    ),
   ];
 
   @override

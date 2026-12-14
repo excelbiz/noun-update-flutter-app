@@ -6,6 +6,7 @@ import '../../core/api_client.dart';
 import '../../widgets/glass_components.dart';
 import '../../widgets/native_ui.dart';
 import 'community_vault.dart';
+import 'community_updates.dart';
 import 'group_conversation.dart';
 
 class StudentCommunity extends StatefulWidget {
@@ -24,7 +25,8 @@ class StudentCommunity extends StatefulWidget {
   State<StudentCommunity> createState() => _StudentCommunityState();
 }
 
-class _StudentCommunityState extends State<StudentCommunity> {
+class _StudentCommunityState extends State<StudentCommunity>
+    with WidgetsBindingObserver {
   final _search = TextEditingController();
   late String? _account = widget.accountId;
   CommunityVault? _vault;
@@ -32,11 +34,25 @@ class _StudentCommunityState extends State<StudentCommunity> {
   Object? _error;
   bool _loading = false;
   bool _offline = false;
+  bool _conversationOpen = false;
+  bool _active = true;
+  bool _inbox = false;
+  Timer? _poll;
+  Map<String, dynamic> _chats = {};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_account != null) unawaited(_load());
+    _poll = Timer.periodic(const Duration(seconds: 22), (_) {
+      if (_active &&
+          !_conversationOpen &&
+          _directory?['accepted'] == true &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(_load(quiet: true));
+      }
+    });
   }
 
   Future<void> _signIn() async {
@@ -47,39 +63,136 @@ class _StudentCommunityState extends State<StudentCommunity> {
     await _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool quiet = false}) async {
     final account = _account;
     if (_loading || account == null) return;
     final session = widget.api.sessionGeneration;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    _loading = true;
+    if (!quiet) setState(() => _error = null);
     try {
       final vault = _vault ??= await CommunityVault.open(account);
       final stored = await vault.directory();
-      if (mounted && stored.isNotEmpty) setState(() => _directory = stored);
+      final chats = await vault.chats();
+      if (!mounted || session != widget.api.sessionGeneration) return;
+      if (_directory == null && stored.isNotEmpty)
+        setState(() {
+          _directory = stored;
+          _chats = chats;
+        });
       final fresh = unpack(await widget.api.getJson('/community/rooms'));
       if (!mounted || session != widget.api.sessionGeneration) return;
       if (fresh['member_id'] != account)
         throw const ApiException('Your account changed. Open Community again.');
+      if (fresh['blocked'] case final Map values) {
+        final original = await vault.blocks();
+        final next = Map<String, dynamic>.of(original);
+        for (final id in values.keys) {
+          next.putIfAbsent('$id', () => 'Student');
+        }
+        if (next.length != original.length) await vault.saveBlocks(next);
+      }
+      final live = [...records(fresh['rooms']), ...records(fresh['inbox'])];
+      final liveIds = live.map((room) => room['id']).toSet();
+      for (final old in [
+        ...records(stored['rooms']),
+        ...records(stored['inbox']),
+      ]) {
+        final id = old['id'] as String;
+        if (liveIds.contains(id) || chats.containsKey(id)) continue;
+        final history = await vault.room(id);
+        if (records(history['messages']).isNotEmpty)
+          await vault.rememberChat(id, {'room': old});
+      }
       await vault.saveDirectory(fresh);
-      if (mounted)
-        setState(() {
-          _directory = fresh;
-          _offline = false;
-        });
+      final latest = await vault.chats();
+      if (!mounted || session != widget.api.sessionGeneration) return;
+      setState(() {
+        _directory = fresh;
+        _offline = false;
+        _chats = latest;
+        _error = null;
+      });
+      if (fresh['accepted'] == true) await _receiveChats(vault, live, session);
     } catch (error) {
       if (!mounted || session != widget.api.sessionGeneration) return;
       setState(() {
         _error = error;
         _offline = true;
-        if (error is ApiException &&
-            (error.statusCode == 401 || error.statusCode == 403))
+        if (error is ApiException && error.statusCode == 401) {
           _directory = null;
+          _account = null;
+          _vault = null;
+        } else if (error is ApiException && error.statusCode == 403) {
+          _directory = null;
+        }
       });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _loading = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _receiveChats(
+    CommunityVault vault,
+    List<Map<String, dynamic>> rooms,
+    int session,
+  ) async {
+    var fetched = 0;
+    for (final room in rooms) {
+      if (!mounted ||
+          !_active ||
+          _conversationOpen ||
+          session != widget.api.sessionGeneration ||
+          fetched >= 3)
+        return;
+      final id = room['id'] as String;
+      if (room['kind'] != 'direct' && !_chats.containsKey(id)) continue;
+      final recent = room['last_sequence'] as int? ?? 0;
+      if (recent == 0) continue;
+      final saved = await vault.room(id);
+      final cursor = saved['cursor'] as int? ?? 0;
+      if (recent <= cursor ||
+          records(saved['messages']).any((row) => row['pending'] == true))
+        continue;
+      fetched++;
+      try {
+        final data = unpack(
+          await widget.api.getJson(
+            '/community/rooms/$id/messages?after=$cursor',
+          ),
+        );
+        if (!mounted ||
+            _conversationOpen ||
+            session != widget.api.sessionGeneration)
+          return;
+        final removed = (data['removed'] as List? ?? [])
+            .whereType<String>()
+            .toSet();
+        final combined = <String, Map<String, dynamic>>{
+          for (final row in records(saved['messages']))
+            row['id'] as String: removed.contains(row['id'])
+                ? {
+                    'id': row['id'],
+                    'sequence': row['sequence'],
+                    'removed': true,
+                  }
+                : row,
+          for (final row in records(data['items'])) row['id'] as String: row,
+        };
+        final merged = combined.values.toList()
+          ..sort(
+            (a, b) => (b['sequence'] as int).compareTo(a['sequence'] as int),
+          );
+        await vault.saveRoom(id, {
+          'messages': merged,
+          'cursor': data['cursor'] ?? cursor,
+        });
+        for (final idOfMessage in removed) {
+          await vault.removeAttachment(id, idOfMessage);
+        }
+      } catch (_) {
+        // Requests can change while a student uses another phone. Retry on refresh.
+      }
     }
   }
 
@@ -153,10 +266,18 @@ class _StudentCommunityState extends State<StudentCommunity> {
                           title: Text('${entry.value}'),
                           trailing: TextButton(
                             onPressed: () async {
-                              final revised = {...names}..remove(entry.key);
-                              await vault.saveBlocks(revised);
-                              if (context.mounted)
-                                setDialogState(() => names.remove(entry.key));
+                              try {
+                                await widget.api.postJson('/community/blocks', {
+                                  'student_id': entry.key,
+                                  'blocked': false,
+                                });
+                                final revised = {...names}..remove(entry.key);
+                                await vault.saveBlocks(revised);
+                                if (context.mounted)
+                                  setDialogState(() => names.remove(entry.key));
+                              } catch (error) {
+                                if (context.mounted) nuMessage(context, error);
+                              }
                             },
                             child: const Text('Unblock'),
                           ),
@@ -176,32 +297,164 @@ class _StudentCommunityState extends State<StudentCommunity> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (_active && !_conversationOpen && _directory?['accepted'] == true)
+      unawaited(_load(quiet: true));
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   IconData _icon(String kind) => switch (kind) {
+    'direct' => Icons.person_outline,
     'course' => Icons.menu_book_outlined,
     'centre' => Icons.location_on_outlined,
     'programme' => Icons.school_outlined,
     _ => Icons.forum_outlined,
   };
 
+  Future<void> _openRoom(Map<String, dynamic> room) async {
+    final vault = _vault;
+    if (vault == null || _conversationOpen) return;
+    _conversationOpen = true;
+    try {
+      if (room['local_only'] != true)
+        await vault.rememberChat(room['id'] as String, {'room': room});
+      if (!mounted) return;
+      await pushNu(
+        context,
+        GroupConversation(api: widget.api, vault: vault, room: room),
+      );
+      if (mounted) setState(() => _search.clear());
+    } finally {
+      _conversationOpen = false;
+      if (mounted) await _load(quiet: true);
+    }
+  }
+
+  Future<void> _pin(Map<String, dynamic> room, bool selected) async {
+    final vault = _vault;
+    if (vault == null) return;
+    try {
+      await vault.rememberChat(room['id'] as String, {
+        'room': room,
+        'pinned': selected,
+      });
+      final refreshed = await vault.chats();
+      if (mounted) setState(() => _chats = refreshed);
+    } catch (error) {
+      if (mounted) nuMessage(context, error);
+    }
+  }
+
+  bool _unread(Map<String, dynamic> room) =>
+      (room['last_sequence'] as int? ?? 0) >
+      ((_chats[room['id']] as Map?)?['seen'] as int? ?? 0);
+
+  Widget _row(Map<String, dynamic> room) {
+    final pinned = (_chats[room['id']] as Map?)?['pinned'] == true;
+    final request =
+        room['kind'] == 'direct' &&
+        room['incoming'] == true &&
+        room['state'] == 'pending';
+    return NuPanel(
+      padding: 0,
+      child: ListTile(
+        minVerticalPadding: 10,
+        leading: Icon(
+          _icon('${room['kind']}'),
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        title: Text(
+          '${room['title']}',
+          style: TextStyle(
+            fontWeight: _unread(room) || request
+                ? FontWeight.w800
+                : FontWeight.w600,
+          ),
+        ),
+        subtitle: Text(
+          ([
+            room['local_only'] == true
+                ? 'Saved on this device'
+                : room['subtitle'],
+            if (request) 'Accept or decline',
+            if (!request && _unread(room)) 'New messages',
+            if (pinned) 'Pinned',
+          ]).join(' · '),
+        ),
+        trailing: PopupMenuButton<bool>(
+          tooltip: 'Chat options for ${room['title']}',
+          icon: Icon(pinned ? Icons.push_pin : Icons.more_vert),
+          onSelected: (value) => _pin(room, value),
+          itemBuilder: (_) => [
+            PopupMenuItem(
+              value: !pinned,
+              child: Text(pinned ? 'Unpin chat' : 'Pin chat'),
+            ),
+          ],
+        ),
+        onTap: () => _openRoom(room),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final directory = _directory;
     final accepted = directory?['accepted'] == true;
+    final groups = records(directory?['rooms']);
+    final private = records(directory?['inbox']);
+    final live = [...groups, ...private].map((room) => room['id']).toSet();
+    final offline = [
+      for (final entry in _chats.entries)
+        if (!live.contains(entry.key) &&
+            entry.value is Map &&
+            (entry.value as Map)['room'] is Map)
+          {
+            ...Map<String, dynamic>.from((entry.value as Map)['room'] as Map),
+            'local_only': true,
+          },
+    ];
     final query = _search.text.trim().toLowerCase();
-    final rooms = records(directory?['rooms']).where(
-      (room) =>
-          '${room['title']} ${room['subtitle']}'.toLowerCase().contains(query),
-    );
+    final rooms =
+        [
+              ...(_inbox ? private : groups),
+              ...offline.where((room) => (room['kind'] == 'direct') == _inbox),
+            ]
+            .where(
+              (room) => '${room['title']} ${room['subtitle']}'
+                  .toLowerCase()
+                  .contains(query),
+            )
+            .toList()
+          ..sort((a, b) {
+            final aPinned = (_chats[a['id']] as Map?)?['pinned'] == true;
+            final bPinned = (_chats[b['id']] as Map?)?['pinned'] == true;
+            if (aPinned != bPinned) return aPinned ? -1 : 1;
+            return (b['last_time'] as int? ?? 0).compareTo(
+              a['last_time'] as int? ?? 0,
+            );
+          });
+    final newInbox = private
+        .where(
+          (room) =>
+              _unread(room) ||
+              (room['incoming'] == true && room['state'] == 'pending'),
+        )
+        .length;
     return NuPage(
       title: 'Student Community',
       actions: [
         if (directory != null)
           PopupMenuButton<String>(
+            tooltip: 'Community settings',
             onSelected: (action) =>
                 action == 'rules' ? _rules(join: false) : _manageBlocked(),
             itemBuilder: (_) => const [
@@ -217,24 +470,28 @@ class _StudentCommunityState extends State<StudentCommunity> {
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
           children: [
             if (_account == null)
-              GlassSurface(
-                padding: const EdgeInsets.all(18),
+              NuPanel(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Sign in to join NOUN groups.'),
+                    const Text(
+                      'Sign in to join NOUN groups, send private messages and share student updates.',
+                    ),
                     const SizedBox(height: 10),
                     GlassAction(label: 'Sign in', onPressed: _signIn),
                   ],
                 ),
               )
             else if (_loading && directory == null)
-              const Center(child: CircularProgressIndicator())
+              const Center(
+                child: CircularProgressIndicator(
+                  semanticsLabel: 'Loading Student Community',
+                ),
+              )
             else if (directory == null)
               AsyncError('${_error ?? 'The community could not load.'}', _load)
             else if (!accepted)
-              GlassSurface(
-                padding: const EdgeInsets.all(18),
+              NuPanel(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -257,43 +514,65 @@ class _StudentCommunityState extends State<StudentCommunity> {
               )
             else ...[
               if (_offline)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    'Offline groups and saved chats',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('Offline · your saved chats are available'),
                 ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Group chats'),
+                    selected: !_inbox,
+                    onSelected: (_) => setState(() {
+                      _inbox = false;
+                      _search.clear();
+                    }),
+                  ),
+                  ChoiceChip(
+                    label: Text(
+                      newInbox > 0
+                          ? 'Private inbox ($newInbox)'
+                          : 'Private inbox',
+                    ),
+                    selected: _inbox,
+                    onSelected: (_) => setState(() {
+                      _inbox = true;
+                      _search.clear();
+                    }),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => pushNu(
+                      context,
+                      CommunityUpdates(api: widget.api, rooms: groups),
+                    ),
+                    icon: const Icon(Icons.campaign_outlined),
+                    label: const Text('Posts and statuses'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               TextField(
                 controller: _search,
-                decoration: const InputDecoration(
-                  hintText: 'Find a NOUN group',
-                  prefixIcon: Icon(Icons.search_rounded),
+                decoration: InputDecoration(
+                  labelText: _inbox ? 'Find a private chat' : 'Find a group',
+                  prefixIcon: const Icon(Icons.search),
                 ),
                 onChanged: (_) => setState(() {}),
               ),
-              const SizedBox(height: 14),
-              if (rooms.isEmpty) const Text('No groups match your search.'),
-              for (final room in rooms)
-                GlassRow(
-                  icon: _icon('${room['kind']}'),
-                  title: '${room['title']}',
-                  subtitle: '${room['subtitle']}',
-                  onTap: () {
-                    final vault = _vault;
-                    if (vault != null && _account != null) {
-                      pushNu(
-                        context,
-                        GroupConversation(
-                          api: widget.api,
-                          vault: vault,
-                          room: room,
-                        ),
-                      );
-                    }
-                  },
+              const SizedBox(height: 12),
+              if (rooms.isEmpty)
+                Text(
+                  query.isNotEmpty
+                      ? 'No chats match your search.'
+                      : _inbox
+                      ? 'To start a private chat, open a group and choose “Message privately” from a student’s message options.'
+                      : 'No groups are available. Add your courses, study centre or programme to your student profile.',
                 ),
-              if (records(directory['rooms']).length == 1)
+              for (final room in rooms) _row(room),
+              if (!_inbox && groups.length == 1)
                 const Padding(
                   padding: EdgeInsets.fromLTRB(5, 8, 5, 0),
                   child: Text(

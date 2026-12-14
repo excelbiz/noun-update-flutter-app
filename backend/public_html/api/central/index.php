@@ -66,7 +66,7 @@ try {
     // Mobile endpoint accepts bearer tokens only, never ambient browser cookies.
     unset($_COOKIE[NU_AUTH_COOKIE]);
     $body = [];
-    $communityUpload=$method==='POST' && preg_match('#^/community/rooms/[a-z0-9-]{3,32}/attachment$#D',$route);
+    $communityUpload=$method==='POST' && preg_match('#^/community/rooms/[a-z0-9_-]{3,39}/attachment$#D',$route);
     if ($method === 'POST' && $route !== '/profile/photo' && !$communityUpload) {
         $limit = str_starts_with($route,'/pop-bank/') ? 160000 : 65536;
         $raw = file_get_contents('php://input', false, null, 0, $limit+1);
@@ -145,13 +145,31 @@ try {
             $community->accept($accountId,$body['version']??null);
             response(['data'=>$community->profile($accountId,$rooms)]);
         }
-        if (preg_match('#^/community/rooms/([a-z0-9-]{3,32})/(messages|attachment|media/([a-f0-9]{32})|report/([a-f0-9]{32}))$#D',$route,$matchRoom)) {
+        if ($method==='GET' && $route==='/community/updates') {
+            response(['data'=>$community->updates($accountId,$rooms)]);
+        }
+        if ($method==='POST' && $route==='/community/blocks') {
+            $community->setBlock($accountId,$body['student_id']??null,$body['blocked']??null);
+            response(['data'=>['saved'=>true]]);
+        }
+        if ($method==='POST' && $route==='/community/inbox') {
+            $source=$body['room']??null;
+            $message=$body['message_id']??null;
+            if (!in_array($source,array_column($rooms,'id'),true) || !is_string($message)) {
+                failure(404,'COMMUNITY_ROOM','Find the student’s message in a group you share.');
+            }
+            $name=(string)($account['display_name']??'NOUN student');
+            response(['data'=>$community->startDirect($accountId,$name,$source,$message)]);
+        }
+        if (preg_match('#^/community/rooms/([a-z0-9_-]{3,39})/(messages|attachment|decision|(?:media|report|react)/([a-f0-9]{32}))$#D',$route,$matchRoom)) {
             $room=$matchRoom[1];
-            if (!in_array($room,array_column($rooms,'id'),true)) failure(404,'COMMUNITY_ROOM','This group is outside your student workspace.');
+            if (!in_array($room,array_column($rooms,'id'),true) && $community->directRoom($accountId,$room)===null) {
+                failure(404,'COMMUNITY_ROOM','This conversation is unavailable for your account.');
+            }
             $action=$matchRoom[2];
             if ($method==='GET' && $action==='messages') {
                 $after=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
-                if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the group to continue.');
+                if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the conversation to continue.');
                 response(['data'=>$community->messages($accountId,$room,$after)]);
             }
             if ($method==='POST' && ($action==='messages' || $action==='attachment')) {
@@ -162,11 +180,17 @@ try {
                 $data=$community->send($accountId,$name,$room,$communityUpload?$_POST:$body,$communityUpload?($_FILES['media']??[]):null);
                 response(['data'=>$data]);
             }
-            if ($method==='POST' && isset($matchRoom[4]) && $matchRoom[4]!=='') {
-                $community->report($accountId,$room,$matchRoom[4],$body['reason']??null);
+            if ($method==='POST' && $action==='decision') {
+                response(['data'=>$community->decideDirect($accountId,$room,$body['decision']??null)]);
+            }
+            if ($method==='POST' && str_starts_with($action,'report/')) {
+                $community->report($accountId,$room,$matchRoom[3],$body['reason']??null);
                 response(['data'=>['reported'=>true]]);
             }
-            if ($method==='GET' && isset($matchRoom[3]) && $matchRoom[3]!=='') {
+            if ($method==='POST' && str_starts_with($action,'react/')) {
+                response(['data'=>$community->react($accountId,$room,$matchRoom[3],$body['reaction']??null)]);
+            }
+            if ($method==='GET' && str_starts_with($action,'media/')) {
                 $file=$community->attachment($accountId,$room,$matchRoom[3]);
                 header('Cache-Control: private, no-store');
                 header('Content-Type: '.$file['mime']);

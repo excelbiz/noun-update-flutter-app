@@ -15,7 +15,7 @@ class CommunityVault {
 
   final Directory root;
   static final _id = RegExp(r'^[a-f0-9]{32}$');
-  static final _room = RegExp(r'^[a-z0-9-]{3,32}$');
+  static final _room = RegExp(r'^[a-z0-9_-]{3,39}$');
   Future<void> _writes = Future<void>.value();
 
   static Future<CommunityVault> open(String accountId) async {
@@ -54,26 +54,71 @@ class CommunityVault {
     }
   }
 
-  Future<void> _write(String path, Map<String, dynamic> data) async {
-    final value = jsonEncode(data);
-    final next = _writes.catchError((Object _) {}).then((_) async {
-      final temporary = File('$path.pending');
-      await temporary.parent.create(recursive: true);
-      await temporary.writeAsString(value, flush: true);
-      await temporary.rename(path);
-    });
+  Future<void> _serial(Future<void> Function() action) {
+    final next = _writes.catchError((Object _) {}).then((_) => action());
     _writes = next;
-    await next;
+    return next;
+  }
+
+  Future<void> _writeFile(String path, String value) async {
+    final temporary = File('$path.pending');
+    await temporary.parent.create(recursive: true);
+    await temporary.writeAsString(value, flush: true);
+    await temporary.rename(path);
+  }
+
+  Future<void> _write(String path, Map<String, dynamic> data) {
+    final value = jsonEncode(data);
+    return _serial(() => _writeFile(path, value));
   }
 
   Future<Map<String, dynamic>> directory() =>
       _read('${root.path}/directory.json');
   Future<void> saveDirectory(Map<String, dynamic> data) =>
       _write('${root.path}/directory.json', data);
-  Future<Map<String, dynamic>> room(String room) =>
-      _read('${_roomPath(room)}/messages.json');
+  Future<Map<String, dynamic>> room(String room) async {
+    await _writes.catchError((Object _) {});
+    return _read('${_roomPath(room)}/messages.json');
+  }
+
   Future<void> saveRoom(String room, Map<String, dynamic> data) =>
       _write('${_roomPath(room)}/messages.json', data);
+
+  String get _chatPreferences => '${root.path}/chats.json';
+
+  Future<Map<String, dynamic>> chats() => _read(_chatPreferences);
+
+  Future<void> rememberChat(String room, Map<String, dynamic> change) {
+    _roomPath(room);
+    return _serial(() async {
+      final preferences = await chats();
+      final previous = Map<String, dynamic>.from(
+        preferences[room] as Map? ?? {},
+      );
+      preferences[room] = {...previous, ...change};
+      await _writeFile(_chatPreferences, jsonEncode(preferences));
+    });
+  }
+
+  Future<void> clearChat(String room, int through) => _serial(() async {
+    final path = _roomPath(room);
+    final history = await _read('$path/messages.json');
+    final cursor = history['cursor'] as int? ?? 0;
+    final seen = cursor > through ? cursor : through;
+    // Keep only the delivery position so cleared messages cannot reappear.
+    await _writeFile(
+      '$path/messages.json',
+      jsonEncode({'cursor': seen, 'messages': []}),
+    );
+    final directory = Directory(path);
+    await for (final file in directory.list()) {
+      if (file is File &&
+          (file.path.endsWith('.media') ||
+              file.path.endsWith('.media.pending'))) {
+        await file.delete();
+      }
+    }
+  });
 
   Future<Map<String, dynamic>> blocks() => _read('${root.path}/blocked.json');
   Future<void> saveBlocks(Map<String, dynamic> blocked) =>

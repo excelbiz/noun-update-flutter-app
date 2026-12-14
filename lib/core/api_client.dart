@@ -404,12 +404,13 @@ class ApiClient {
   }
 
   static const communityMediaLimit = 12 * 1024 * 1024;
-  static final _communityRoom = RegExp(r'^(general|course-[a-z]{2,8}[0-9]{3}|(centre|programme)-[a-f0-9]{20})$');
+  static final _communityRoom = RegExp(r'^(general|course-[a-z0-9_-]{5,32}|(?:centre|programme)-[a-f0-9]{20}|dm-[a-f0-9]{28})$');
   static final _communityMessage = RegExp(r'^[a-f0-9]{32}$');
 
   Future<Map<String, dynamic>> sendCommunityAttachment(
-    String room, String requestId, String kind, String caption, Uint8List data,
-  ) async {
+    String room, String requestId, String kind, String caption, Uint8List data, {
+    String category = 'chat', Map<String, dynamic>? reply,
+  }) async {
     if (!_communityRoom.hasMatch(room) || !_communityMessage.hasMatch(requestId) ||
         !const {'image', 'video', 'audio', 'voice'}.contains(kind)) {
       throw const ApiException('The community attachment is unavailable.');
@@ -424,7 +425,10 @@ class ApiClient {
     if (!request.headers.containsKey('Authorization') || generation != _sessionGeneration) {
       throw const ApiException('Sign in to send a message.', statusCode: 401);
     }
-    request.fields.addAll({'request_id': requestId, 'kind': kind, 'text': caption});
+    request.fields.addAll({
+      'request_id': requestId, 'kind': kind, 'text': caption, 'category': category,
+      if (reply != null) 'reply': jsonEncode(reply),
+    });
     request.files.add(http.MultipartFile.fromBytes('media', data, filename: 'attachment'));
     final reply = await _client.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 55));
     if (generation != _sessionGeneration) throw const ApiException('Your account changed.');
@@ -557,7 +561,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.23',
+      'X-App-Version': '0.10.24',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

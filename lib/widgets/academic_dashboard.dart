@@ -462,24 +462,26 @@ class AcademicDashboard extends StatelessWidget {
               const SizedBox(height: 8),
               DashboardTools(onOpen: onOpen),
               const SizedBox(height: 8),
-              GlassSurface(
-                onTap: () => onOpen('study-rewards'),
-                padding: const EdgeInsets.all(9),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.redeem_outlined,
-                      size: 18,
-                      color: theme.colorScheme.primary,
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (final entry in const [
+                  ('app-guide', 'App guide', Icons.help_outline_rounded),
+                  ('study-rewards', 'Rewards', Icons.redeem_outlined),
+                ]) ...[
+                  if (entry.$1 == 'study-rewards') const SizedBox(width: 8),
+                  Expanded(
+                    child: GlassSurface(
+                      onTap: () => onOpen(entry.$1),
+                      padding: const EdgeInsets.all(9),
+                      child: Row(children: [
+                        Icon(entry.$3, size: 18, color: theme.colorScheme.primary),
+                        const SizedBox(width: 6),
+                        Expanded(child: Text(entry.$2, style: theme.textTheme.labelLarge)),
+                        const Icon(Icons.chevron_right_rounded, size: 17),
+                      ]),
                     ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text('Rewards', style: theme.textTheme.labelLarge),
-                    ),
-                    const Icon(Icons.chevron_right_rounded, size: 17),
-                  ],
-                ),
-              ),
+                  ),
+                ],
+              ]),
               const SizedBox(height: 5),
               _SectionHeading(
                 title: 'Upcoming Exams',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/native_routes.dart';
+import '../core/feature_help.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
@@ -77,11 +78,12 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
       ...widget.services
           .where((s) => studentRoute('${s['id']}') == StudentRoute.info),
     ];
+    String describe(String id) => guideForService(id)?.purpose ?? serviceCaption(id);
     final shown = menu.where((s) {
       final id = '${s['id']}', route = studentRoute('${s['id']}')!;
       if (tab == 'Pinned' && !widget.pins.contains(id)) return false;
       if (groups.contains(tab) && group(route) != tab) return false;
-      return '${serviceLabel(id, '${s['label']}')} ${serviceCaption(id)} ${group(route)}'
+      return '${serviceLabel(id, '${s['label']}')} ${describe(id)} ${group(route)}'
           .toLowerCase()
           .contains(query);
     }).toList();
@@ -147,7 +149,7 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
                             icon: GlassLineIcon(serviceIcon('${s['id']}'),
                                 tone: serviceColour('${s['id']}'), size: 40),
                             title: serviceLabel('${s['id']}', '${s['label']}'),
-                            subtitle: serviceCaption('${s['id']}'),
+                            subtitle: describe('${s['id']}'),
                             onTap: () => widget.onOpen(s),
                             trailing: IconButton(
                               tooltip: widget.pins.contains(s['id'])

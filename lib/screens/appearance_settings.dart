@@ -40,6 +40,16 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
         catch(_){if(mounted)nuMessage(context,'The bottom menu preference could not be saved.');}
         finally{if(mounted)setState(()=>saving=false);}
       })),
+    NuPanel(child:SwitchListTile(
+      contentPadding:EdgeInsets.zero,
+      title:const Text('Guided tips',style:TextStyle(fontWeight:FontWeight.w700)),
+      subtitle:const Text('Show a short explanation at the top of supported screens.'),
+      value:a.guidedHelp,onChanged:saving?null:(value)async{
+        setState(()=>saving=true);
+        try{await a.setGuidedHelp(value);}
+        catch(_){if(mounted)nuMessage(context,'The guided tips preference could not be saved.');}
+        finally{if(mounted)setState(()=>saving=false);}
+      })),
     NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Text size',style:TextStyle(fontWeight:FontWeight.w700)),const SizedBox(height:8),Wrap(spacing:8,children:[for(final size in Appearance.textSizes.keys)ChoiceChip(label:Text(size),selected:a.textSize==size,onSelected:saving?null:(_)=>save(textSize:size))])])),
     NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Reading font',style:TextStyle(fontWeight:FontWeight.w700)),for(final entry in Appearance.fonts.entries)ListTile(contentPadding:EdgeInsets.zero,title:Text(entry.key,style:TextStyle(fontFamily:entry.value.isEmpty?null:entry.value)),subtitle:Text('Clear ideas. Confident learning.',style:TextStyle(fontFamily:entry.value.isEmpty?null:entry.value,fontSize:12)),trailing:Icon(a.font==entry.key?Icons.radio_button_checked:Icons.radio_button_off,color:Theme.of(context).colorScheme.primary),onTap:saving?null:()=>save(font:entry.key))])),
     NuPanel(child:SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Data saver',style:TextStyle(fontWeight:FontWeight.w700)),subtitle:const Text('Remember that you prefer lighter network usage on mobile data. Resource screens can use this preference as native/offline support expands.'),value:a.dataSaver,onChanged:saving?null:(v)=>save(dataSaver:v))),

@@ -1,4 +1,6 @@
 import 'glass_components.dart';
+import 'feature_guidance.dart';
+import '../core/feature_help.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../core/skin_theme.dart';
@@ -131,12 +133,22 @@ class NuPanel extends StatelessWidget {
   ]),child:glass?ClipRRect(borderRadius:BorderRadius.circular(radius),child:BackdropFilter(filter:ui.ImageFilter.blur(sigmaX:5,sigmaY:5),child:panel)):panel);
  }
 }
-class NuPage extends StatelessWidget {const NuPage({super.key,required this.title,required this.child,this.actions});final String title;final Widget child;final List<Widget>? actions;
+class NuPage extends StatelessWidget {const NuPage({super.key,required this.title,required this.child,this.actions,this.helpTopic});final String title;final Widget child;final List<Widget>? actions;final String? helpTopic;
  @override Widget build(BuildContext context){
  final t=SkinTokens.of(context);
+ final guide=guideForTitle(helpTopic??title)??FeatureHelpScope.maybeOf(context);
+ final appBarActions=<Widget>[
+  ...?actions,
+  if(guide!=null)IconButton(
+   tooltip:'How to use this page',
+   onPressed:()=>showFeatureGuide(context,guide),
+   icon:const Icon(Icons.help_outline_rounded),
+  ),
+ ];
+ final body=GuidedBody(guide:guide,child:child);
  if(GreenGlass.of(context)!=null)return Scaffold(
   appBar:AppBar(
-   title:Text(title,maxLines:2,overflow:TextOverflow.ellipsis),actions:actions,
+   title:Text(title,maxLines:2,overflow:TextOverflow.ellipsis),actions:appBarActions,
    centerTitle:true,
    leading:ModalRoute.of(context)?.canPop==true?IconButton(
      tooltip:MaterialLocalizations.of(context).backButtonTooltip,
@@ -145,9 +157,9 @@ class NuPage extends StatelessWidget {const NuPage({super.key,required this.titl
    bottom:PreferredSize(preferredSize:const Size.fromHeight(.7),child:Divider(
      height:.7,thickness:.7,color:Theme.of(context).colorScheme.outlineVariant)),
   ),
-  body:SkinBackdrop(child:SafeArea(top:false,child:child)),
+  body:SkinBackdrop(child:SafeArea(top:false,child:body)),
  );
- if(!t.skin.isPremium)return Scaffold(backgroundColor:nuDeep,appBar:AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:30),const SizedBox(width:9),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800)),Text(title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10,color:Color(0xffc9e9dc)))]))]),actions:actions),body:ClipRRect(borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),child:SkinBackdrop(child:SafeArea(top:false,child:child))));
+ if(!t.skin.isPremium)return Scaffold(backgroundColor:nuDeep,appBar:AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:30),const SizedBox(width:9),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:17,fontWeight:FontWeight.w800)),Text(title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10,color:Color(0xffc9e9dc)))]))]),actions:appBarActions),body:ClipRRect(borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),child:SkinBackdrop(child:SafeArea(top:false,child:body))));
  final scale=MediaQuery.textScalerOf(context).scale(14)/14;
  return Scaffold(backgroundColor:t.background,appBar:AppBar(backgroundColor:t.background,foregroundColor:t.ink,
   toolbarHeight:70+(scale-1).clamp(0,2)*48,elevation:0,scrolledUnderElevation:0,
@@ -155,7 +167,7 @@ class NuPage extends StatelessWidget {const NuPage({super.key,required this.titl
   title:Row(children:[const BrandLogo(size:30),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
    Text(title,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontFamily:t.displayFont,fontSize:19,fontWeight:t.headingWeight,color:t.ink)),
    const SizedBox(height:3),Text('NOUN Update',style:TextStyle(fontFamily:t.bodyFont,fontSize:10,color:t.ink.withValues(alpha:.65))),
-  ]))]),actions:actions),body:SkinBackdrop(child:SafeArea(top:false,child:child)));
+  ]))]),actions:appBarActions),body:SkinBackdrop(child:SafeArea(top:false,child:body)));
  }}
 class NativeUnavailable extends StatelessWidget {const NativeUnavailable(this.title,{super.key});final String title;
  @override Widget build(BuildContext context)=>NuPage(title:title,child:Center(child:Padding(padding:EdgeInsets.all(28),child:Column(mainAxisSize:MainAxisSize.min,children:[GlossIcon(serviceIcon(title)),SizedBox(height:24),Text('$title is not connected yet',textAlign:TextAlign.center,style:TextStyle(fontSize:22,fontWeight:FontWeight.w800)),SizedBox(height:12),Text('This service will become available here when its app integration is enabled. You can continue using the other app tools.',textAlign:TextAlign.center),SizedBox(height:20),OutlinedButton(onPressed:()=>Navigator.pop(context),child:Text('Back to tools'))]))));}
