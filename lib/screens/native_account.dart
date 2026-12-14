@@ -10,7 +10,6 @@ import '../core/skin_theme.dart';
 import '../widgets/editorial_layouts.dart';
 import '../widgets/bold_layouts.dart';
 import '../widgets/future_tech_layouts.dart';
-import 'native_tools.dart';
 
 class NativeAuth extends StatefulWidget {
   const NativeAuth(this.api, {super.key, this.initialMode = 'login'});
