@@ -42,12 +42,12 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
           'Exam prep',
         StudentRoute.materials ||
         StudentRoute.courses ||
-        StudentRoute.studyHub =>
+        StudentRoute.studyHub ||
+        StudentRoute.community =>
           'Study',
         StudentRoute.timetable ||
         StudentRoute.calendar ||
         StudentRoute.fees ||
-        StudentRoute.result ||
         StudentRoute.cgpa =>
           'Planning',
         _ => 'Account & help',

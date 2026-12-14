@@ -13,3 +13,11 @@ CREATE TABLE IF NOT EXISTS nu_mobile_pop_preparation_limits (
     window_hour BIGINT UNSIGNED NOT NULL,
     requests INT UNSIGNED NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS nu_mobile_pop_papers (
+    id VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    course_code VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    difficulty VARCHAR(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    paper_json JSON NOT NULL,
+    created_at DATETIME NOT NULL,
+    KEY recent_course (course_code, difficulty, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

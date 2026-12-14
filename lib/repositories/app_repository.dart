@@ -58,10 +58,10 @@ class AppCatalogue {
 
   static const tools = <AppTool>[
     AppTool(
-      id: 'result',
-      label: 'Check Result',
-      subtitle: 'View and analyse results',
-      icon: Icons.fact_check_outlined,
+      id: 'exam-summary',
+      label: 'Exam Summary',
+      subtitle: 'Find your exam revision PDFs',
+      icon: Icons.summarize_outlined,
     ),
     AppTool(
       id: 'materials',

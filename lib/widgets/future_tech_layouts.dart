@@ -82,9 +82,9 @@ class TechResourceLayout extends StatelessWidget{
  final List<Map<String,dynamic>> services;final bool study;final void Function(Map<String,dynamic>) onOpen,onTogglePin;
  final VoidCallback onCourses,onSearch,onUpdates;final ValueChanged<String> onSearchChanged;final String search;final Set<String> pinned;
  @override Widget build(BuildContext c){
-  final ids=study?['my-courses','course-summary','exam-summary','past-questions','courses','study-hub']:['fees','personalized-timetable','result','cgpa-calculator','mock','project-topic-generator'];
+  final ids=study?['my-courses','course-summary','exam-summary','past-questions','courses','study-hub']:['fees','personalized-timetable','exam-summary','cgpa-calculator','mock','project-topic-generator'];
   const captions={'my-courses':'View and manage all your courses','course-summary':'Key points and simplified notes','exam-summary':'Likely questions and exam focus','past-questions':'Access past questions & answers','courses':'Download study materials','study-hub':'Smart resources for better learning',
-   'fees':'Check current school fees','personalized-timetable':'Create and manage your study plan','result':'Check and track your results','cgpa-calculator':'Calculate your CGPA instantly','mock':'Practise with CBT-style questions','project-topic-generator':'Get research project topic ideas'};
+   'fees':'Check current school fees','personalized-timetable':'Create and manage your study plan','cgpa-calculator':'Calculate your CGPA instantly','mock':'Practise with CBT-style questions','project-topic-generator':'Get research project topic ideas'};
   final rows=<Widget>[];
   for(final id in ids){if(id=='my-courses'){rows.add(TechResourceRow(id:id,title:'My Courses',caption:captions[id]!,onTap:onCourses));continue;}
    final found=services.where((s)=>s['id']==id);if(found.isEmpty)continue;final s=found.first;
@@ -161,8 +161,8 @@ class TechHomeLayout extends StatelessWidget{
  final VoidCallback onCourses,onSearch,onFund,onExam;final List<Widget> extra;
  @override Widget build(BuildContext c){final large=MediaQuery.textScalerOf(c).scale(12)>16;
   final quick=<({String title,IconData icon,Color tone,VoidCallback tap})>[(title:'My Courses',icon:Icons.menu_book_rounded,tone:const Color(0xff0b724b),tap:onCourses)];
-  for(final id in ['result','fees','personalized-timetable']){final rows=services.where((s)=>s['id']==id);if(rows.isEmpty)continue;final row=rows.first;
-   quick.add((title:switch(id){'result'=>'Results','fees'=>'Fees',_=>'Timetable'},icon:techIcon(id),tone:switch(id){'result'=>const Color(0xff276684),'fees'=>const Color(0xff9b7114),_=>const Color(0xff663b8a)},tap:()=>onOpen(row)));}
+  for(final id in ['exam-summary','fees','personalized-timetable']){final rows=services.where((s)=>s['id']==id);if(rows.isEmpty)continue;final row=rows.first;
+   quick.add((title:switch(id){'exam-summary'=>'Exam Summary','fees'=>'Fees',_=>'Timetable'},icon:techIcon(id),tone:switch(id){'exam-summary'=>const Color(0xff276684),'fees'=>const Color(0xff9b7114),_=>const Color(0xff663b8a)},tap:()=>onOpen(row)));}
   Widget cell(int i)=>TechPanel(padding:9,onTap:quick[i].tap,child:Column(children:[TechGlyph(quick[i].icon,color:quick[i].tone,size:29),const SizedBox(height:6),Text(quick[i].title,style:techText(c,size:9),textAlign:TextAlign.center)]));
   return ListView(key:const PageStorageKey('home'),padding:const EdgeInsets.fromLTRB(16,6,16,24),children:[
    TechPanel(onTap:onSearch,padding:10,child:Row(children:[const Icon(Icons.search,size:18),const SizedBox(width:8),Expanded(child:Text('Search anything (courses, news, tools…)',style:techText(c,size:10)))])),const SizedBox(height:11),

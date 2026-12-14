@@ -87,12 +87,12 @@ void main(){
    expect(api.writes,isEmpty);await tester.pump(const Duration(seconds:5));await tester.pumpAndSettle();
    await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();
    expect(find.text('Tools & Wallet'),findsOneWidget);expect(find.text('Explore'),findsOneWidget);expect(find.text('Active'),findsNothing);
-   for(final title in ['Fee Checker','Personalised Timetable','Mock e-Exam','Result Checker','CGPA Calculator']){expect(find.text(title),findsWidgets);}
+   for(final title in ['Fee Checker','Personalised Timetable','Mock e-Exam','Exam Summary','CGPA Calculator']){expect(find.text(title),findsWidgets);}
    expect(tester.takeException(),isNull);
    if(screenshots)await capture(tester,key,'bold-tools-$suffix');
    await tester.tap(find.text('See All').first);await tester.pumpAndSettle();
-   await tester.enterText(find.byType(TextField),'result');await tester.pumpAndSettle();
-   expect(find.byType(TextField),findsOneWidget);expect(find.text('Result Checker'),findsWidgets);expect(tester.takeException(),isNull);
+   await tester.enterText(find.byType(TextField),'exam summary');await tester.pumpAndSettle();
+   expect(find.byType(TextField),findsOneWidget);expect(find.text('Exam Summary'),findsWidgets);expect(tester.takeException(),isNull);
    await tester.tap(find.text('Wallet').last);await tester.pumpAndSettle();
    expect(find.byKey(const PageStorageKey('wallet')),findsOneWidget);expect(find.text('₦5,000.00'),findsOneWidget);
    expect(find.text('+₦5,000.00'),findsOneWidget);expect(find.text('−₦500.00'),findsOneWidget);expect(tester.takeException(),isNull);
@@ -109,7 +109,7 @@ void main(){
    if(screenshots)await capture(tester,key,'bold-welcome-$suffix');
    await tester.scrollUntilVisible(find.text('Sign In'),100,scrollable:find.byType(Scrollable).first);
    await tester.tap(find.text('Sign In'));await tester.pumpAndSettle();
-   expect(find.widgetWithText(TextField,'Email address'),findsOneWidget);expect(find.widgetWithText(TextField,'Password'),findsOneWidget);
+   expect(find.widgetWithText(TextField,'Email or matric number'),findsOneWidget);expect(find.widgetWithText(TextField,'Password'),findsOneWidget);
    expect(tester.takeException(),isNull);expect(api.writes,isEmpty);expect(PremiumService.instance.isPremium,isFalse);
    expect((await SharedPreferences.getInstance()).getString('nu-study-bold-sample-EDU302'),isNull);
    await tester.pumpWidget(const SizedBox.shrink());

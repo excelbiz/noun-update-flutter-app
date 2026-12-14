@@ -208,6 +208,12 @@ final class NuWebsiteExamOrders
         return $this->reader->readPurchase($file['file_path'],$file['current'],$account,$page,$revision);
     }
 
+    public function export(int $order,int $slot,string $password): array
+    {
+        $file=$this->ownedFile($order,$slot);
+        return $this->reader->exportPurchase($file['file_path'],$file['current'],$this->account,$password);
+    }
+
     public function document(int $order, int $slot): array
     {
         $file = $this->ownedFile($order,$slot);

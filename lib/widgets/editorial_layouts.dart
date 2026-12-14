@@ -130,7 +130,7 @@ class EditorialQuickTools extends StatelessWidget {
     Widget tile(int i) {
       final s = items[i], id = '${s['id']}';
       final tone = switch(id) {'past-questions' => editorialGreen, 'courses' => editorialRed, 'personalized-timetable' => editorialGold, _ => editorialGreen};
-      final label = switch(id) {'courses' => 'Study Materials', 'personalized-timetable' => 'Exam Timetable', 'result' => 'Results Checker', _ => serviceLabel(id, '${s['label']}')};
+      final label = switch(id) {'courses' => 'Study Materials', 'personalized-timetable' => 'Exam Timetable', _ => serviceLabel(id, '${s['label']}')};
       return EditorialPanel(padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 5), onTap: () => onOpen(s), child: Column(children: [Container(width: 38, height: 38, decoration: BoxDecoration(gradient: LinearGradient(colors: [Color.lerp(tone, Colors.white, .1)!, tone]), borderRadius: BorderRadius.circular(10)), child: Icon(serviceIcon(id), size: 21, color: Colors.white)), const SizedBox(height: 8), Text(label, textAlign: TextAlign.center, maxLines: 3, style: editorialText(context, size: 10))]));
     }
     if (wideText) return Wrap(spacing: 8, runSpacing: 8, children: [for (var i = 0; i < items.length; i++) SizedBox(width: (constraints.maxWidth - 8) / 2, child: tile(i))]);

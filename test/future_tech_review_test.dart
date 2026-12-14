@@ -61,7 +61,7 @@ void main(){
   if(screenshots)await capture(tester,key,'future-courses-$suffix');await tester.pageBack();await tester.pumpAndSettle();
   await tester.pumpWidget(wrap(NativeAuth(api)));await tester.runAsync(()async{for(final a in ['future-tech-campus','editorial-emblem']){await precacheImage(AssetImage('assets/images/skins/$a.webp'),tester.element(find.byType(NativeAuth)));}});await tester.pumpAndSettle();
   expect(tester.takeException(),isNull);if(screenshots)await capture(tester,key,'future-welcome-$suffix');
-  await tester.scrollUntilVisible(find.text('Sign In'),100,scrollable:find.byType(Scrollable).first);await tester.tap(find.text('Sign In'));await tester.pumpAndSettle();expect(find.widgetWithText(TextField,'Email address'),findsOneWidget);expect(tester.takeException(),isNull);
+  await tester.scrollUntilVisible(find.text('Sign In'),100,scrollable:find.byType(Scrollable).first);await tester.tap(find.text('Sign In'));await tester.pumpAndSettle();expect(find.widgetWithText(TextField,'Email or matric number'),findsOneWidget);expect(tester.takeException(),isNull);
   if(screenshots)await capture(tester,key,'future-signin-$suffix');expect(api.writes,isEmpty);expect(PremiumService.instance.isPremium,isFalse);
  });}
  for(final skin in AppSkin.values){for(final brightness in Brightness.values){testWidgets('Routes retain ${skin.label} ${brightness.name} and its form/dialog theme',(tester)async{

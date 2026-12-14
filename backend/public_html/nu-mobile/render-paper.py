@@ -1,7 +1,11 @@
 """Render one private PDF page with the buyer's viewing reference."""
 
+from __future__ import annotations
+
 from pathlib import Path
+import json
 import re
+import secrets
 import sys
 
 try:
@@ -48,15 +52,16 @@ def encode_jpeg(pixmap) -> bytes:
     raise ReaderIssue("NU_READER_DOCUMENT")
 
 
-def render_page(path: Path, number: int, reference: str, max_pages: int, max_bytes: int) -> bytes:
-    if not -1 <= number <= max_pages <= 1200 or not 1 <= max_bytes <= 50 * 1024 * 1024:
+def render_page(path: Path, number: int, reference: str, max_pages: int, max_bytes: int,
+                master_password: str = "", export_password: str | None = None) -> bytes:
+    if not -2 <= number <= max_pages <= 1200 or not 1 <= max_bytes <= 50 * 1024 * 1024:
         raise ValueError("Invalid page request")
     if number and not re.fullmatch(r"[0-9A-F]{12}", reference):
         raise ValueError("Invalid reader reference")
     if not 0 < path.stat().st_size <= max_bytes:
         raise ReaderIssue("NU_READER_LIMIT")
     with fitz.open(str(path), filetype="pdf") as document:
-        if document.needs_pass and not document.authenticate(""):
+        if document.needs_pass and not document.authenticate(master_password):
             raise ReaderIssue("NU_READER_PASSWORD")
         if not 1 <= len(document) <= max_pages:
             raise ReaderIssue("NU_READER_LIMIT")
@@ -64,6 +69,16 @@ def render_page(path: Path, number: int, reference: str, max_pages: int, max_byt
             raise ReaderIssue("NU_READER_DOCUMENT")
         if number == 0:
             return str(len(document)).encode("ascii")
+        if number == -2:
+            if not export_password or not re.fullmatch(r"NOUN?[0-9]{8,14}", export_password):
+                raise ValueError("Invalid download password")
+            for page in document:
+                stamp_page(page, reference)
+            return document.tobytes(
+                garbage=3, deflate=True, encryption=fitz.PDF_ENCRYPT_AES_256,
+                owner_pw=secrets.token_hex(16), user_pw=export_password,
+                permissions=fitz.PDF_PERM_PRINT | fitz.PDF_PERM_PRINT_HQ,
+            )
         page = document[max(0, number - 1)]
         stamp_page(page, reference)
         scale = min(3, 1500 / max(page.rect.width, page.rect.height))
@@ -74,8 +89,10 @@ def render_page(path: Path, number: int, reference: str, max_pages: int, max_byt
 
 if __name__ == "__main__":
     try:
+        credentials = json.loads(sys.stdin.buffer.read(2048) or b"{}")
         sys.stdout.buffer.write(render_page(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3],
-                                           int(sys.argv[4]), int(sys.argv[5])))
+                                           int(sys.argv[4]), int(sys.argv[5]),
+                                           credentials.get("master", ""), credentials.get("export")))
     except ReaderIssue as error:
         sys.stdout.write(str(error))
         sys.exit(1)

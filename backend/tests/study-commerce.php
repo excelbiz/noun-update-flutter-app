@@ -241,6 +241,20 @@ try{
     check(count($fresh['questions'])===6&&$fresh['difficulty']==='easy'
         &&$bank->prepare(12,'JIL100','easy',$generate)===$fresh&&$generated===1,
         'POP prepares a missing paper once and reopens the website cache');
+    $snapshotCalls=0;
+    $fromGenerator=static function(string $code,string $difficulty)use(&$snapshotCalls):array {
+        $snapshotCalls++;
+        return ['courseCode'=>$code,'courseTitle'=>'Written theory','difficulty'=>$difficulty,'durationMinutes'=>90,
+            'questions'=>array_map(static fn(int $i)=>['text'=>'Fresh website question '.$i,'answer'=>'Fresh model answer '.$i,
+                'compulsory'=>$i===0,'marks'=>$i===0?25:15,'marking_scheme'=>['_question_role'=>$i===0?'compulsory':'optional']],range(0,5))];
+    };
+    $snapshot=$bank->prepare(12,'CIT411','hard',$fromGenerator);
+    check(str_starts_with($snapshot['id'],'site-')&&$bank->paper($snapshot['id'])==$snapshot
+        &&!isset($snapshot['questions'][0]['marking_scheme'])
+        &&$bank->paper($snapshot['id'],true)['questions'][0]['marking_scheme']['_question_role']==='compulsory',
+        'The app opens and grades the exact website paper even when the legacy cache was not filled');
+    check(in_array($snapshot['id'],array_column($bank->catalogue('CIT411','hard')['items'],'id'),true)&&$snapshotCalls===1,
+        'Generated website papers appear in mobile searches without another generation request');
     $content->exec('DROP TABLE nu_mobile_pop_preparation_limits');
     [$status,$json]=request('/pop-bank/status');
     check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','POP readiness identifies missing grading setup');
@@ -362,6 +376,11 @@ try{
     check($status===200&&$json['data']['pages']===1,'The purchased private summary opens in the in-app reader');
     [$status,$bytes]=request($reader.'/page/1',null,'a',['revision'=>$revision]);
     check($status===200&&str_starts_with($bytes,"\xff\xd8\xff"),'The buyer receives a rendered page from the private master');
+    [$status,$secureCopy]=request($reader.'/export',['matric_number'=>'NOU233316694']);
+    check($status===200&&str_starts_with($secureCopy,'%PDF-')&&str_contains($secureCopy,'/Encrypt')
+        &&$debits()===5,'An existing summary purchase can save a password-protected PDF without a second debit');
+    [$status]=request($reader.'/export',['matric_number'=>'NOU233316694'],'b');
+    check($status===404,'The encrypted export also checks the buyer’s entitlement');
     [$status]=request($reader.'/read',null,'b');
     check($status===404,'Another account cannot open the purchased private summary');
     [$status]=request($reader.'/pdf');

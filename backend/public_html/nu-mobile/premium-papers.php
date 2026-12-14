@@ -7,7 +7,7 @@ require_once __DIR__.'/paper-reader.php';
 /** Read website purchases and sell access to the in-app reader. */
 function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, string $root, array $config, array $body): never
 {
-    $individual = preg_match('#^/premium-papers/([1-9][0-9]{0,9})/(read|buy|page/([1-9][0-9]?))$#D', $route, $paper) === 1;
+    $individual = preg_match('#^/premium-papers/([1-9][0-9]{0,9})/(read|buy|export|page/([1-9][0-9]?))$#D', $route, $paper) === 1;
     try {
         $features = json_decode((string)$accounts->query('SELECT features_json FROM nu_mobile_configuration WHERE id=1')->fetchColumn(), true);
         if (($features['premium_papers_browse'] ?? false) !== true) {
@@ -67,12 +67,17 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
                 response(['data'=>['purchased'=>true,'charged_kobo'=>$charged]]);
             }
             if (!$owned) failure(403,'PAPER_PURCHASE_REQUIRED','Buy access to read this paper.');
-            if (!$reader->available()) failure(503,'PAPER_READER_SETUP','The protected reader is temporarily unavailable.');
-            $revision=substr(hash('sha256',(string)$item['safe_key']),0,16);
-            if ($paper[2]==='read') response(['data'=>['pages'=>(int)$item['page_count'],'revision'=>$revision]]);
-            if (($_GET['revision']??null)!==$revision) failure(409,'PAPER_CHANGED','This paper changed. Reopen it to read the current copy.');
+            if ($paper[2]==='read') response(['data'=>$reader->open($item)+['downloadable'=>$item['website_purchase']!==null]]);
+            if ($paper[2]==='export') {
+                if ($item['website_purchase']===null) failure(403,'PAPER_DOWNLOAD_REQUIRED','This purchase gives in-app reading access. The protected PDF download is available with website download access.');
+                $password=nu_mobile_pdf_password($body);
+                $buyer->rate('paper-protected-export',10);
+                nu_mobile_send_encrypted_pdf($reader->export($item,$walletId,$password));
+            }
+            $revision=$_GET['revision']??null;
+            if (!is_string($revision)) failure(409,'PAPER_CHANGED','Reopen this paper to start protected reading.');
             $buyer->rate('paper-pages',180);
-            $image=$reader->page($item,(int)$paper[3],$walletId);
+            $image=$reader->page($item,(int)$paper[3],$walletId,$revision);
             nu_mobile_reader_image($image);
         }
 

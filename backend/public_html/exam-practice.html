@@ -1,0 +1,1597 @@
+<?php
+$pageTitle = 'POP Exam Practice Hub | NOUN Update';
+$pageDescription = 'Practise NOUN Pen-on-Paper examination questions, review previous attempts and improve your exam preparation.';
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#087a5b">
+    <meta name="description" content="Practise NOUN Pen-on-Paper examination questions, review previous attempts and improve your exam preparation.">
+    <title>POP Exam Practice Hub | NOUN Update</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-FCWGL3K5Q7"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js', new Date());
+        gtag('config', 'G-FCWGL3K5Q7');
+    </script>
+    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9566024781213403" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --pop-green: #087a5b;
+            --pop-green-dark: #056348;
+            --pop-green-soft: #eaf7f2;
+            --pop-ink: #12211b;
+            --pop-muted: #66756f;
+            --pop-bg: #f4f7f6;
+            --pop-card: #ffffff;
+            --pop-border: #dfe8e4;
+            --pop-danger: #b42318;
+            --pop-danger-bg: #fff1f0;
+            --pop-success: #16835d;
+            --pop-warning: #b7791f;
+            --pop-info: #1769aa;
+            --pop-radius-sm: 12px;
+            --pop-radius: 18px;
+            --pop-radius-lg: 26px;
+            --pop-shadow-sm: 0 8px 24px rgba(17, 50, 39, .06);
+            --pop-shadow: 0 18px 50px rgba(17, 50, 39, .10);
+            --pop-max-width: 1180px;
+        }
+
+        html { scroll-behavior: smooth; }
+        body.pop-practice-page-body {
+            margin: 0;
+            background: var(--pop-bg);
+            color: var(--pop-ink);
+            font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            -webkit-font-smoothing: antialiased;
+            text-rendering: optimizeLegibility;
+        }
+
+        body.pop-modal-open { overflow: hidden; }
+
+        .pop-hub-page,
+        .pop-hub-page * { box-sizing: border-box; }
+
+        .pop-hub-page a { color: inherit; }
+        .pop-hub-page button,
+        .pop-hub-page input { font: inherit; }
+        .pop-hub-page button { -webkit-tap-highlight-color: transparent; }
+
+        .pop-shell {
+            width: min(100% - 28px, var(--pop-max-width));
+            margin-inline: auto;
+        }
+
+        .pop-userbar {
+            background: rgba(255,255,255,.94);
+            border-bottom: 1px solid var(--pop-border);
+            backdrop-filter: blur(10px);
+        }
+
+        .pop-userbar-inner {
+            min-height: 54px;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            padding-block: 8px;
+        }
+
+        .header-user-info {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            color: var(--pop-muted);
+            font-size: .88rem;
+            font-weight: 600;
+        }
+
+        #header-nav { width: 100%; }
+        #header-nav > a {
+            display: inline-flex;
+            align-items: center;
+            min-height: 40px;
+            color: var(--pop-green);
+            text-decoration: none;
+            font-size: .9rem;
+            font-weight: 700;
+        }
+
+        #logout-btn {
+            min-height: 40px;
+            padding: 8px 14px;
+            border: 1px solid var(--pop-border);
+            border-radius: 999px;
+            background: #fff;
+            color: var(--pop-ink);
+            font-weight: 700;
+            cursor: pointer;
+            transition: border-color .2s ease, transform .2s ease, background .2s ease;
+        }
+
+        #logout-btn:hover { border-color: #b8cdc4; background: #f8fbfa; }
+        #logout-btn:active { transform: scale(.98); }
+
+        .pop-main { padding: 18px 0 38px; }
+
+        .pop-hero {
+            position: relative;
+            overflow: hidden;
+            padding: 24px 20px;
+            border-radius: var(--pop-radius-lg);
+            background:
+                radial-gradient(circle at 90% 10%, rgba(255,255,255,.18), transparent 32%),
+                linear-gradient(135deg, #075f49 0%, #0a8a66 55%, #12a77b 100%);
+            color: #fff;
+            box-shadow: var(--pop-shadow);
+            margin-bottom: 18px;
+        }
+
+        .pop-hero::after {
+            content: '';
+            position: absolute;
+            width: 180px;
+            height: 180px;
+            right: -65px;
+            bottom: -100px;
+            border: 24px solid rgba(255,255,255,.08);
+            border-radius: 50%;
+        }
+
+        .pop-eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            width: fit-content;
+            margin-bottom: 10px;
+            padding: 7px 10px;
+            border: 1px solid rgba(255,255,255,.22);
+            border-radius: 999px;
+            background: rgba(255,255,255,.11);
+            font-size: .73rem;
+            line-height: 1;
+            font-weight: 800;
+            letter-spacing: .07em;
+            text-transform: uppercase;
+        }
+
+        .pop-eyebrow-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #9ff0cf;
+            box-shadow: 0 0 0 4px rgba(159,240,207,.15);
+        }
+
+        .pop-hero h1 {
+            max-width: 720px;
+            margin: 0;
+            font-size: clamp(1.75rem, 7vw, 3.15rem);
+            line-height: 1.05;
+            letter-spacing: -.035em;
+        }
+
+        .pop-hero p {
+            max-width: 680px;
+            margin: 12px 0 0;
+            color: rgba(255,255,255,.86);
+            font-size: .96rem;
+            line-height: 1.65;
+        }
+
+        .pop-hero-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 17px;
+        }
+
+        .pop-chip {
+            display: inline-flex;
+            align-items: center;
+            min-height: 34px;
+            padding: 7px 10px;
+            border-radius: 999px;
+            background: rgba(255,255,255,.12);
+            border: 1px solid rgba(255,255,255,.16);
+            color: rgba(255,255,255,.92);
+            font-size: .78rem;
+            font-weight: 700;
+        }
+
+        .pop-main-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 16px;
+        }
+
+        .pop-dashboard { order: 2; }
+        .pop-right-column {
+            order: 1;
+            display: grid;
+            gap: 16px;
+        }
+
+        .pop-card {
+            background: var(--pop-card);
+            border: 1px solid var(--pop-border);
+            border-radius: var(--pop-radius);
+            box-shadow: var(--pop-shadow-sm);
+        }
+
+        .pop-dashboard { padding: 18px; }
+
+        .dashboard-header {
+            display: grid;
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        .dashboard-heading-wrap h2,
+        .card-title {
+            margin: 0;
+            color: var(--pop-ink);
+            letter-spacing: -.025em;
+        }
+
+        .dashboard-heading-wrap h2 { font-size: 1.25rem; }
+        .dashboard-heading-wrap p,
+        .card-tagline {
+            margin: 6px 0 0;
+            color: var(--pop-muted);
+            font-size: .88rem;
+            line-height: 1.55;
+        }
+
+        .pop-stats {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .pop-stat {
+            min-width: 0;
+            padding: 12px 10px;
+            border: 1px solid var(--pop-border);
+            border-radius: 14px;
+            background: #fbfdfc;
+        }
+
+        .pop-stat-value {
+            display: block;
+            overflow: hidden;
+            color: var(--pop-green-dark);
+            font-size: clamp(1rem, 5vw, 1.42rem);
+            font-weight: 800;
+            line-height: 1.05;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .pop-stat-label {
+            display: block;
+            margin-top: 6px;
+            color: var(--pop-muted);
+            font-size: .66rem;
+            font-weight: 700;
+            line-height: 1.2;
+        }
+
+        .history-list {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: grid;
+            gap: 10px;
+        }
+
+        .history-item {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 12px;
+            padding: 14px;
+            border: 1px solid var(--pop-border);
+            border-radius: 14px;
+            background: #fff;
+            transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+        }
+
+        .history-item:hover {
+            border-color: #bfd5cb;
+            box-shadow: 0 8px 22px rgba(17,50,39,.06);
+        }
+
+        .course-details { min-width: 0; }
+        .course-code {
+            font-size: 1rem;
+            font-weight: 800;
+            letter-spacing: .01em;
+        }
+
+        .course-meta {
+            margin-top: 4px;
+            color: var(--pop-muted);
+            font-size: .78rem;
+            line-height: 1.45;
+        }
+
+        .details-btn {
+            width: 100%;
+            min-height: 42px;
+            padding: 9px 12px;
+            border: 1px solid #b8d5c9;
+            border-radius: 11px;
+            background: var(--pop-green-soft);
+            color: var(--pop-green-dark);
+            font-size: .82rem;
+            font-weight: 800;
+            cursor: pointer;
+        }
+
+        .history-empty-state {
+            padding: 26px 16px;
+            border: 1px dashed #c7d9d1;
+            border-radius: 14px;
+            background: #fbfdfc;
+            color: var(--pop-muted);
+            text-align: center;
+            font-size: .88rem;
+            line-height: 1.6;
+        }
+
+        .practice-card {
+            position: relative;
+            overflow: hidden;
+            padding: 18px;
+        }
+
+        .practice-card::before {
+            content: '';
+            position: absolute;
+            inset: 0 0 auto;
+            height: 4px;
+            background: linear-gradient(90deg, var(--pop-green-dark), #19a67b);
+        }
+
+        .practice-card-head {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+
+        .practice-icon {
+            flex: 0 0 44px;
+            width: 44px;
+            height: 44px;
+            display: grid;
+            place-items: center;
+            border-radius: 13px;
+            background: var(--pop-green-soft);
+            color: var(--pop-green);
+        }
+
+        .practice-icon svg { width: 22px; height: 22px; }
+        .card-title { font-size: 1.18rem; }
+
+        .form-group {
+            margin-bottom: 16px;
+            text-align: left;
+        }
+
+        .form-group label,
+        .form-label {
+            display: block;
+            margin-bottom: 7px;
+            color: var(--pop-ink);
+            font-size: .83rem;
+            font-weight: 800;
+        }
+
+        .field-hint {
+            display: block;
+            margin-top: 6px;
+            color: var(--pop-muted);
+            font-size: .72rem;
+        }
+
+        #course-code-input,
+        .auth-form input {
+            width: 100%;
+            min-height: 50px;
+            padding: 12px 14px;
+            border: 1px solid #cfdcd6;
+            border-radius: 12px;
+            outline: none;
+            background: #fff;
+            color: var(--pop-ink);
+            font-size: 16px;
+            transition: border-color .2s ease, box-shadow .2s ease, background .2s ease;
+        }
+
+        #course-code-input { text-transform: uppercase; font-weight: 700; letter-spacing: .045em; }
+        #course-code-input::placeholder,
+        .auth-form input::placeholder { color: #96a39e; }
+
+        #course-code-input:focus,
+        .auth-form input:focus {
+            border-color: var(--pop-green);
+            box-shadow: 0 0 0 4px rgba(8,122,91,.11);
+        }
+
+        .difficulty-selector {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 7px;
+            padding: 5px;
+            border: 1px solid var(--pop-border);
+            border-radius: 13px;
+            background: #f7faf9;
+        }
+
+        .difficulty-btn {
+            min-height: 42px;
+            padding: 8px 6px;
+            border: 0;
+            border-radius: 9px;
+            background: transparent;
+            color: var(--pop-muted);
+            font-size: .78rem;
+            font-weight: 800;
+            cursor: pointer;
+            transition: background .2s ease, color .2s ease, box-shadow .2s ease;
+        }
+
+        .difficulty-btn.selected {
+            background: #fff;
+            color: var(--pop-green-dark);
+            box-shadow: 0 3px 10px rgba(17,50,39,.10);
+        }
+
+        .start-btn,
+        .auth-btn {
+            width: 100%;
+            min-height: 52px;
+            border: 0;
+            border-radius: 13px;
+            background: linear-gradient(135deg, var(--pop-green-dark), #0b8d68);
+            color: #fff;
+            font-size: .94rem;
+            font-weight: 800;
+            cursor: pointer;
+            box-shadow: 0 9px 20px rgba(8,122,91,.18);
+            transition: transform .2s ease, box-shadow .2s ease, opacity .2s ease;
+        }
+
+        .start-btn:hover,
+        .auth-btn:hover { box-shadow: 0 12px 26px rgba(8,122,91,.24); }
+        .start-btn:active,
+        .auth-btn:active { transform: scale(.99); }
+        .start-btn:disabled { opacity: .62; cursor: wait; }
+
+        .pop-btn-content {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .pop-spinner {
+            width: 17px;
+            height: 17px;
+            border: 2px solid rgba(255,255,255,.35);
+            border-top-color: #fff;
+            border-radius: 50%;
+            animation: pop-spin .75s linear infinite;
+        }
+
+        @keyframes pop-spin { to { transform: rotate(360deg); } }
+
+        .error-message,
+        .auth-error-message {
+            display: none;
+            margin: 12px 0 0;
+            padding: 10px 12px;
+            border: 1px solid #f0b9b4;
+            border-radius: 11px;
+            background: var(--pop-danger-bg);
+            color: var(--pop-danger);
+            font-size: .8rem;
+            font-weight: 650;
+            line-height: 1.45;
+        }
+
+        .pop-quick-links { padding: 16px; }
+        .pop-section-label {
+            margin: 0 0 11px;
+            color: var(--pop-muted);
+            font-size: .72rem;
+            font-weight: 800;
+            letter-spacing: .07em;
+            text-transform: uppercase;
+        }
+
+        .nav-card-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 9px;
+        }
+
+        .nav-card {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+            padding: 13px;
+            border: 1px solid var(--pop-border);
+            border-radius: 13px;
+            background: #fff;
+            text-decoration: none;
+            transition: transform .2s ease, border-color .2s ease, background .2s ease;
+        }
+
+        .nav-card:hover {
+            transform: translateY(-1px);
+            border-color: #b9d3c8;
+            background: #fbfdfc;
+        }
+
+        .nav-card-icon {
+            flex: 0 0 38px;
+            width: 38px;
+            height: 38px;
+            display: grid;
+            place-items: center;
+            border-radius: 11px;
+            background: var(--pop-green-soft);
+            color: var(--pop-green);
+        }
+
+        .nav-card-icon svg { width: 19px; height: 19px; }
+        .nav-card-copy { min-width: 0; }
+        .nav-card-title {
+            margin: 0;
+            color: var(--pop-ink);
+            font-size: .87rem;
+            font-weight: 800;
+        }
+        .nav-card-desc {
+            margin: 3px 0 0;
+            color: var(--pop-muted);
+            font-size: .73rem;
+            line-height: 1.4;
+        }
+
+        /* Authentication */
+        #auth-view { padding: 18px 0 40px; }
+        .pop-auth-layout {
+            width: min(100% - 28px, 930px);
+            margin-inline: auto;
+            display: grid;
+            gap: 16px;
+        }
+
+        .auth-intro {
+            padding: 22px 20px;
+            border-radius: var(--pop-radius-lg);
+            background: linear-gradient(145deg, #075f49, #0b8d68);
+            color: #fff;
+            box-shadow: var(--pop-shadow);
+        }
+
+        .auth-intro h1 {
+            margin: 0;
+            font-size: clamp(1.55rem, 7vw, 2.5rem);
+            line-height: 1.08;
+            letter-spacing: -.035em;
+        }
+
+        .auth-intro p {
+            margin: 12px 0 0;
+            color: rgba(255,255,255,.84);
+            font-size: .9rem;
+            line-height: 1.65;
+        }
+
+        .auth-benefits {
+            display: grid;
+            gap: 9px;
+            margin-top: 18px;
+        }
+
+        .auth-benefit {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            color: rgba(255,255,255,.94);
+            font-size: .8rem;
+            font-weight: 650;
+        }
+
+        .auth-benefit-mark {
+            flex: 0 0 22px;
+            width: 22px;
+            height: 22px;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            background: rgba(255,255,255,.14);
+            font-size: .72rem;
+        }
+
+        .auth-container {
+            padding: 20px;
+            border: 1px solid var(--pop-border);
+            border-radius: var(--pop-radius-lg);
+            background: #fff;
+            box-shadow: var(--pop-shadow-sm);
+        }
+
+        .auth-form { display: none; }
+        .auth-form.active { display: block; }
+        .auth-title {
+            margin: 0 0 5px;
+            font-size: 1.4rem;
+            letter-spacing: -.025em;
+        }
+        .auth-subtitle {
+            margin: 0 0 18px;
+            color: var(--pop-muted);
+            font-size: .82rem;
+            line-height: 1.5;
+        }
+        .auth-form .form-group { margin-bottom: 13px; }
+        .auth-switch {
+            margin: 16px 0 0;
+            color: var(--pop-muted);
+            text-align: center;
+            font-size: .8rem;
+        }
+        .auth-switch a {
+            color: var(--pop-green-dark);
+            font-weight: 800;
+            cursor: pointer;
+            text-decoration: none;
+        }
+
+        /* Modals: bottom-sheet first for mobile */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            display: none;
+            align-items: flex-end;
+            justify-content: center;
+            padding: 0;
+            background: rgba(7, 22, 17, .58);
+            backdrop-filter: blur(5px);
+        }
+
+        .modal-content {
+            width: 100%;
+            max-height: 92dvh;
+            overflow: hidden;
+            border-radius: 22px 22px 0 0;
+            background: #fff;
+            box-shadow: 0 -20px 60px rgba(0,0,0,.22);
+            animation: pop-sheet-in .22s ease-out both;
+        }
+
+        @keyframes pop-sheet-in {
+            from { transform: translateY(22px); opacity: .4; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        .modal-header {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 16px 13px;
+            border-bottom: 1px solid var(--pop-border);
+            background: rgba(255,255,255,.96);
+            backdrop-filter: blur(8px);
+        }
+
+        .modal-title {
+            margin: 0;
+            font-size: 1.1rem;
+            line-height: 1.25;
+            letter-spacing: -.02em;
+        }
+
+        .modal-close-btn {
+            flex: 0 0 40px;
+            width: 40px;
+            height: 40px;
+            display: grid;
+            place-items: center;
+            border: 1px solid var(--pop-border);
+            border-radius: 50%;
+            background: #f8faf9;
+            color: var(--pop-muted);
+            font-size: 1.4rem;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .modal-body {
+            max-height: calc(92dvh - 70px);
+            overflow-y: auto;
+            padding: 16px;
+            overscroll-behavior: contain;
+        }
+
+        .review-item {
+            margin-bottom: 18px;
+            padding: 15px;
+            border: 1px solid var(--pop-border);
+            border-radius: 15px;
+            background: #fff;
+        }
+        .review-item:last-child { margin-bottom: 0; }
+        .review-question-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+        .review-question { margin: 0; font-size: .98rem; }
+        .review-question-score {
+            flex: 0 0 auto;
+            padding: 5px 8px;
+            border-radius: 999px;
+            background: var(--pop-green-soft);
+            color: var(--pop-green-dark);
+            font-size: .7rem;
+            font-weight: 800;
+        }
+        .question-full-text {
+            margin: 0 0 13px;
+            color: #33423c;
+            font-size: .88rem;
+            line-height: 1.65;
+        }
+        .answer-block {
+            margin-top: 10px;
+            padding: 13px;
+            border: 1px solid var(--pop-border);
+            border-radius: 12px;
+            font-size: .82rem;
+            line-height: 1.62;
+        }
+        .answer-block h4 {
+            margin: 0 0 7px;
+            font-size: .8rem;
+        }
+        .answer-block p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .your-answer { border-left: 4px solid #d89a2b; background: #fffaf0; }
+        .marking-scheme { border-left: 4px solid #66756f; background: #f8faf9; }
+        .model-answer { border-left: 4px solid var(--pop-success); background: #f0faf6; }
+
+        .e-exam-modal .modal-body { text-align: center; }
+        .e-exam-modal .modal-body p {
+            margin: 0 0 12px;
+            color: var(--pop-muted);
+            font-size: .88rem;
+            line-height: 1.65;
+        }
+        .modal-actions a {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            min-height: 50px;
+            margin-top: 4px;
+            border-radius: 12px;
+            background: var(--pop-green);
+            color: #fff;
+            text-decoration: none;
+            font-size: .88rem;
+            font-weight: 800;
+        }
+
+        .pop-hub-page :focus-visible {
+            outline: 3px solid rgba(8,122,91,.28);
+            outline-offset: 2px;
+        }
+
+        @media (min-width: 480px) {
+            .pop-shell { width: min(100% - 36px, var(--pop-max-width)); }
+            .nav-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .history-item {
+                grid-template-columns: minmax(0, 1fr) auto;
+                align-items: center;
+            }
+            .details-btn { width: auto; }
+        }
+
+        @media (min-width: 720px) {
+            .pop-main { padding-top: 24px; }
+            .pop-hero { padding: 34px 32px; margin-bottom: 22px; }
+            .pop-dashboard,
+            .practice-card { padding: 22px; }
+            .dashboard-header {
+                grid-template-columns: minmax(0, 1fr) minmax(300px, 420px);
+                align-items: end;
+            }
+            .pop-stat { padding: 13px 12px; }
+            .pop-auth-layout {
+                grid-template-columns: minmax(0, 1.15fr) minmax(340px, .85fr);
+                align-items: stretch;
+                padding-top: 34px;
+            }
+            .auth-intro,
+            .auth-container { padding: 32px; }
+            .modal-overlay { align-items: center; padding: 24px; }
+            .modal-content {
+                width: min(100%, 760px);
+                max-height: min(86vh, 820px);
+                border-radius: 20px;
+                animation: pop-modal-in .2s ease-out both;
+            }
+            .modal-content.e-exam-modal { width: min(100%, 520px); }
+            .modal-body { max-height: calc(min(86vh, 820px) - 74px); padding: 20px; }
+            @keyframes pop-modal-in {
+                from { transform: translateY(8px) scale(.985); opacity: .5; }
+                to { transform: translateY(0) scale(1); opacity: 1; }
+            }
+        }
+
+        @media (min-width: 980px) {
+            .pop-main-grid {
+                grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr);
+                gap: 22px;
+                align-items: start;
+            }
+            .pop-dashboard { order: 1; }
+            .pop-right-column { order: 2; position: sticky; top: 18px; }
+            .pop-dashboard { min-height: 520px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            html { scroll-behavior: auto; }
+            .pop-hub-page *,
+            .pop-hub-page *::before,
+            .pop-hub-page *::after {
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
+            }
+        }
+    </style>
+</head>
+<body class="pop-practice-page-body">
+
+<?php
+$navbarFile = __DIR__ . '/navbar.php';
+if (is_file($navbarFile)) {
+    require_once $navbarFile;
+}
+?>
+
+<div class="pop-hub-page">
+    <div class="pop-userbar" aria-label="Practice account bar">
+        <div class="pop-shell pop-userbar-inner">
+            <div id="header-nav"></div>
+        </div>
+    </div>
+
+    <!-- Authentication View -->
+    <section id="auth-view" style="display:none;" aria-label="Exam practice account access">
+        <div class="pop-auth-layout">
+            <div class="auth-intro">
+                <span class="pop-eyebrow"><span class="pop-eyebrow-dot"></span> POP Exam Practice</span>
+                <h1>Prepare with structure, practise with purpose.</h1>
+                <p>Sign in to generate course-based practice questions, keep your attempt history and revisit detailed analysis after each session.</p>
+                <div class="auth-benefits">
+                    <div class="auth-benefit"><span class="auth-benefit-mark">✓</span><span>Course-specific POP practice</span></div>
+                    <div class="auth-benefit"><span class="auth-benefit-mark">✓</span><span>Easy, moderate and hard difficulty levels</span></div>
+                    <div class="auth-benefit"><span class="auth-benefit-mark">✓</span><span>Attempt history with answer analysis</span></div>
+                </div>
+            </div>
+
+            <div class="auth-container">
+                <form id="login-form" class="auth-form" novalidate>
+                    <h2 class="auth-title">Welcome back</h2>
+                    <p class="auth-subtitle">Log in to continue your exam preparation.</p>
+                    <p id="login-error-message" class="auth-error-message" role="alert" aria-live="polite"></p>
+
+                    <div class="form-group">
+                        <label for="login-email">Email address</label>
+                        <input type="email" id="login-email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="login-password">Password</label>
+                        <input type="password" id="login-password" autocomplete="current-password" placeholder="Enter your password" required>
+                    </div>
+                    <button type="submit" class="auth-btn">Log in</button>
+                    <p class="auth-switch">Don't have an account? <a id="show-register-link" role="button" tabindex="0">Create one</a></p>
+                </form>
+
+                <form id="register-form" class="auth-form" novalidate>
+                    <h2 class="auth-title">Create account</h2>
+                    <p class="auth-subtitle">Your account keeps your POP practice attempts together.</p>
+                    <p id="register-error-message" class="auth-error-message" role="alert" aria-live="polite"></p>
+
+                    <div class="form-group">
+                        <label for="register-name">Full name</label>
+                        <input type="text" id="register-name" autocomplete="name" placeholder="Your full name" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="register-email">Email address</label>
+                        <input type="email" id="register-email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="register-password">Password</label>
+                        <input type="password" id="register-password" autocomplete="new-password" minlength="6" placeholder="At least 6 characters" required>
+                    </div>
+                    <button type="submit" class="auth-btn">Create account</button>
+                    <p class="auth-switch">Already registered? <a id="show-login-link" role="button" tabindex="0">Log in</a></p>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <!-- Main App View -->
+    <main id="app-view" class="pop-main" style="display:none;">
+        <div class="pop-shell">
+            <section class="pop-hero" aria-labelledby="pop-page-title">
+                <span class="pop-eyebrow"><span class="pop-eyebrow-dot"></span> NOUN Update Study Tools</span>
+                <h1 id="pop-page-title">POP Exam Practice Hub</h1>
+                <p>Build confidence before your Pen-on-Paper examination. Choose a course, select the challenge level and review your performance after each attempt.</p>
+                <div class="pop-hero-chips" aria-label="Practice hub features">
+                    <span class="pop-chip">Course-based questions</span>
+                    <span class="pop-chip">Instant practice setup</span>
+                    <span class="pop-chip">Detailed analysis</span>
+                </div>
+            </section>
+
+            <div class="pop-main-grid">
+                <section class="pop-card pop-dashboard" aria-labelledby="dashboard-title">
+                    <div class="dashboard-header">
+                        <div class="dashboard-heading-wrap">
+                            <h2 id="dashboard-title">Your practice dashboard</h2>
+                            <p>Track recent POP attempts and open any previous session for a full question-by-question review.</p>
+                        </div>
+
+                        <div class="pop-stats" aria-label="Exam practice statistics">
+                            <div class="pop-stat">
+                                <span id="average-score" class="pop-stat-value">--%</span>
+                                <span class="pop-stat-label">Average</span>
+                            </div>
+                            <div class="pop-stat">
+                                <span id="best-score" class="pop-stat-value">--%</span>
+                                <span class="pop-stat-label">Best score</span>
+                            </div>
+                            <div class="pop-stat">
+                                <span id="exam-count" class="pop-stat-value">0</span>
+                                <span class="pop-stat-label">Attempts</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <ul id="history-list" class="history-list" aria-live="polite">
+                        <li id="history-empty" class="history-empty-state">
+                            Your exam history will appear here once you complete an exam.
+                        </li>
+                    </ul>
+                </section>
+
+                <aside class="pop-right-column" aria-label="Start practice and quick study links">
+                    <section class="pop-card practice-card" aria-labelledby="practice-title">
+                        <div class="practice-card-head">
+                            <div class="practice-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                                </svg>
+                            </div>
+                            <div>
+                                <h2 id="practice-title" class="card-title">Start a practice exam</h2>
+                                <p class="card-tagline">Enter the NOUN course code and choose your difficulty.</p>
+                            </div>
+                        </div>
+
+                        <form id="start-exam-form" novalidate>
+                            <div class="form-group">
+                                <label for="course-code-input">Course code</label>
+                                <input type="text" id="course-code-input" placeholder="e.g. MTH301" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+                                <span class="field-hint">Example: MTH301, JIL100 or BIO411.</span>
+                            </div>
+
+                            <div class="form-group">
+                                <span class="form-label" id="difficulty-label">Difficulty</span>
+                                <div class="difficulty-selector" role="group" aria-labelledby="difficulty-label">
+                                    <button type="button" class="difficulty-btn selected" data-difficulty="easy" aria-pressed="true">Easy</button>
+                                    <button type="button" class="difficulty-btn" data-difficulty="moderate" aria-pressed="false">Moderate</button>
+                                    <button type="button" class="difficulty-btn" data-difficulty="hard" aria-pressed="false">Hard</button>
+                                </div>
+                            </div>
+
+                            <button type="submit" class="start-btn">
+                                <span class="pop-btn-content">Start POP Practice</span>
+                            </button>
+                            <p id="start-exam-error" class="error-message" role="alert" aria-live="polite"></p>
+                        </form>
+                    </section>
+
+                    <section class="pop-card pop-quick-links" aria-labelledby="quick-links-title">
+                        <p id="quick-links-title" class="pop-section-label">Continue studying</p>
+                        <div class="nav-card-grid">
+                            <a href="https://nounupdate.com/exam-summary" class="nav-card">
+                                <span class="nav-card-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"></path></svg>
+                                </span>
+                                <span class="nav-card-copy"><span class="nav-card-title">Exam Summary</span><span class="nav-card-desc">Revise key exam points faster.</span></span>
+                            </a>
+
+                            <a href="https://nounupdate.com/course/summary.php" class="nav-card">
+                                <span class="nav-card-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path><path d="M14 2v6h6M8 13h8M8 17h6"></path></svg>
+                                </span>
+                                <span class="nav-card-copy"><span class="nav-card-title">Course Summary</span><span class="nav-card-desc">Study condensed course content.</span></span>
+                            </a>
+
+                            <a href="https://nounupdate.com/past-questions" class="nav-card">
+                                <span class="nav-card-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"></circle><path d="M9.1 9a3 3 0 1 1 5.83 1c0 2-3 2-3 4M12 18h.01"></path></svg>
+                                </span>
+                                <span class="nav-card-copy"><span class="nav-card-title">Past Questions</span><span class="nav-card-desc">Browse previous examination questions.</span></span>
+                            </a>
+
+                            <a href="https://nounupdate.com/mock" class="nav-card">
+                                <span class="nav-card-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M7 8h10M7 12h4M7 16h6"></path></svg>
+                                </span>
+                                <span class="nav-card-copy"><span class="nav-card-title">Mock E-Exam</span><span class="nav-card-desc">Practise computer-based examination courses.</span></span>
+                            </a>
+                        </div>
+                    </section>
+                </aside>
+            </div>
+        </div>
+    </main>
+
+    <!-- Analysis Modal -->
+    <div id="analysis-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="analysis-modal-title">
+        <div class="modal-content large">
+            <div class="modal-header">
+                <h2 id="analysis-modal-title" class="modal-title">Exam Analysis</h2>
+                <button id="analysis-modal-close" class="modal-close-btn" type="button" aria-label="Close exam analysis">×</button>
+            </div>
+            <div id="analysis-modal-body" class="modal-body"></div>
+        </div>
+    </div>
+
+    <!-- E-Exam Notification Modal -->
+    <div id="e-exam-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="e-exam-modal-title">
+        <div class="modal-content e-exam-modal">
+            <div class="modal-header">
+                <h2 id="e-exam-modal-title" class="modal-title">E-Exam Course Detected</h2>
+                <button id="e-exam-modal-close" class="modal-close-btn" type="button" aria-label="Close E-Exam notice">×</button>
+            </div>
+            <div class="modal-body">
+                <p>This course is identified as an <strong>E-Exam</strong>. The POP Practice Hub is designed for Pen-on-Paper courses.</p>
+                <p>Use the dedicated NOUN Update Mock E-Exam platform to practise this course instead.</p>
+                <div class="modal-actions"><a href="https://nounupdate.com/mock" target="_blank" rel="noopener noreferrer">Proceed to Mock E-Exam</a></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<?php
+$footerCandidates = [
+    __DIR__ . '/b-blog/footer.php',
+    __DIR__ . '/b-blog/footer'
+];
+foreach ($footerCandidates as $footerFile) {
+    if (is_file($footerFile)) {
+        require_once $footerFile;
+        break;
+    }
+}
+?>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const authView = document.getElementById('auth-view');
+    const appView = document.getElementById('app-view');
+    const headerNav = document.getElementById('header-nav');
+    const loginForm = document.getElementById('login-form');
+    const registerForm = document.getElementById('register-form');
+    const loginErrorMsg = document.getElementById('login-error-message');
+    const registerErrorMsg = document.getElementById('register-error-message');
+    const showRegisterLink = document.getElementById('show-register-link');
+    const showLoginLink = document.getElementById('show-login-link');
+    const historyList = document.getElementById('history-list');
+    const historyEmptyState = document.getElementById('history-empty');
+    const averageScoreDisplay = document.getElementById('average-score');
+    const bestScoreDisplay = document.getElementById('best-score');
+    const examCountDisplay = document.getElementById('exam-count');
+    const startExamForm = document.getElementById('start-exam-form');
+    const courseCodeInput = document.getElementById('course-code-input');
+    const difficultyBtns = document.querySelectorAll('.difficulty-btn');
+    const startBtn = document.querySelector('.start-btn');
+    const startExamError = document.getElementById('start-exam-error');
+    const analysisModal = document.getElementById('analysis-modal');
+    const analysisModalClose = document.getElementById('analysis-modal-close');
+    const analysisModalTitle = document.getElementById('analysis-modal-title');
+    const analysisModalBody = document.getElementById('analysis-modal-body');
+    const eExamModal = document.getElementById('e-exam-modal');
+    const eExamModalClose = document.getElementById('e-exam-modal-close');
+
+    let currentUser = null;
+    let selectedDifficulty = 'easy';
+
+    const escapeHtml = (value = '') => String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+
+    const formatText = (value = '') => escapeHtml(value).replace(/\n/g, '<br>');
+
+    function setError(element, message = '') {
+        if (!element) return;
+        element.textContent = message;
+        element.style.display = message ? 'block' : 'none';
+    }
+
+    function openModal(modal) {
+        if (!modal) return;
+        modal.style.display = 'flex';
+        document.body.classList.add('pop-modal-open');
+        const closeButton = modal.querySelector('.modal-close-btn');
+        window.setTimeout(() => closeButton?.focus(), 0);
+    }
+
+    function closeModal(modal) {
+        if (!modal) return;
+        modal.style.display = 'none';
+        if (![analysisModal, eExamModal].some(item => item && item.style.display === 'flex')) {
+            document.body.classList.remove('pop-modal-open');
+        }
+    }
+
+    function setHeaderState(type) {
+        headerNav.innerHTML = '';
+
+        if (type === 'auth') {
+            const link = document.createElement('a');
+            link.href = 'https://nounupdate.com';
+            link.textContent = '← Back to NOUN Update';
+            headerNav.appendChild(link);
+            return;
+        }
+
+        const wrap = document.createElement('div');
+        wrap.className = 'header-user-info';
+
+        const welcome = document.createElement('span');
+        const firstName = currentUser?.name ? String(currentUser.name).trim().split(/\s+/)[0] : 'Student';
+        welcome.textContent = `Welcome, ${firstName}`;
+
+        const logoutButton = document.createElement('button');
+        logoutButton.id = 'logout-btn';
+        logoutButton.type = 'button';
+        logoutButton.textContent = 'Log out';
+        logoutButton.addEventListener('click', handleLogout);
+
+        wrap.append(welcome, logoutButton);
+        headerNav.appendChild(wrap);
+    }
+
+    function checkLoginState() {
+        const userData = localStorage.getItem('nounUpdateUser');
+        if (!userData) {
+            showAuthView();
+            return;
+        }
+
+        try {
+            currentUser = JSON.parse(userData);
+            if (!currentUser || !currentUser.email) throw new Error('Invalid local session');
+            showAppView();
+        } catch (error) {
+            localStorage.removeItem('nounUpdateUser');
+            currentUser = null;
+            showAuthView();
+        }
+    }
+
+    function showAuthView() {
+        appView.style.display = 'none';
+        authView.style.display = 'block';
+        loginForm.classList.add('active');
+        registerForm.classList.remove('active');
+        setHeaderState('auth');
+    }
+
+    function showAppView() {
+        authView.style.display = 'none';
+        appView.style.display = 'block';
+        setHeaderState('app');
+        fetchHistory();
+    }
+
+    function resetDashboard() {
+        historyList.innerHTML = '';
+        historyEmptyState.textContent = 'Your exam history will appear here once you complete an exam.';
+        historyList.appendChild(historyEmptyState);
+        averageScoreDisplay.textContent = '--%';
+        bestScoreDisplay.textContent = '--%';
+        examCountDisplay.textContent = '0';
+    }
+
+    function handleLogout() {
+        localStorage.removeItem('nounUpdateUser');
+        currentUser = null;
+        resetDashboard();
+        checkLoginState();
+    }
+
+    function isEExam(courseCode) {
+        if (!courseCode) return false;
+        const code = courseCode.toUpperCase();
+        const exceptions = new Set(['JIL100', 'JIL111', 'JIL112', 'JIL211', 'CLL203', 'CLL231', 'CLL232', 'CLL233', 'CLL234']);
+        if (exceptions.has(code)) return false;
+        const forcedEExams = new Set(['GST302', 'NOU707', 'NOU807']);
+        if (forcedEExams.has(code)) return true;
+        const generalRule = /^[A-Z]{3}[1-2]\d{2}$/;
+        return generalRule.test(code);
+    }
+
+    async function fetchHistory() {
+        if (!currentUser) return;
+
+        historyList.innerHTML = '<li class="history-empty-state">Loading your practice history…</li>';
+
+        try {
+            const response = await fetch(`/api/get-history.php?email=${encodeURIComponent(currentUser.email)}`, {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Failed to fetch history');
+            renderDashboard(data.history || []);
+        } catch (error) {
+            console.error('Dashboard Error:', error);
+            historyList.innerHTML = '<li class="history-empty-state"><span class="error-message" style="display:block;margin:0;">Could not load your exam history. Please refresh and try again.</span></li>';
+            averageScoreDisplay.textContent = '--%';
+            bestScoreDisplay.textContent = '--%';
+            examCountDisplay.textContent = '0';
+        }
+    }
+
+    function renderDashboard(historyData) {
+        historyList.innerHTML = '';
+
+        if (!Array.isArray(historyData) || historyData.length === 0) {
+            resetDashboard();
+            return;
+        }
+
+        const percentages = [];
+
+        historyData.forEach(item => {
+            const score = Number(item.score) || 0;
+            const totalMarks = Number(item.total_marks) || 0;
+            const percentage = totalMarks > 0 ? Math.round((score / totalMarks) * 100) : 0;
+            percentages.push(percentage);
+
+            const parsedDate = new Date(item.exam_date);
+            const date = Number.isNaN(parsedDate.getTime())
+                ? 'Date unavailable'
+                : parsedDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+            const listItem = document.createElement('li');
+            listItem.className = 'history-item';
+            listItem.innerHTML = `
+                <div class="course-details">
+                    <div class="course-code">${escapeHtml(item.course_code || 'Course')}</div>
+                    <div class="course-meta">Score: ${percentage}% · Difficulty: ${escapeHtml(item.difficulty || '—')} · ${escapeHtml(date)}</div>
+                </div>
+                <button class="details-btn" type="button" data-history-id="${escapeHtml(item.id || '')}">View analysis</button>`;
+            historyList.appendChild(listItem);
+        });
+
+        const average = Math.round(percentages.reduce((sum, value) => sum + value, 0) / percentages.length);
+        const best = Math.max(...percentages);
+        averageScoreDisplay.textContent = `${average}%`;
+        bestScoreDisplay.textContent = `${best}%`;
+        examCountDisplay.textContent = String(historyData.length);
+    }
+
+    function renderAnalysis(details) {
+        const courseTitle = details?.courseTitle || 'Exam';
+        const questions = Array.isArray(details?.questions) ? details.questions : [];
+        const userAnswers = Array.isArray(details?.userAnswers) ? details.userAnswers : [];
+
+        analysisModalTitle.textContent = `Analysis for ${courseTitle}`;
+
+        if (questions.length === 0) {
+            analysisModalBody.innerHTML = '<div class="history-empty-state">Detailed question analysis is not available for this attempt.</div>';
+            return;
+        }
+
+        let reviewHtml = '';
+
+        questions.forEach((q, index) => {
+            const userAnswerData = userAnswers.find(ua => ua.id === `q-${index}`) || { answer: '', score: 'N/A' };
+            const userAnswerHtml = userAnswerData.answer
+                ? formatText(userAnswerData.answer)
+                : '<em>No answer provided.</em>';
+            const userScore = escapeHtml(userAnswerData.score ?? 'N/A');
+            const maxScore = escapeHtml(q?.marks ?? 14);
+
+            let schemeHtml = '';
+            const scheme = q?.marking_scheme;
+
+            if (scheme && typeof scheme === 'object') {
+                if (scheme['Mark Allocation']) {
+                    schemeHtml += `<h4>Mark Allocation</h4><p>${formatText(scheme['Mark Allocation'])}</p>`;
+                }
+                if (scheme['Justification for Marks']) {
+                    schemeHtml += `<h4 style="margin-top:10px;">Justification for Marks</h4><p>${formatText(scheme['Justification for Marks'])}</p>`;
+                }
+            }
+
+            if (!schemeHtml) {
+                schemeHtml = '<p>Marking scheme details are not available for this question.</p>';
+            }
+
+            reviewHtml += `
+                <article class="review-item">
+                    <div class="review-question-header">
+                        <h3 class="review-question">Question ${index + 1}</h3>
+                        <span class="review-question-score">${userScore} / ${maxScore}</span>
+                    </div>
+                    <p class="question-full-text">${formatText(q?.text || '')}</p>
+                    <div class="answer-block your-answer"><h4>Your Answer</h4><p>${userAnswerHtml}</p></div>
+                    <div class="answer-block marking-scheme"><h4>Marking Scheme Breakdown</h4>${schemeHtml}</div>
+                    <div class="answer-block model-answer"><h4>Model Answer</h4><p>${formatText(q?.answer || 'Model answer unavailable.')}</p></div>
+                </article>`;
+        });
+
+        analysisModalBody.innerHTML = reviewHtml;
+    }
+
+    analysisModalClose.addEventListener('click', () => closeModal(analysisModal));
+    eExamModalClose.addEventListener('click', () => closeModal(eExamModal));
+
+    window.addEventListener('click', (event) => {
+        if (event.target === analysisModal) closeModal(analysisModal);
+        if (event.target === eExamModal) closeModal(eExamModal);
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            closeModal(analysisModal);
+            closeModal(eExamModal);
+        }
+    });
+
+    function switchToRegister() {
+        loginForm.classList.remove('active');
+        registerForm.classList.add('active');
+        setError(loginErrorMsg);
+        document.getElementById('register-name')?.focus();
+    }
+
+    function switchToLogin() {
+        registerForm.classList.remove('active');
+        loginForm.classList.add('active');
+        setError(registerErrorMsg);
+        document.getElementById('login-email')?.focus();
+    }
+
+    showRegisterLink.addEventListener('click', switchToRegister);
+    showLoginLink.addEventListener('click', switchToLogin);
+    showRegisterLink.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') switchToRegister(); });
+    showLoginLink.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') switchToLogin(); });
+
+    loginForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        setError(loginErrorMsg);
+
+        if (!loginForm.checkValidity()) {
+            loginForm.reportValidity();
+            return;
+        }
+
+        const email = document.getElementById('login-email').value.trim();
+        const password = document.getElementById('login-password').value;
+        const submitButton = loginForm.querySelector('.auth-btn');
+        const originalText = submitButton.textContent;
+        submitButton.disabled = true;
+        submitButton.textContent = 'Logging in…';
+
+        try {
+            const response = await fetch('/api/login.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ email, password })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Login failed.');
+            localStorage.setItem('nounUpdateUser', JSON.stringify(result.user));
+            checkLoginState();
+        } catch (error) {
+            setError(loginErrorMsg, error.message || 'Unable to log in. Please try again.');
+        } finally {
+            submitButton.disabled = false;
+            submitButton.textContent = originalText;
+        }
+    });
+
+    registerForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        setError(registerErrorMsg);
+
+        if (!registerForm.checkValidity()) {
+            registerForm.reportValidity();
+            return;
+        }
+
+        const name = document.getElementById('register-name').value.trim();
+        const email = document.getElementById('register-email').value.trim();
+        const password = document.getElementById('register-password').value;
+        const submitButton = registerForm.querySelector('.auth-btn');
+        const originalText = submitButton.textContent;
+        submitButton.disabled = true;
+        submitButton.textContent = 'Creating account…';
+
+        try {
+            const response = await fetch('/api/register.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ name, email, password })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Registration failed.');
+            registerForm.reset();
+            switchToLogin();
+            setError(loginErrorMsg, '');
+            document.getElementById('login-email').value = email;
+        } catch (error) {
+            setError(registerErrorMsg, error.message || 'Unable to create the account. Please try again.');
+        } finally {
+            submitButton.disabled = false;
+            submitButton.textContent = originalText;
+        }
+    });
+
+    difficultyBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            difficultyBtns.forEach(item => {
+                item.classList.remove('selected');
+                item.setAttribute('aria-pressed', 'false');
+            });
+            btn.classList.add('selected');
+            btn.setAttribute('aria-pressed', 'true');
+            selectedDifficulty = btn.dataset.difficulty || 'easy';
+        });
+    });
+
+    courseCodeInput.addEventListener('input', () => {
+        const caret = courseCodeInput.selectionStart;
+        courseCodeInput.value = courseCodeInput.value.toUpperCase().replace(/\s+/g, '');
+        if (caret !== null) courseCodeInput.setSelectionRange(caret, caret);
+        setError(startExamError);
+    });
+
+    startExamForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const courseCode = courseCodeInput.value.trim().toUpperCase();
+        setError(startExamError);
+
+        if (!courseCode) {
+            setError(startExamError, 'Please enter a course code.');
+            courseCodeInput.focus();
+            return;
+        }
+
+        if (!/^[A-Z0-9-]{5,12}$/.test(courseCode)) {
+            setError(startExamError, 'Please enter a valid course code, for example MTH301.');
+            courseCodeInput.focus();
+            return;
+        }
+
+        if (isEExam(courseCode)) {
+            openModal(eExamModal);
+            return;
+        }
+
+        const originalHtml = startBtn.innerHTML;
+        startBtn.disabled = true;
+        startBtn.innerHTML = '<span class="pop-btn-content"><span class="pop-spinner" aria-hidden="true"></span>Generating exam…</span>';
+
+        const request = new AbortController();
+        const timeout = window.setTimeout(() => request.abort(), 160000);
+        try {
+            const query = new URLSearchParams({course: courseCode, difficulty: selectedDifficulty});
+            const response = await fetch(`/api/generate-exam.php?${query}`, {
+                headers: {'Accept': 'application/json'},
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: request.signal
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data || data.error) {
+                const message = typeof data?.error === 'string'
+                    ? data.error
+                    : 'The POP question service did not return a paper. Try again shortly.';
+                throw new Error(message);
+            }
+            const marks = [25, 15, 15, 15, 15, 15];
+            if (data.courseCode !== courseCode || !Array.isArray(data.questions) ||
+                data.questions.length !== marks.length ||
+                !data.questions.every((question, index) => question &&
+                    typeof question.text === 'string' && question.text.trim() &&
+                    Number(question.marks) === marks[index]) ||
+                !Number.isInteger(data.durationMinutes) || data.durationMinutes < 30) {
+                throw new Error('This practice paper is incomplete. Please prepare it again.');
+            }
+
+            try {
+                localStorage.setItem('examData', JSON.stringify({...data, difficulty: selectedDifficulty}));
+            } catch (error) {
+                throw new Error('Allow site storage for NOUN Update to open the prepared paper.');
+            }
+            window.location.assign('/exam.html');
+        } catch (error) {
+            const message = error.name === 'AbortError'
+                ? 'The question service took too long to respond. Try again shortly.'
+                : (error.message === 'Failed to fetch' ? 'Check your connection and try again.' : error.message);
+            setError(startExamError, message || 'Could not prepare the practice paper.');
+        } finally {
+            window.clearTimeout(timeout);
+            startBtn.disabled = false;
+            startBtn.innerHTML = originalHtml;
+        }
+    });
+
+    historyList.addEventListener('click', async (event) => {
+        const button = event.target.closest('.details-btn');
+        if (!button) return;
+
+        const historyId = button.dataset.historyId;
+        if (!historyId) return;
+
+        analysisModalBody.innerHTML = '<div class="history-empty-state">Loading detailed analysis…</div>';
+        openModal(analysisModal);
+
+        try {
+            const response = await fetch(`/api/get-exam-details.php?id=${encodeURIComponent(historyId)}&email=${encodeURIComponent(currentUser.email)}`, {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await response.json();
+            if (!response.ok || data.error) throw new Error(data.error || 'Server error');
+            if (!data.details) throw new Error('Detailed analysis is not available for this exam.');
+            renderAnalysis(data.details);
+        } catch (error) {
+            analysisModalBody.innerHTML = `<div class="error-message" style="display:block;margin:0;">${escapeHtml(error.message || 'Could not load analysis.')}</div>`;
+        }
+    });
+
+    checkLoginState();
+});
+</script>
+
+</body>
+</html>

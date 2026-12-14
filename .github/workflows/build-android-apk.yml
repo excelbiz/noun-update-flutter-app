@@ -74,8 +74,9 @@ jobs:
           from pathlib import Path
           p = Path("android/app/src/main/AndroidManifest.xml")
           s = p.read_text()
-          if "android.permission.INTERNET" not in s:
-              s = s.replace("<application", '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          for permission in ("android.permission.INTERNET", "android.permission.RECORD_AUDIO"):
+              if permission not in s:
+                  s = s.replace("<application", f'<uses-permission android:name="{permission}"/>\n    <application', 1)
           # Preview signing keys differ between clean CI runners. Give PR and
           # manually requested preview APKs a versioned application ID so review
           # installs do not require removing an existing student app.

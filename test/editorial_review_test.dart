@@ -74,7 +74,7 @@ void main(){
    await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/skins/editorial-campus.webp'),tester.element(find.byType(NativeAuth))));await tester.pumpAndSettle();expect(tester.takeException(),isNull);
    if(scenario.$1==390&&scenario.$3==1)await capture(tester,key,'editorial-welcome-$suffix');
    await tester.scrollUntilVisible(find.text('Log In'),200,scrollable:find.byType(Scrollable).first);await tester.tap(find.text('Log In'));await tester.pumpAndSettle();
-   expect(find.widgetWithText(TextField,'Email address'),findsOneWidget);expect(find.widgetWithText(TextField,'Password'),findsOneWidget);expect(tester.takeException(),isNull);
+   expect(find.widgetWithText(TextField,'Email or matric number'),findsOneWidget);expect(find.widgetWithText(TextField,'Password'),findsOneWidget);expect(tester.takeException(),isNull);
    expect(api.writes,isEmpty);expect(PremiumService.instance.isPremium,isFalse);expect((await SharedPreferences.getInstance()).getString('nu-study-editorial-sample-CIT321'),isNull);
    await tester.pumpWidget(const SizedBox.shrink());
   });

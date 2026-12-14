@@ -66,6 +66,7 @@ final class NuWebsitePopBank
         try {
             $this->rows('SELECT account_id,window_hour,requests FROM nu_mobile_pop_preparation_limits LIMIT 0');
             $this->rows('SELECT account_id,request_key,fingerprint,result_json,last_attempt_at FROM nu_mobile_pop_submissions LIMIT 0');
+            $this->rows('SELECT id,course_code,difficulty,paper_json FROM nu_mobile_pop_papers LIMIT 0');
             $this->rows('SELECT user_email,course_code,score,total_marks,difficulty,exam_details,exam_date FROM user_exam_history LIMIT 0');
         } catch (RuntimeException $error) {
             if (!in_array($error->getCode(),[1054,1146],true)) throw $error;
@@ -122,6 +123,9 @@ final class NuWebsitePopBank
         try {
             try { return $this->paper($id); }
             catch (NuFailure $error) { if ($error->reason!=='POP_CACHE_INCOMPLETE') throw $error; }
+            $saved=$this->recentGenerated('course_code=? AND difficulty=? AND created_at>=UTC_TIMESTAMP()-INTERVAL 14 DAY',
+                [$code,$level],1)[0]??null;
+            if ($saved!==null) return self::forStudent($saved,false);
             $hour = (string)intdiv(time(),3600);
             try {
                 $limit = $this->database->prepare('INSERT INTO nu_mobile_pop_preparation_limits(account_id,window_hour,requests)
@@ -136,12 +140,71 @@ final class NuWebsitePopBank
             }
             $requests = (int)($this->rows('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=?',(string)$accountId)[0]['requests']??0);
             if ($requests>4) throw new NuFailure(429,'POP_PREPARATION_LIMIT','You can still open saved papers. Try preparing a new one later.');
-            if ($generate) $generate($code,$level);
-            else NuWebsitePopEngine::prepare($code,$level);
+            $generated=$generate ? $generate($code,$level) : NuWebsitePopEngine::prepare($code,$level);
+            if (is_array($generated)) return $this->rememberGenerated($code,$level,$generated);
             return $this->paper($id);
         } finally {
             $this->rows('SELECT RELEASE_LOCK(?)',$lock);
         }
+    }
+
+    private function rememberGenerated(string $code,string $difficulty,array $generated): array
+    {
+        if (nu_exact_course_code($generated['courseCode']??null)!==$code || ($generated['difficulty']??null)!==$difficulty
+            || !is_array($generated['questions']??null) || count($generated['questions'])!==6) {
+            throw new NuFailure(502,'POP_GENERATOR_PAPER','The website did not return a complete paper for this course and difficulty.');
+        }
+        $questions=[];
+        foreach (array_values($generated['questions']) as $index=>$question) {
+            if (!is_array($question)) throw new NuFailure(502,'POP_GENERATOR_PAPER','The website paper is incomplete.');
+            $prompt=is_string($question['text']??null)?trim($question['text']):'';
+            $answer=is_string($question['answer']??null)?trim($question['answer']):'';
+            $scheme=$question['marking_scheme']??null;
+            $marks=$index===0?25:15;
+            if ($prompt==='' || strlen($prompt)>5000 || $answer==='' || strlen($answer)>10000
+                || !is_array($scheme) || ($question['marks']??null)!==$marks
+                || ($question['compulsory']??null)!==($index===0)) {
+                throw new NuFailure(502,'POP_GENERATOR_PAPER','The website paper has an unsupported marking layout.');
+            }
+            $questions[]=['prompt'=>$prompt,'model_answer'=>$answer,'marking_scheme'=>$scheme,'marks'=>$marks];
+        }
+        $digest=substr(hash('sha256',json_encode($questions,JSON_THROW_ON_ERROR)),0,20);
+        $id='site-'.strtolower($code).'-'.$difficulty.'-'.$digest;
+        $duration=filter_var($generated['durationMinutes']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>30,'max_range'=>240]]);
+        if (!$duration) throw new NuFailure(502,'POP_GENERATOR_PAPER','The website paper does not have a valid time limit.');
+        $paper=array_replace($this->metadata($code,$difficulty,(string)($generated['courseTitle']??'')),[
+            'id'=>$id,'revision'=>$digest,'duration_minutes'=>$duration,'questions'=>$questions,
+            'instructions'=>'Answer Question 1 and any other three questions. Question 1 is worth 25 marks and each optional question is worth 15 marks.',
+        ]);
+        try {
+            $statement=$this->database->prepare('INSERT INTO nu_mobile_pop_papers(id,course_code,difficulty,paper_json,created_at)
+                VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id=id');
+            $statement->execute([$id,$code,$difficulty,json_encode($paper,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)]);
+        } catch (mysqli_sql_exception $error) {
+            if ((int)$error->getCode()!==1146) throw $error;
+            throw new NuFailure(503,'POP_PREPARATION_SETUP','Install the updated POP tables in Power Space → Study Setup to store generated papers.');
+        }
+        return self::forStudent($paper,false);
+    }
+
+    private static function forStudent(array $paper,bool $marking): array
+    {
+        if (!$marking) {
+            foreach ($paper['questions'] as &$question) unset($question['marking_scheme']);
+            unset($question);
+        }
+        return $paper;
+    }
+
+    private function recentGenerated(string $where,array $parameters,int $limit): array
+    {
+        try {
+            $rows=$this->rows("SELECT paper_json FROM nu_mobile_pop_papers WHERE $where ORDER BY created_at DESC,id DESC LIMIT $limit",...$parameters);
+        } catch (mysqli_sql_exception $error) {
+            if ((int)$error->getCode()!==1146) throw $error;
+            return [];
+        }
+        return array_values(array_filter(array_map(static fn(array $row)=>json_decode($row['paper_json'],true,24),$rows),'is_array'));
     }
 
     private function metadata(string $code, string $difficulty, string $title): array
@@ -194,21 +257,42 @@ final class NuWebsitePopBank
             ) courses ON courses.course_code=saved.course_code
             WHERE courses.title IS NOT NULL
             ORDER BY saved.course_code,saved.difficulty LIMIT 180", ...$parameters);
-        $courses = array_values(array_unique(array_filter(array_map(
-            'nu_exact_course_code',array_column($rows,'course_code')))));
+        $filters=['1=1'];
+        $snapshotArgs=[];
+        if ($code!=='') {$filters[]='course_code=?';$snapshotArgs[]=$code;}
+        if ($difficulty!=='') {$filters[]='difficulty=?';$snapshotArgs[]=$difficulty;}
+        $snapshots=$this->recentGenerated(implode(' AND ',$filters),$snapshotArgs,120);
+        $courses = array_values(array_unique(array_filter(array_map('nu_exact_course_code',
+            array_column(array_merge($rows,$snapshots),'course_code')))));
         $classifications = $this->classify && $courses ? ($this->classify)($courses) : [];
         $items = [];
+        foreach ($snapshots as $paper) {
+            $key=nu_exact_course_code($paper['course_code']??null);
+            if ($key===null || !$this->eligible($key,$classifications[$key]??[])) continue;
+            $index=$key.'-'.$paper['difficulty'];
+            $items[$index]??=array_intersect_key($paper,array_flip(['id','course_code','title','difficulty','level','question_count']));
+        }
         foreach ($rows as $row) {
             $key = nu_exact_course_code($row['course_code']);
             if ($key!==null && $this->eligible($key,$classifications[$key]??[])) {
-                $items[] = $this->metadata($key,$row['difficulty'],$row['title']);
+                $items[$key.'-'.$row['difficulty']] ??= $this->metadata($key,$row['difficulty'],$row['title']);
             }
         }
-        return ['items'=>$items];
+        return ['items'=>array_values($items)];
     }
 
     public function paper(string $id, bool $marking = false): array
     {
+        if (preg_match('/\Asite-[a-z0-9]{5,32}-(?:easy|moderate|hard)-[a-f0-9]{20}\z/',$id)) {
+            $paper=$this->recentGenerated('id=?',[$id],1)[0]??null;
+            if ($paper===null) throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
+            $code=$paper['course_code'];
+            $classifications=!$marking && $this->classify ? ($this->classify)([$code]) : [];
+            if (!$marking && !$this->eligible($code,$classifications[$code]??[])) {
+                throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
+            }
+            return self::forStudent($paper,$marking);
+        }
         if (!preg_match('/^cache-([a-z0-9_-]{5,32})-(easy|moderate|hard)$/D',$id,$match)
             || ($code = nu_exact_course_code($match[1]))===null) {
             throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');

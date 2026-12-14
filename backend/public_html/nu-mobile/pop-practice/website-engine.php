@@ -4,9 +4,9 @@ declare(strict_types=1);
 /** Server-side adapter for the site's existing POP generator and grader. */
 final class NuWebsitePopEngine
 {
-    public static function prepare(string $course, string $difficulty): void
+    public static function prepare(string $course, string $difficulty): array
     {
-        self::request(['course'=>$course,'difficulty'=>$difficulty], null);
+        return self::request(['course'=>$course,'difficulty'=>$difficulty], null);
     }
 
     public static function grade(array $questions): array
@@ -38,8 +38,14 @@ final class NuWebsitePopEngine
         $ok = curl_exec($client);
         $status = (int)curl_getinfo($client,CURLINFO_RESPONSE_CODE);
         curl_close($client);
-        $data = $ok===true && $status===200 ? json_decode($response,true,24) : null;
-        if (!is_array($data)) {
+        $data = $ok===true ? json_decode($response,true,24) : null;
+        if (!$grading && $status===404 && is_array($data)) {
+            throw new NuFailure(404,'POP_COURSE_NOT_FOUND','This course is not in the website POP question bank.');
+        }
+        if (!$grading && $status===422 && is_array($data)) {
+            throw new NuFailure(422,'POP_MATERIAL_MISSING','This course has no extracted course material for generating POP practice yet.');
+        }
+        if ($status!==200 || !is_array($data) || isset($data['error'])) {
             error_log('[POP MOBILE] '.($grading?'Grader':'Generator').' HTTP '.$status);
             self::unavailable($grading);
         }

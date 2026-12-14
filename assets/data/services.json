@@ -9,13 +9,13 @@
     "mode": "web"
   },
   {
-    "id": "result",
-    "label": "Result Checker",
-    "path": "/result",
-    "group": "Academics",
-    "icon": "chart",
+    "id": "community",
+    "label": "Student Community",
+    "path": "/community",
+    "group": "Study",
+    "icon": "users",
     "enabled": true,
-    "mode": "web"
+    "mode": "native"
   },
   {
     "id": "ai-result-analytics",

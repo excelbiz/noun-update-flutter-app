@@ -215,6 +215,13 @@ final class NuCentralExamSummaries
         return $this->reader->readPurchase($row['file_path'],$row['current'],$this->buyer->account,$page,$revision);
     }
 
+    public function export(int $id,string $password): array
+    {
+        $row=$this->ownedFile($id);
+        $this->buyer->rate('summary-protected-export',10);
+        return $this->reader->exportPurchase($row['file_path'],$row['current'],$this->buyer->account,$password);
+    }
+
     public function document(int $id, bool $probe = false): array
     {
         $row=$this->ownedFile($id);

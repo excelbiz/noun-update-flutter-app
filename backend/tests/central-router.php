@@ -10,6 +10,8 @@ $pdo->exec("CREATE TABLE IF NOT EXISTS nu_accounts (id BIGINT UNSIGNED PRIMARY K
 $pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test')");
 $pdo->exec('CREATE TABLE IF NOT EXISTS nu_auth_sessions(token_hash CHAR(64) PRIMARY KEY, revoked_at DATETIME NULL, expires_at DATETIME NOT NULL)');
 $pdo->exec('DELETE FROM nu_auth_sessions');
+$pdo->exec('CREATE TABLE IF NOT EXISTS nu_auth_login_attempts(identifier_hash CHAR(64),attempted_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
+$pdo->exec('DELETE FROM nu_auth_login_attempts');
 $pdo->prepare('INSERT INTO nu_auth_sessions(token_hash,expires_at) VALUES(?,NOW()+INTERVAL 1 DAY)')->execute([hash('sha256',str_repeat('a',64))]);
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_profile_photos');
 $pdo->exec('DROP TABLE IF EXISTS nu_mobile_editorial_posts');
@@ -29,7 +31,7 @@ foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mob
     'power-space/mobile-exam-summary-files.php'] as $path) {
     copy(dirname(__DIR__).'/public_html/'.$path, $root.'/'.$path);
 }
-foreach(['workspace','account-settings','profile-photo','companion'] as $module){
+foreach(['workspace','account-settings','profile-photo','companion','community'] as $module){
     mkdir($root.'/nu-mobile/'.$module,0700,true);
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
@@ -40,7 +42,7 @@ foreach (['mock','pop-practice','migrations'] as $module) mkdir($root.'/nu-mobil
 foreach (['mock-native.sql','mock-website-sync.sql','pop-mobile-grading.sql'] as $migration) {
     copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
 }
-foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php',
+foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
@@ -58,6 +60,24 @@ function nu_auth_pdo(): PDO {
 function nu_auth_login(string $identifier,string $password,bool $remember): void {
     if($identifier!=='fixture@example.test'||$password!=='fixture-password')throw new RuntimeException('Invalid fixture login');
     setcookie(NU_AUTH_COOKIE,str_repeat('a',64),['httponly'=>true,'samesite'=>'Strict']);
+}
+function nu_auth_ip(): string { return '127.0.0.1'; }
+function nu_auth_identifier_hash(string $id): string { return hash('sha256',$id); }
+function nu_auth_record_attempt(PDO $pdo,string $id,bool $success): void {
+    $pdo->prepare('INSERT INTO nu_auth_login_attempts(identifier_hash) VALUES(?)')->execute([nu_auth_identifier_hash($id)]);
+}
+function nu_auth_register(string $email,string $password,string $name): void {
+    if ($email!=='new-student@example.test'||$password!=='fixture-new-password'||$name!=='New Student')
+        throw new LogicException('Invalid fixture registration.');
+    file_put_contents(dirname(__DIR__).'/registered-fixture',$email);
+}
+function nu_auth_request_password_reset(string $identifier): void {
+    if ($identifier!=='fixture@example.test') throw new LogicException('Expected canonical fixture account.');
+    file_put_contents(dirname(__DIR__).'/recovery-fixture',$identifier);
+}
+function nu_auth_reset_password(string $token,string $password): void {
+    if ($token!==str_repeat('f',64)||$password!=='fixture-reset-password') throw new RuntimeException('Invalid fixture reset.');
+    file_put_contents(dirname(__DIR__).'/reset-fixture','used');
 }
 function nu_current_account(bool $touch=true): ?array {
     return match($_COOKIE[NU_AUTH_COOKIE]??''){
@@ -152,6 +172,18 @@ try{
         'A mobile sign-in receives the rolling session lifetime');
     [$status]=request('/auth/login','POST',['email'=>'fixture@example.test','password'=>'wrong'],false);
     check($status===401,'Invalid login is rejected');
+    [$status,$registration]=request('/auth/register','POST',[
+        'email'=>'new-student@example.test','password'=>'fixture-new-password','name'=>'New Student',
+    ],false);
+    check($status===201&&is_file($root.'/registered-fixture')&&!isset($registration['data']['access_token']),
+        'Signup uses the website identity without creating a separate app login');
+    [$status,$reset]=request('/auth/reset-request','POST',['email'=>'fixture@example.test'],false);
+    check($status===200&&is_file($root.'/recovery-fixture')&&!isset($reset['data']['token']),
+        'Recovery delegates to the website mailer and returns no reset token');
+    [$status]=request('/auth/reset-finish','POST',['token'=>'12345678','password'=>'fixture-reset-password'],false);
+    check($status===422&&!is_file($root.'/reset-fixture'),'A legacy eight-digit code cannot change a central password');
+    [$status]=request('/auth/reset-finish','POST',['token'=>str_repeat('f',64),'password'=>'fixture-reset-password'],false);
+    check($status===200&&is_file($root.'/reset-fixture'),'An emailed website token can change the same account password in the app');
     [$status,$response]=request('/workspace');
     check($status===200&&$response['data']['account_id']==='1','Bearer-authenticated workspace remains available without wallet tables');
     [$status,$response]=request('/app/bootstrap');
@@ -159,6 +191,31 @@ try{
     check($response['data']['wallet']===null&&!empty($response['data']['wallet_warning']),'Unavailable wallet is null with a warning, never a zero balance');
     check($response['data']['workspace']['account_id']==='1'&&isset($response['data']['settings']['settings']),'Bootstrap preserves workspace and appearance settings during wallet failure');
     check($response['data']['feature_flags']['wallet_funding']===false&&$response['data']['feature_flags']['wallet_available']===false,'Unavailable wallet does not advertise funding or an available balance');
+    $currentWorkspace=$response['data']['workspace'];
+    [$status]=request('/workspace','POST',[
+        'base_revision'=>$currentWorkspace['revision'],'details'=>['Study centre'=>'Abeokuta Study Centre','Programme'=>'B.Sc Chemistry'],
+        'courses'=>['CIT341'],'pins'=>[],
+    ]);
+    check($status===200,'Community course memberships use a committed student workspace');
+    [$status,$community]=request('/community/rooms');
+    check($status===200&&in_array('course-cit341',array_column($community['data']['rooms'],'id'),true)
+        &&count($community['data']['rooms'])===4,'Community groups follow the signed-in student’s courses, centre and programme');
+    [$status]=request('/community/rooms/general/messages');
+    check($status===403,'Community chat requires acceptance of the group rules');
+    [$status]=request('/community/terms','POST',['version'=>1]);
+    check($status===200,'The signed-in student can accept the community rules');
+    [$status]=request('/community/rooms/course-cit341/messages',identity:'b');
+    check($status===404,'A student outside a course room cannot retrieve its messages');
+    $chatBody=['request_id'=>str_repeat('4',32),'kind'=>'text','text'=>'Fixture course discussion'];
+    [$status,$sent]=request('/community/rooms/course-cit341/messages','POST',$chatBody);
+    $chatId=$sent['data']['id']??'';
+    [$status,$retry]=request('/community/rooms/course-cit341/messages','POST',$chatBody);
+    check($status===200&&$chatId!==''&&$retry['data']['id']===$chatId,'A retried student chat message is queued once');
+    [$status,$history]=request('/community/rooms/course-cit341/messages');
+    check($status===200&&count($history['data']['items'])===1&&$history['data']['items'][0]['mine']===true,
+        'The private relay delivers a sent message to its course room');
+    [$status,$report]=request('/community/rooms/course-cit341/report/'.$chatId,'POST',['reason'=>'Other']);
+    check($status===200&&!empty($report['data']['reported']),'Community moderation accepts reports on a visible room message');
     [$status,$response]=request('/wallet');
     check($status===503&&$response['error']['code']==='UNAVAILABLE','Wallet access fails closed when its validated database is unavailable');
     [$status,$response]=request('/unknown');
@@ -339,6 +396,10 @@ PHP);
         .var_export(['python'=>$python],true).'; }');
     [$status,$result]=request('/premium-papers/11/read');
     check($status===200&&$result['data']['pages']===2,'An existing website purchase opens in the reader without a second payment');
+    check($result['data']['downloadable']===true,'A full website paper purchase retains protected download access');
+    [$status,$copy]=request('/premium-papers/11/export','POST',['matric_number'=>'NOU233316694']);
+    check($status===200&&str_starts_with($copy,'%PDF-')&&str_contains($copy,'/Encrypt'),
+        'A full paper purchase exports an encrypted PDF without exposing its original');
     [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>100]);
     check($status===409&&$result['error']['code']==='PAPER_PRICE_CHANGED','The server rejects an unexpected paper price');
     [$status,$result]=request('/premium-papers/13/buy','POST',['expected_price_kobo'=>20000]);
@@ -356,6 +417,8 @@ PHP);
     check($status===403,'Another account cannot read or fetch the buyer’s pages');
     [$status]=request('/premium-papers/13/pdf');
     check($status===410,'Reading access is served as protected pages only');
+    [$status]=request('/premium-papers/13/export','POST',['matric_number'=>'NOU233316694']);
+    check($status===403,'A reader-only purchase cannot export the premium paper');
 
     $pdo->exec('CREATE TABLE orders(id INT PRIMARY KEY,customer_email VARCHAR(191),amount_paid DECIMAL(10,2),purchased_files TEXT)');
     $pdo->exec('UPDATE nu_accounts SET email_verified_at=NOW()');

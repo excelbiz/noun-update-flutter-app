@@ -12,7 +12,6 @@ class ToolScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final content = switch (tool.id) {
-      'result' => const _ResultCheckerPreview(),
       'fee-checker' => const _FeeCheckerPreview(),
       'ai-tutor' => _AiTutorPreview(courseCode: courseCode),
       _ => _GenericToolPreview(tool: tool, courseCode: courseCode),
@@ -120,104 +119,6 @@ class _GenericToolPreview extends StatelessWidget {
           ),
         ],
       );
-}
-
-class _ResultCheckerPreview extends StatefulWidget {
-  const _ResultCheckerPreview();
-
-  @override
-  State<_ResultCheckerPreview> createState() => _ResultCheckerPreviewState();
-}
-
-class _ResultCheckerPreviewState extends State<_ResultCheckerPreview> {
-  String programme = 'Undergraduate';
-  String year = '2026';
-  String semester = 'Second Semester';
-
-  @override
-  Widget build(BuildContext context) {
-    const tool = AppTool(
-      id: 'result',
-      label: 'Check Result',
-      subtitle: 'Securely retrieve and analyse your result',
-      icon: Icons.fact_check_outlined,
-    );
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const _ToolIntro(tool: tool),
-        const SizedBox(height: 18),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Student details', style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  value: programme,
-                  decoration: const InputDecoration(labelText: 'Programme type'),
-                  items: const [
-                    DropdownMenuItem(value: 'Undergraduate', child: Text('Undergraduate')),
-                    DropdownMenuItem(value: 'Postgraduate', child: Text('Postgraduate')),
-                  ],
-                  onChanged: (value) => setState(() => programme = value!),
-                ),
-                const SizedBox(height: 12),
-                const TextField(
-                  textCapitalization: TextCapitalization.characters,
-                  decoration: InputDecoration(
-                    labelText: 'Matriculation number',
-                    hintText: 'Enter your matriculation number',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: year,
-                  decoration: const InputDecoration(labelText: 'Academic year'),
-                  items: const [
-                    DropdownMenuItem(value: '2026', child: Text('2026')),
-                    DropdownMenuItem(value: '2025', child: Text('2025')),
-                    DropdownMenuItem(value: '2024', child: Text('2024')),
-                  ],
-                  onChanged: (value) => setState(() => year = value!),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: semester,
-                  decoration: const InputDecoration(labelText: 'Semester'),
-                  items: const [
-                    DropdownMenuItem(value: 'First Semester', child: Text('First Semester')),
-                    DropdownMenuItem(value: 'Second Semester', child: Text('Second Semester')),
-                  ],
-                  onChanged: (value) => setState(() => semester = value!),
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Result API integration is pending.')),
-                    ),
-                    child: const Text('Check result'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Card(
-          child: ListTile(
-            leading: Icon(Icons.shield_outlined, color: AppColours.green700),
-            title: Text('Privacy first'),
-            subtitle: Text('Result credentials are not stored in analytics or notifications.'),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _FeeCheckerPreview extends StatefulWidget {

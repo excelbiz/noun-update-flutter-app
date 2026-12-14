@@ -66,7 +66,8 @@ try {
     // Mobile endpoint accepts bearer tokens only, never ambient browser cookies.
     unset($_COOKIE[NU_AUTH_COOKIE]);
     $body = [];
-    if ($method === 'POST' && $route !== '/profile/photo') {
+    $communityUpload=$method==='POST' && preg_match('#^/community/rooms/[a-z0-9-]{3,32}/attachment$#D',$route);
+    if ($method === 'POST' && $route !== '/profile/photo' && !$communityUpload) {
         $limit = str_starts_with($route,'/pop-bank/') ? 160000 : 65536;
         $raw = file_get_contents('php://input', false, null, 0, $limit+1);
         if (strlen($raw ?: '') > $limit) failure(413, 'TOO_LARGE', 'Request is too large.');
@@ -90,6 +91,13 @@ try {
         if ($token === '') throw new RuntimeException('Central session was not issued.');
         keepMobileSession($pdo, $token);
         response(['data'=>['access_token'=>$token,'refresh_token'=>'','identity'=>'central']]);
+    }
+    if ($method==='POST' && in_array($route,['/auth/register','/auth/reset-request','/auth/reset-finish'],true)) {
+        require_once $root.'/nu-mobile/account-auth.php';
+        header_remove('Set-Cookie');
+        $result=nu_mobile_account_form($pdo,$route,$body);
+        header_remove('Set-Cookie');
+        response(['data'=>$result],$route==='/auth/register'?201:200);
     }
     if ($method==='GET' && preg_match('#^/posts/(announcements|exams)(?:/([1-9][0-9]{0,9}))?$#D', $route, $post)) {
         require_once $root.'/nu-mobile/editorial.php';
@@ -126,9 +134,53 @@ try {
     if (!$account) failure(401,'LOGIN_REQUIRED','Your session has expired. Please sign in again.');
     $accountId=(int)$account['id'];
     if ($route !== '/auth/logout') keepMobileSession($pdo, $match[1]);
-    if (preg_match('#^/premium-papers/(?:catalog|purchases|[1-9][0-9]{0,9}/(?:pdf|read|buy|page/[1-9][0-9]?))$#D', $route)) {
+    if (str_starts_with($route,'/community/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/community/service.php';
+        $community=new NuCommunity($nuConfig);
+        $workspace=(new NuStudentWorkspace($pdo))->get($accountId);
+        $rooms=NuCommunity::rooms($workspace);
+        if ($method==='GET' && $route==='/community/rooms') response(['data'=>$community->profile($accountId,$rooms)]);
+        if ($method==='POST' && $route==='/community/terms') {
+            $community->accept($accountId,$body['version']??null);
+            response(['data'=>$community->profile($accountId,$rooms)]);
+        }
+        if (preg_match('#^/community/rooms/([a-z0-9-]{3,32})/(messages|attachment|media/([a-f0-9]{32})|report/([a-f0-9]{32}))$#D',$route,$matchRoom)) {
+            $room=$matchRoom[1];
+            if (!in_array($room,array_column($rooms,'id'),true)) failure(404,'COMMUNITY_ROOM','This group is outside your student workspace.');
+            $action=$matchRoom[2];
+            if ($method==='GET' && $action==='messages') {
+                $after=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+                if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the group to continue.');
+                response(['data'=>$community->messages($accountId,$room,$after)]);
+            }
+            if ($method==='POST' && ($action==='messages' || $action==='attachment')) {
+                if ($communityUpload && ((int)($_SERVER['CONTENT_LENGTH']??0)>NuCommunity::MAX_MEDIA+65536 || !$_FILES)) {
+                    failure(413,'COMMUNITY_UPLOAD_SIZE','This file exceeded the website upload limit. Try a smaller attachment.');
+                }
+                $name=(string)($account['display_name']??'NOUN student');
+                $data=$community->send($accountId,$name,$room,$communityUpload?$_POST:$body,$communityUpload?($_FILES['media']??[]):null);
+                response(['data'=>$data]);
+            }
+            if ($method==='POST' && isset($matchRoom[4]) && $matchRoom[4]!=='') {
+                $community->report($accountId,$room,$matchRoom[4],$body['reason']??null);
+                response(['data'=>['reported'=>true]]);
+            }
+            if ($method==='GET' && isset($matchRoom[3]) && $matchRoom[3]!=='') {
+                $file=$community->attachment($accountId,$room,$matchRoom[3]);
+                header('Cache-Control: private, no-store');
+                header('Content-Type: '.$file['mime']);
+                header('Content-Length: '.$file['size']);
+                fpassthru($file['stream']);
+                fclose($file['stream']);
+                exit;
+            }
+        }
+        failure(404,'COMMUNITY_ROUTE','This Community action is unavailable.');
+    }
+    if (preg_match('#^/premium-papers/(?:catalog|purchases|[1-9][0-9]{0,9}/(?:pdf|read|buy|export|page/[1-9][0-9]?))$#D', $route)) {
         if (str_ends_with($route,'/pdf')) failure(410,'PAPER_READER_ONLY','Read this paper in the protected app reader.');
-        if ($method !== (str_ends_with($route,'/buy')?'POST':'GET')) failure(405,'METHOD_NOT_ALLOWED','This Premium Papers request is not supported.');
+        if ($method !== (preg_match('#/(buy|export)$#D',$route)?'POST':'GET')) failure(405,'METHOD_NOT_ALLOWED','This Premium Papers request is not supported.');
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/premium-papers.php';
         nu_mobile_premium_papers($pdo,$accountId,$route,$root,$nuConfig,$body);
@@ -151,7 +203,7 @@ try {
                             NuAssessmentClassifier::context($details['Faculty']??''));
                     } catch (RuntimeException $error) {
                         error_log('[MOBILE POP] Assessment rules unavailable: '.get_class($error).' '.$error->getCode());
-                        throw new NuFailure(503,'POP_RULEBOOK_SETUP','POP assessment rules could not load. Check the website content database and its published rules.');
+                        return [];
                     }
                     return array_column($result['items'],'components','course_code');
                 };
@@ -307,8 +359,8 @@ try {
         }
         failure(404,'MOCK_ROUTE','Mock e-Exam action not found.');
     }
-    if ($route==='/exam-summaries/website'||preg_match('#^/exam-summaries/website/([1-9][0-9]{0,17})/([1-9][0-9]{0,2})/(pdf|read|page/([1-9][0-9]{0,3}))$#D',$route,$websiteFile)) {
-        if ($method!=='GET') failure(405,'METHOD_NOT_ALLOWED','This website purchase request is not supported.');
+    if ($route==='/exam-summaries/website'||preg_match('#^/exam-summaries/website/([1-9][0-9]{0,17})/([1-9][0-9]{0,2})/(export|pdf|read|page/([1-9][0-9]{0,3}))$#D',$route,$websiteFile)) {
+        if ($method!==((($websiteFile[3]??null)==='export')?'POST':'GET')) failure(405,'METHOD_NOT_ALLOWED','This website purchase request is not supported.');
         $email=verifiedAccountEmail($pdo,$accountId);
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/study-commerce/website-orders.php';
@@ -325,6 +377,10 @@ try {
         if ($email===null && $walletDb===null) failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify the email address used for your website purchases.');
         $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig,$accountId,$walletDb,$walletUser);
         if ($route==='/exam-summaries/website') response(['data'=>['items'=>$websiteOrders->catalogue()]]);
+        if ($websiteFile[3]==='export') {
+            if ($walletDb!==null) (new NuStudyWallet($walletDb,$accountId,$walletUser))->rate('summary-protected-export',10);
+            nu_mobile_send_encrypted_pdf($websiteOrders->export((int)$websiteFile[1],(int)$websiteFile[2],nu_mobile_pdf_password($body)));
+        }
         if ($websiteFile[3]!=='pdf') {
             $page=isset($websiteFile[4])?(int)$websiteFile[4]:null;
             $result=$websiteOrders->read((int)$websiteFile[1],(int)$websiteFile[2],$accountId,$page,$_GET['revision']??null);
@@ -377,6 +433,9 @@ try {
                 $body['quote_id']??null,$walletUser,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
             if($method==='GET'&&$route==='/orders')response(['data'=>$exams->listOrders()]);
             if($method==='GET'&&preg_match('#^/orders/([1-9][0-9]{0,17})$#D',$route,$m))response(['data'=>$exams->order((int)$m[1])]);
+            if ($method==='POST' && preg_match('#^/downloads/([1-9][0-9]{0,17})/export$#D',$route,$m)) {
+                nu_mobile_send_encrypted_pdf($exams->export((int)$m[1],nu_mobile_pdf_password($body)));
+            }
             if ($method==='GET' && preg_match('#^/downloads/([1-9][0-9]{0,17})/(?:read|page/([1-9][0-9]{0,3}))$#D',$route,$m)) {
                 $page=isset($m[2])?(int)$m[2]:null;
                 $result=$exams->read((int)$m[1],$page,$_GET['revision']??null);

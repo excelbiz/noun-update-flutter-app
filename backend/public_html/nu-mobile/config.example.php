@@ -36,6 +36,11 @@ return [
     // 'tma_solver_enabled' => false,
     // Optional Android/iOS News & Posts banner; leave off before AdMob review.
     // 'mobile_news_ads_enabled' => true,
+    // Optional override. The delivery relay requires a private directory with mode 0700.
+    // 'community_relay_dir' => '/home/your-account/nounupdate-private/mobile-community',
+    // 'mobile_community_enabled' => false,
+    // Legacy locked masters only. Keys are the private source's 48-character identifier.
+    // 'study_pdf_master_passwords' => ['your_master_identifier'=>'the_known_publisher_password'],
     // Local purchased files may ONLY be streamed from these directories.
     'download_roots' => [dirname(__DIR__) . '/file_storage'],
 ];

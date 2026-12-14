@@ -2,6 +2,7 @@ import '../widgets/glass_components.dart';
 import '../widgets/glass_dock.dart';
 import '../widgets/academic_dashboard.dart';
 import '../widgets/news_feed_ad.dart';
+import 'community/student_community.dart';
 import '../widgets/status_updates.dart';
 import '../widgets/whatsapp_support.dart';
 import 'dart:async';
@@ -252,7 +253,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final rows=records(jsonDecode(await (widget.serviceBundle??rootBundle).loadString('assets/data/services.json')));
   List<Map<String,dynamic>> appDirectory(List<Map<String,dynamic>> entries)=>[
    for(final service in entries)
-    if(service['id']!='quizly'&&!isPasService(service['id']))
+    if(!['quizly','result'].contains(service['id'])&&!isPasService(service['id']))
      service['id']=='course-summary'?{...service,'label':'Smart Course Summary'}:service,
   ];
   if(mounted)setState(()=>services=appDirectory(rows));
@@ -395,8 +396,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.tmaArchive=>NativePastQuestions(api:api,kind:ArchiveKind.tma,
     courses:List<String>.from(workspace.courses),onSolver:(code)=>pushNu(context,_tmaSolver(code))),
    StudentRoute.tmaSolver=>_tmaSolver(),
-   StudentRoute.result=>ResultCheck(updates:_published,onRead:_openStory,
-    onCgpa:()=>pushNu(context,const NativeCgpa())),
+   StudentRoute.community=>_communityPage(),
 
    StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy,onWallet:_openWallet),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses,
@@ -492,7 +492,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  bool get _glass=>GreenGlass.of(context)!=null;
  void _openWallet(){if(_glass){pushNu(context,NuPage(title:'Wallet & Transactions',child:_glassWallet()));}else{setState(()=>tab=_bold?5:4);}}
  String get _walletLabel=>wallet==null?'—':(_bold||_tech)?editorialMoney(wallet!['balance_kobo']):naira(wallet!['balance_kobo']);
- List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','result']:_bold?['fees','past-questions','mock','result']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
+ List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','exam-summary']:_bold?['fees','past-questions','mock','exam-summary']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
  List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','tma-archive','mock','study-hub','pop-practice','exam-practice.html'].contains(s['id'])).toList();
 
  Widget _glassWallet()=>ListenableBuilder(listenable:_walletUpdates,builder:(context,_){
@@ -566,11 +566,15 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    case 'academic-calendar-tab':setState(()=>tab=7);
    case 'premium-papers':pushNu(context,PremiumPapers(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,onWallet:_openWallet,onWalletChanged:_loadAccount));
    case 'study-rewards':pushNu(context,StudyRewards(activity:StudyActivity.read(workspace.scope)));
-   case 'community':pushNu(context,const PlannedStudyPage(tool:PlannedStudyTool.community));
+   case 'community':pushNu(context,_communityPage());
    case 'coming-soon':pushNu(context,const StudyRoadmap());
    default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
   }
  }
+ Widget _communityPage()=>StudentCommunity(api:api,accountId:profile?['id']?.toString(),onSignIn:() async {
+   if(!await _signInForStudy())return null;
+   return profile?['id']?.toString();
+ });
  Future<void> _openStudyCourse(String code)async{
   if(!workspace.courses.contains(code))return;
   await pushNu(context,SavedMaterialPage(api:api,code:code,userId:profile?['id']?.toString()));
@@ -722,7 +726,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     const NuTitle('Your collection'),
     GlassRow(icon:Icons.bookmark_border,title:'Saved resources',onTap:_saved),
     GlassRow(icon:Icons.download_outlined,title:'Downloads',onTap:()=>pushNu(context,NativeDownloads(api:api))),
-    GlassRow(icon:Icons.upcoming_outlined,title:'Coming Soon',subtitle:'Community, lectures, voice reader and more',
+    GlassRow(icon:Icons.groups_outlined,title:'Student Community',subtitle:'NOUN course and study-centre groups',
+      onTap:()=>_dashboardAction('community')),
+    GlassRow(icon:Icons.upcoming_outlined,title:'Coming Soon',subtitle:'Lectures, voice reader and more',
       onTap:()=>_dashboardAction('coming-soon')),
     MotivationCard(api:api,preview:widget.preview),
   ]);

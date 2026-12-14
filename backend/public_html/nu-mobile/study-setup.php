@@ -20,6 +20,7 @@ final class NuMobileStudySetup
             'tables' => [
                 'nu_mobile_pop_submissions' => 'account_id,request_key,fingerprint,result_json,last_attempt_at',
                 'nu_mobile_pop_preparation_limits' => 'account_id,window_hour,requests',
+                'nu_mobile_pop_papers' => 'id,course_code,difficulty,paper_json,created_at',
             ],
         ],
         'mock_sync' => [

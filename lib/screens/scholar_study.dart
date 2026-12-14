@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../core/published_updates.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
-import '../widgets/published_story.dart';
 import 'native_timetable.dart';
 
 /// An entry point to the app's study assistance, using each student's own timetable.
@@ -95,66 +93,4 @@ class ScholarStudy extends StatelessWidget {
       ],
     );
   }
-}
-
-class ResultCheck extends StatelessWidget {
-  const ResultCheck({
-    super.key,
-    required this.updates,
-    required this.onRead,
-    required this.onCgpa,
-  });
-
-  final PublishedUpdates updates;
-  final ValueChanged<PublishedPost> onRead;
-  final VoidCallback onCgpa;
-
-  @override
-  Widget build(BuildContext context) => NuPage(
-    title: 'Result Check',
-    child: ListenableBuilder(
-      listenable: updates,
-      builder: (context, _) {
-        const sources = PublishedUpdates.homeSources;
-        final notices = updates
-            .posts(sources)
-            .where((item) => item.notificationCategory == 'Results')
-            .toList();
-        return RefreshIndicator(
-          onRefresh: () => updates.refresh(sources),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(13, 10, 13, 24),
-            children: [
-              const GlassHero(
-                title: 'Result updates',
-                subtitle: 'Personal results are available in your NOUN student portal.',
-                icon: Icons.bar_chart_rounded,
-              ),
-              const SizedBox(height: 10),
-              GlassRow(
-                icon: Icons.calculate_outlined,
-                title: 'Estimate your CGPA',
-                subtitle: 'Enter your released grades and credit units',
-                onTap: onCgpa,
-              ),
-              const NuTitle('Result announcements'),
-              if (notices.isEmpty)
-                const NuPanel(
-                  child: Text('No result announcements in the latest updates.'),
-                ),
-              for (final notice in notices)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 7),
-                  child: PublishedStoryCard(
-                    post: notice,
-                    onTap: () => onRead(notice),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    ),
-  );
 }

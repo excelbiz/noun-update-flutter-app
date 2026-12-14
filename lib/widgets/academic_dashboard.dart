@@ -617,7 +617,7 @@ class DashboardTools extends StatelessWidget {
     ('course-summary', 'Smart\nSummary', Icons.text_snippet_outlined),
     ('tma-solver', 'TMA Solver', Icons.edit_note_outlined),
     ('study-hub', 'Study Hub', Icons.layers_outlined),
-    ('result', 'Result\nCheck', CupertinoIcons.chart_bar),
+    ('exam-summary', 'Exam\nSummary', Icons.summarize_outlined),
     ('personalized-timetable', 'Timetable', Icons.calendar_month_outlined),
     (
       'academic-calendar-tab',

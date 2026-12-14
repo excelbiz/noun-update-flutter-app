@@ -124,15 +124,15 @@ class ApiClient {
     final route=value.path;
     return route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
       ||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
-      ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')
+      ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
-      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(read|buy|page/[1-9][0-9]?))$').hasMatch(route)
+      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(read|buy|export|page/[1-9][0-9]?))$').hasMatch(route)
       ||route=='/exam-summaries/website'||_websiteSummaryFile.hasMatch(route)
       ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
-      ||RegExp(r'^/downloads/[1-9][0-9]{0,17}(?:/pdf|/read|/page/[1-9][0-9]{0,3})?$').hasMatch(route);
+      ||RegExp(r'^/downloads/[1-9][0-9]{0,17}(?:/export|/pdf|/read|/page/[1-9][0-9]{0,3})?$').hasMatch(route);
   }
 
   Uri _uri(String path) {
@@ -335,15 +335,16 @@ class ApiClient {
     _decode(response);
   }
 
-  static final _websiteSummaryFile=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/(?:pdf|read|page/[1-9][0-9]{0,3})$');
+  static final _websiteSummaryFile=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/(?:export|pdf|read|page/[1-9][0-9]{0,3})$');
+  static final _protectedReader=RegExp(r'^/(?:premium-papers/[1-9][0-9]{0,9}|downloads/[1-9][0-9]{0,17})$');
+  static bool _validReader(String path) =>
+      _protectedReader.hasMatch(path) || _websiteSummaryFile.hasMatch('$path/read');
   static bool isPrivatePdfPath(String path) => (_websiteSummaryFile.hasMatch(path) && path.endsWith('/pdf')) ||
       RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(path);
 
   Future<Uint8List> getProtectedPage(String readerPath, int page, String revision) async {
-    final validReader = RegExp(r'^/(?:premium-papers/[1-9][0-9]{0,9}|downloads/[1-9][0-9]{0,17})$').hasMatch(readerPath)
-        || _websiteSummaryFile.hasMatch('$readerPath/read');
     final maxPages = readerPath.startsWith('/premium-papers/') ? 40 : 1200;
-    if (!validReader || page < 1 || page > maxPages || !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
+    if (!_validReader(readerPath) || page < 1 || page > maxPages || !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
       throw const ApiException('Invalid document page.');
     }
     final session=_sessionGeneration;
@@ -370,6 +371,88 @@ class ApiClient {
         || data[data.length - 2] != 255 || data.last != 217) {
       throw const ApiException('This page could not be opened.');
     }
+    return data;
+  }
+
+  Future<Uint8List> exportProtectedPdf(String readerPath, String matric) async {
+    if (!_validReader(readerPath)) throw const ApiException('Invalid protected document.');
+    final session = _sessionGeneration;
+    final path = '$readerPath/export';
+    final request = http.Request('POST', _uri(path))..followRedirects = false;
+    request.headers.addAll(await _headers(path));
+    request.headers['Accept'] = 'application/pdf';
+    request.headers['Content-Type'] = 'application/json';
+    request.body = jsonEncode({'matric_number': matric});
+    if (!request.headers.containsKey('Authorization') || session != _sessionGeneration) {
+      throw const ApiException('Sign in to download this purchase.', statusCode: 401);
+    }
+    final response = await _client.send(request).timeout(const Duration(seconds: 50));
+    final bytes = BytesBuilder(copy: false);
+    final limit = response.statusCode == 200 ? 54 * 1024 * 1024 : 16000;
+    await for (final chunk in response.stream.timeout(const Duration(seconds: 45))) {
+      if (bytes.length + chunk.length > limit) throw const ApiException('This download is too large.');
+      bytes.add(chunk);
+    }
+    if (session != _sessionGeneration) throw const ApiException('Your account changed. Reopen your library.');
+    final data = bytes.takeBytes();
+    if (response.statusCode != 200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
+    if (response.headers['content-type']?.split(';').first != 'application/pdf' ||
+        data.length < 5 || ascii.decode(data.sublist(0, 5), allowInvalid: true) != '%PDF-') {
+      throw const ApiException('The protected download could not be opened.');
+    }
+    return data;
+  }
+
+  static const communityMediaLimit = 12 * 1024 * 1024;
+  static final _communityRoom = RegExp(r'^(general|course-[a-z]{2,8}[0-9]{3}|(centre|programme)-[a-f0-9]{20})$');
+  static final _communityMessage = RegExp(r'^[a-f0-9]{32}$');
+
+  Future<Map<String, dynamic>> sendCommunityAttachment(
+    String room, String requestId, String kind, String caption, Uint8List data,
+  ) async {
+    if (!_communityRoom.hasMatch(room) || !_communityMessage.hasMatch(requestId) ||
+        !const {'image', 'video', 'audio', 'voice'}.contains(kind)) {
+      throw const ApiException('The community attachment is unavailable.');
+    }
+    if (data.isEmpty || data.length > communityMediaLimit) {
+      throw const ApiException('Choose an attachment smaller than 12 MB.');
+    }
+    final generation = _sessionGeneration;
+    final path = '/community/rooms/$room/attachment';
+    final request = http.MultipartRequest('POST', _uri(path))..followRedirects = false;
+    request.headers.addAll(await _headers(path));
+    if (!request.headers.containsKey('Authorization') || generation != _sessionGeneration) {
+      throw const ApiException('Sign in to send a message.', statusCode: 401);
+    }
+    request.fields.addAll({'request_id': requestId, 'kind': kind, 'text': caption});
+    request.files.add(http.MultipartFile.fromBytes('media', data, filename: 'attachment'));
+    final reply = await _client.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 55));
+    if (generation != _sessionGeneration) throw const ApiException('Your account changed.');
+    return _decode(reply);
+  }
+
+  Future<Uint8List> getCommunityAttachment(String room, String id) async {
+    if (!_communityRoom.hasMatch(room) || !_communityMessage.hasMatch(id)) {
+      throw const ApiException('The community attachment is unavailable.');
+    }
+    final generation = _sessionGeneration;
+    final path = '/community/rooms/$room/media/$id';
+    final request = http.Request('GET', _uri(path))..followRedirects = false;
+    request.headers.addAll(await _headers(path));
+    if (!request.headers.containsKey('Authorization') || generation != _sessionGeneration) {
+      throw const ApiException('Sign in to save this attachment.', statusCode: 401);
+    }
+    final response = await _client.send(request).timeout(const Duration(seconds: 25));
+    final bytes = BytesBuilder(copy: false);
+    final limit = response.statusCode == 200 ? communityMediaLimit : 16000;
+    await for (final chunk in response.stream.timeout(const Duration(seconds: 20))) {
+      if (bytes.length + chunk.length > limit) throw const ApiException('The attachment is too large.');
+      bytes.add(chunk);
+    }
+    if (generation != _sessionGeneration) throw const ApiException('Your account changed.');
+    final data = bytes.takeBytes();
+    if (response.statusCode != 200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
+    if (data.isEmpty) throw const ApiException('The attachment is unavailable.');
     return data;
   }
 
@@ -474,7 +557,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.22',
+      'X-App-Version': '0.10.23',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

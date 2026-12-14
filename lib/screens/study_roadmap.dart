@@ -4,11 +4,6 @@ import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 
 enum PlannedStudyTool {
-  community(
-    'Student Community',
-    Icons.groups_outlined,
-    'Find study groups and connect with students in your programme.',
-  ),
   lectures(
     'Lecture Centre',
     Icons.ondemand_video_outlined,

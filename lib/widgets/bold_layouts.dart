@@ -511,7 +511,7 @@ class _BoldToolsLayoutState extends State<BoldToolsLayout> {
   VoidCallback get onHistory => widget.onHistory;
   VoidCallback get onUpdates => widget.onUpdates;
   @override Widget build(BuildContext context) {
-    const ids = ['fees', 'personalized-timetable', 'mock', 'result', 'cgpa-calculator'];
+    const ids = ['fees', 'personalized-timetable', 'mock', 'exam-summary', 'cgpa-calculator'];
     final essential = [for (final id in ids) ...services.where((s) => s['id'] == id).take(1)];
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
     final rest = services.where((s) => !ids.contains(s['id'])).toList();
@@ -528,7 +528,7 @@ class _BoldToolsLayoutState extends State<BoldToolsLayout> {
           final label = id == 'mock' ? 'Mock e-Exam' : serviceLabel(id, '${s['label']}');
           final caption = switch (id) {'fees' => 'Check school fees and payment info',
             'personalized-timetable' => 'Create and manage your study schedule',
-            'mock' => 'Practise with real exam experience', 'result' => 'Check your results instantly', _ => 'Calculate your CGPA easily'};
+            'mock' => 'Practise with real exam experience', 'exam-summary' => 'Find and read exam revision PDFs', _ => 'Calculate your CGPA easily'};
           return BoldPanel(padding: const EdgeInsets.all(11), onTap: () => onOpen(s), child: Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: [BoldGlyph(boldToolIcon(id), lineId: id, tone: boldToolTone(id), size: 32),
               const SizedBox(height: 7), Text(label, maxLines: 2, overflow: TextOverflow.ellipsis,

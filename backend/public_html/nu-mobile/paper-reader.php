@@ -76,30 +76,52 @@ final class NuMobilePdfRenderer
             static fn(string $image):bool=>str_starts_with($image,"\xff\xd8\xff") && str_ends_with($image,"\xff\xd9"));
     }
 
+    public function encryptedCopy(string $file, string $watermark, string $password, int $maxPages, int $maxBytes): array
+    {
+        return $this->run($file,-2,$watermark,$maxPages,$maxBytes,54*1024*1024,
+            static fn(string $value):bool=>str_starts_with($value,'%PDF-'),$password);
+    }
+
     private static function unavailable(): NuFailure
     {
         return new NuFailure(503,'READER_SETUP','The in-app reader could not open this document.');
     }
 
-    private function run(string $file, int $page, string $watermark, int $maxPages, int $maxBytes, int $limit, Closure $valid): string
+    private function run(string $file, int $page, string $watermark, int $maxPages, int $maxBytes, int $limit, Closure $valid, ?string $exportPassword=null): string|array
     {
         if (!is_file($file) || !is_readable($file)) throw self::unavailable();
         if (!function_exists('proc_open')) throw new NuFailure(503,'READER_PROCESS_DISABLED','The server cannot start the protected PDF reader. In Power Space, ask the administrator to check PHP process access.');
-        $deadline=microtime(true)+14;
+        $deadline=microtime(true)+($exportPassword===null?14:40);
         $versions=iterator_to_array($this->interpreters(),false);
         if (!$versions) throw new NuFailure(503,'READER_PYTHON_MISSING','The protected PDF reader needs a working Python executable. Check the reader configuration in Power Space.');
         $reason=null;
         $missingPackage=false;
+        $key=pathinfo($file,PATHINFO_FILENAME);
+        $passwords=$this->config['study_pdf_master_passwords']??[];
+        $sourcePassword=is_array($passwords)&&preg_match('/\A[a-f0-9]{48}\z/',$key) ? ($passwords[$key]??'') : '';
+        $input=json_encode(['master'=>is_string($sourcePassword)&&strlen($sourcePassword)<=127?$sourcePassword:'',
+            'export'=>$exportPassword],JSON_THROW_ON_ERROR);
         foreach ($versions as $index=>$python) {
             $now=microtime(true);
             if ($now>=$deadline) break;
             $command=[$python,__DIR__.'/render-paper.py',$file,(string)$page,$watermark,(string)$maxPages,(string)$maxBytes];
-            $output=$this->runInterpreter($command,$limit,$index<count($versions)-1?min($now+5,$deadline):$deadline);
-            if ($output!==null && $valid($output)) return $output;
+            $result=$this->runInterpreter($command,$input,$limit,
+                $index<count($versions)-1 && $exportPassword===null?min($now+5,$deadline):$deadline);
+            if ($result===null) continue;
+            $output=$exportPassword===null?stream_get_contents($result['stream']):fread($result['stream'],48);
+            if (is_string($output) && $valid($output)) {
+                if ($exportPassword!==null) {
+                    rewind($result['stream']);
+                    return $result;
+                }
+                fclose($result['stream']);
+                return $output;
+            }
+            fclose($result['stream']);
             if (in_array($output,['NU_READER_PASSWORD','NU_READER_LIMIT','NU_READER_DOCUMENT'],true)) $reason=$output;
             if ($output==='NU_READER_DEPENDENCY') $missingPackage=true;
         }
-        if ($reason==='NU_READER_PASSWORD') throw new NuFailure(422,'READER_MASTER_PASSWORD','The private master PDF needs to be replaced with the original copy that opens without a password.');
+        if ($reason==='NU_READER_PASSWORD') throw new NuFailure(422,'READER_MASTER_PASSWORD','The private PDF master is locked. Ask NOUN Update support to check the publisher copy.');
         if ($reason==='NU_READER_LIMIT') throw new NuFailure(422,'READER_FILE_LIMIT','This PDF exceeds the protected reader’s page or file-size limit.');
         if ($reason==='NU_READER_DOCUMENT') throw new NuFailure(422,'READER_DOCUMENT','The private PDF could not be read. Check the original master in Power Space.');
         if ($missingPackage) throw new NuFailure(503,'READER_DEPENDENCY','The server’s protected PDF reader needs PyMuPDF in its configured Python environment.');
@@ -107,18 +129,29 @@ final class NuMobilePdfRenderer
         throw self::unavailable();
     }
 
-    private function runInterpreter(array $command, int $limit, float $deadline): ?string
+    private function runInterpreter(array $command, string $input, int $limit, float $deadline): ?array
     {
+        $output=fopen('php://temp/maxmemory:2097152','w+b');
+        if (!is_resource($output)) return null;
         $process=proc_open($command,
-            [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],$pipes);
-        if (!is_resource($process)) return null;
-        $output='';
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['file','/dev/null','a']],$pipes);
+        if (!is_resource($process)) {
+            fclose($output);
+            return null;
+        }
+        fwrite($pipes[0],$input);
+        fclose($pipes[0]);
+        $size=0;
         stream_set_blocking($pipes[1],false);
         try {
-            while (!feof($pipes[1]) && strlen($output)<$limit && microtime(true)<$deadline) {
+            while (!feof($pipes[1]) && $size<$limit && microtime(true)<$deadline) {
                 $read=[$pipes[1]];
                 $write=$except=null;
-                if (stream_select($read,$write,$except,0,150000)>0) $output.=fread($pipes[1],65536);
+                if (stream_select($read,$write,$except,0,150000)>0) {
+                    $chunk=fread($pipes[1],65536);
+                    if ($chunk===false || fwrite($output,$chunk)!==strlen($chunk)) break;
+                    $size+=strlen($chunk);
+                }
             }
         } finally {
             $complete=feof($pipes[1]);
@@ -126,7 +159,12 @@ final class NuMobilePdfRenderer
             if (!$complete) proc_terminate($process,9);
             proc_close($process);
         }
-        return $complete && strlen($output)<$limit?$output:null;
+        if (!$complete || $size>=$limit) {
+            fclose($output);
+            return null;
+        }
+        rewind($output);
+        return ['stream'=>$output,'size'=>$size];
     }
 }
 
@@ -144,19 +182,68 @@ final class NuMobilePaperReader
         return $this->renderer->available() && function_exists('ppq_path');
     }
 
-    public function page(array $paper, int $number, int $walletUser): string
+    private function source(array $paper): string
     {
         if (!$this->available()) throw new NuFailure(503,'PAPER_READER_SETUP','The protected reader is temporarily unavailable.');
-        if ($number<1 || $number>(int)$paper['page_count'] || $number>40) {
-            throw new NuFailure(404,'PAPER_PAGE_MISSING','This paper page is unavailable.');
-        }
         $key=(string)($paper['safe_key']??'');
         if (!preg_match('/\A[a-f0-9]{48}\z/',$key)) throw new NuFailure(503,'PAPER_READER_SETUP','The protected paper is unavailable.');
         $file=ppq_path('clean',$key);
-        if (!is_string($file)) throw new NuFailure(503,'PAPER_READER_SETUP','The protected paper is unavailable.');
+        if (!is_string($file) || !is_file($file) || !is_readable($file)) {
+            throw new NuFailure(503,'PAPER_MASTER_MISSING','The clean practice paper needs to be restored in Premium Papers.');
+        }
+        return $file;
+    }
+
+    public function open(array $paper): array
+    {
+        $file=$this->source($paper);
+        return ['pages'=>$this->renderer->count($file,40,10485760),'revision'=>$this->revision($file,$paper)];
+    }
+
+    private function revision(string $file,array $paper): string
+    {
+        return substr(hash('sha256',$paper['safe_key'].':'.filemtime($file).':'.filesize($file)),0,16);
+    }
+
+    public function page(array $paper, int $number, int $walletUser, ?string $expected=null): string
+    {
+        $file=$this->source($paper);
+        if ($expected!==null && !hash_equals($this->revision($file,$paper),$expected)) {
+            throw new NuFailure(409,'PAPER_CHANGED','This paper changed. Reopen it to read the current copy.');
+        }
         $watermark=strtoupper(substr(hash('sha256','noun-paper:'.$walletUser.':'.$paper['id']),0,12));
         return $this->renderer->page($file,$number,$watermark,40,10485760);
     }
+
+    public function export(array $paper,int $walletUser,string $password): array
+    {
+        $watermark=strtoupper(substr(hash('sha256','noun-paper:'.$walletUser.':'.$paper['id']),0,12));
+        return $this->renderer->encryptedCopy($this->source($paper),$watermark,$password,40,10485760);
+    }
+}
+
+function nu_mobile_pdf_password(array $body): string
+{
+    $input=$body['matric_number']??null;
+    if (!is_string($input) || strlen($input)>40) {
+        throw new NuFailure(422,'INVALID_PDF_PASSWORD','Enter your NOUN matric number for the downloaded PDF.');
+    }
+    $matric=strtoupper((string)preg_replace('/[\s\/-]+/','',trim($input)));
+    if (!preg_match('/\ANOUN?[0-9]{8,14}\z/D',$matric)) {
+        throw new NuFailure(422,'INVALID_PDF_PASSWORD','Enter a valid NOUN matric number for the downloaded PDF.');
+    }
+    return $matric;
+}
+
+function nu_mobile_send_encrypted_pdf(array $file): never
+{
+    header('Cache-Control: private, no-store');
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: attachment; filename="NOUN-Update-protected.pdf"');
+    header('Content-Length: '.$file['size']);
+    fpassthru($file['stream']);
+    fclose($file['stream']);
+    exit;
 }
 
 function nu_mobile_reader_image(string $image): never

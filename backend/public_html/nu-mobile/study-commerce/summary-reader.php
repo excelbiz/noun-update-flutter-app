@@ -87,7 +87,7 @@ final class NuSummaryReader
     {
         $path=$this->master($source);
         $revision=substr(hash('sha256',$source.':'.filemtime($path).':'.filesize($path)),0,16);
-        if ($page===null) return ['revision'=>$revision,'pages'=>$this->renderer->count($path,self::MAX_PAGES,self::MAX_BYTES)];
+        if ($page===null) return ['revision'=>$revision,'pages'=>$this->renderer->count($path,self::MAX_PAGES,self::MAX_BYTES),'downloadable'=>true];
         if ($expected!==$revision) throw new NuFailure(409,'SUMMARY_UPDATED','Reopen the summary to read its current version.');
         $watermark=strtoupper(substr(hash('sha256','noun-summary:'.$account.':'.$source),0,12));
         return $this->renderer->page($path,$page,$watermark,self::MAX_PAGES,self::MAX_BYTES);
@@ -100,13 +100,27 @@ final class NuSummaryReader
 
     public function readPurchase(string $saved, array $current, int $account, ?int $page, mixed $expected): array|string
     {
+        return $this->withPurchasedMaster($saved,$current,fn(string $source)=>$this->read($source,$account,$page,$expected));
+    }
+
+    public function exportPurchase(string $saved,array $current,int $account,string $password): array
+    {
+        return $this->withPurchasedMaster($saved,$current,function(string $source)use($account,$password):array {
+            $watermark=strtoupper(substr(hash('sha256','noun-summary:'.$account.':'.$source),0,12));
+            return $this->renderer->encryptedCopy($this->master($source),$watermark,$password,self::MAX_PAGES,self::MAX_BYTES);
+        });
+    }
+
+    private function withPurchasedMaster(string $saved,array $current,Closure $use): array|string
+    {
         try {
-            return $this->read($saved,$account,$page,$expected);
+            return $use($saved);
         } catch (NuFailure $error) {
-            if ($error->reason!=='SUMMARY_MASTER_MISSING' || !self::protectedRecord($current)) throw $error;
+            if (!in_array($error->reason,['SUMMARY_MASTER_MISSING','READER_MASTER_PASSWORD','READER_DOCUMENT'],true)
+                || !self::protectedRecord($current)) throw $error;
             $replacement=$this->catalogueSource((string)$current['file_path']);
             if ($replacement===$saved) throw $error;
-            return $this->read($replacement,$account,$page,$expected);
+            return $use($replacement);
         }
     }
 }
