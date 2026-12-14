@@ -3,95 +3,214 @@ declare(strict_types=1);
 
 require_once __DIR__.'/wallet.php';
 require_once __DIR__.'/pdfs.php';
-require_once __DIR__.'/summary-reader.php';
+require_once __DIR__.'/exam-catalogue.php';
 
-/** The paid orders displayed by the website's My Account page. */
+/** Paid website receipts and fulfilled website wallet order items. */
 final class NuWebsiteExamOrders
 {
+    private const CART_LIMIT = 100;
     private readonly NuExamPdfs $pdfs;
     private readonly NuSummaryReader $reader;
+    private readonly NuExamSummaryCatalogue $catalogue;
 
-    public function __construct(private PDO $db, private string $verifiedEmail, array $config)
-    {
-        $this->pdfs=new NuExamPdfs($config);
-        $this->reader=new NuSummaryReader($config);
+    public function __construct(
+        private readonly PDO $db,
+        private readonly ?string $verifiedEmail,
+        private readonly array $config,
+        private readonly int $account,
+        private readonly ?PDO $wallet,
+        private readonly int $walletUser,
+    ) {
+        $this->pdfs = new NuExamPdfs($config);
+        $this->reader = new NuSummaryReader($config);
+        $this->catalogue = new NuExamSummaryCatalogue($config);
     }
 
-    private function rows(?int $orderId=null): array
+    private function rows(bool $walletOrder, ?int $orderId = null): array
     {
-        $statement=$this->db->prepare('SELECT id,purchased_files FROM orders WHERE LOWER(customer_email)=LOWER(?)
-            AND amount_paid>0'.($orderId===null?' ORDER BY id DESC LIMIT 150':' AND id=? LIMIT 1'));
-        $statement->execute($orderId===null?[$this->verifiedEmail]:[$this->verifiedEmail,$orderId]);
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    private function files(array $row): array
-    {
-        $items=json_decode((string)$row['purchased_files'],true);
-        if (!is_array($items)) return [];
-        $result=[];
-        foreach (array_values(array_slice($items,0,100)) as $index=>$item) {
-            if (!is_array($item) || !is_string($item['file_path']??null) || trim($item['file_path'])==='') continue;
-            $path=$item['file_path'];
-            if (($item['storage_type']??null)==='private_local' || (int)($item['security_level']??0)>=2
-                || preg_match('/\A[a-f0-9]{48}(?:\.pdf)?\z/',$path)) {
-                try { $path=NuSummaryReader::source($path); }
-                catch (NuFailure) { continue; }
-            }
-            $result[$index+1]=['name'=>mb_substr((string)($item['file_name']??'Exam Summary'),0,180),
-                'file_id'=>(int)($item['file_id']??0),'file_path'=>$path];
+        if ($walletOrder) {
+            if ($this->wallet === null || $this->walletUser < 1) return [];
+            $db = $this->wallet;
+            $sql = "SELECT id,metadata_json AS snapshot FROM nu_cwallet_orders
+                WHERE wallet_user_id=? AND service_code='exam_summary' AND product_code='exam_summary_cart'
+                AND status='fulfilled' AND amount_minor>0";
+            $owner = $this->walletUser;
+        } else {
+            if ($this->verifiedEmail === null) return [];
+            $db = $this->db;
+            $sql = 'SELECT id,purchased_files AS snapshot FROM orders WHERE LOWER(TRIM(customer_email))=LOWER(?) AND amount_paid>0';
+            $owner = $this->verifiedEmail;
         }
-        return $result;
+        try {
+            $sql .= $orderId === null ? ' ORDER BY id DESC LIMIT 150' : ' AND id=? LIMIT 1';
+            $statement = $db->prepare($sql);
+            $statement->execute($orderId === null ? [$owner] : [$owner,$orderId]);
+            return $statement->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if (!$walletOrder && $error->getCode()==='42S02') return [];
+            throw $error;
+        }
+    }
+
+    private function files(array $row, bool $walletOrder): array
+    {
+        $items = json_decode((string)$row['snapshot'], true, 32);
+        if ($walletOrder) $items = $items['items'] ?? $this->deliveredItems((int)$row['id']);
+        if (!is_array($items)) return [];
+        $files = [];
+        foreach (array_values(array_slice($items,0,self::CART_LIMIT)) as $index=>$item) {
+            if (!is_array($item)) continue;
+            $id = (int)($item['file_id'] ?? 0);
+            $path = trim((string)($item['file_path'] ?? ''));
+            if ($id < 1 && $path === '') continue;
+            // Wallet-only receipts use the next 100 slots in the existing app route.
+            $slot = $index + 1 + ($walletOrder ? self::CART_LIMIT : 0);
+            $files[$slot] = [
+                'name'=>mb_substr((string)($item['file_name'] ?? 'Exam Summary'),0,180),
+                'file_id'=>$id,
+                'file_path'=>NuSummaryReader::reference($path) ?? $path,
+                'storage_type'=>$item['storage_type'] ?? null,
+                'security_level'=>$item['security_level'] ?? null,
+            ];
+        }
+        return $files;
+    }
+
+    private function deliveredItems(int $orderId): ?array
+    {
+        try {
+            $statement = $this->db->prepare("SELECT items_json FROM nu_exam_summary_deliveries
+                WHERE central_order_id=? AND account_id=? AND wallet_user_id=? AND status='delivered' LIMIT 1");
+            $statement->execute([$orderId,$this->account,$this->walletUser]);
+            $items = json_decode((string)$statement->fetchColumn(),true,32);
+            return is_array($items) ? $items : null;
+        } catch (PDOException $error) {
+            if ($error->getCode()==='42S02') return null;
+            throw $error;
+        }
+    }
+
+    private function purchases(): Generator
+    {
+        foreach ([false,true] as $walletOrder) {
+            foreach ($this->rows($walletOrder) as $row) {
+                foreach ($this->files($row,$walletOrder) as $slot=>$file) {
+                    yield [$row['id'], $slot, $file];
+                }
+            }
+        }
+    }
+
+    /** Read a licence reference from an existing website receipt. */
+    private function licenceLink(string $path): ?array
+    {
+        $url = parse_url($path);
+        if (!is_array($url) || ltrim($url['path'] ?? '', '/') !== 'download-summary.php') return null;
+        if (isset($url['host']) || isset($url['scheme'])) {
+            $site = strtolower((string)parse_url($this->config['site_url'],PHP_URL_HOST));
+            $host = strtolower($url['host'] ?? '');
+            if ($site === '' || preg_replace('/^www\./','',$host) !== preg_replace('/^www\./','',$site)
+                || !in_array($url['scheme'] ?? '', ['https','http'], true)
+                || isset($url['user']) || isset($url['pass']) || isset($url['port'])) return null;
+        }
+        parse_str($url['query'] ?? '',$query);
+        return $query;
+    }
+
+    private function licence(array $file, array $link): array
+    {
+        $token = $link['license'] ?? null;
+        if (!is_string($token) || !preg_match('/\A[A-Za-z0-9_-]{20,128}\z/',$token)) {
+            throw new NuFailure(404,'ORDER_FILE_MISSING','This protected purchase is unavailable for your account.');
+        }
+        try {
+            $statement = $this->db->prepare("SELECT file_id,master_key FROM nu_summary_licenses
+                WHERE license_id=? AND account_id=? AND status='active' LIMIT 1");
+            $statement->execute([$token,$this->account]);
+            $licence = $statement->fetch(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if ($error->getCode()!=='42S02') throw $error;
+            $licence = false;
+        }
+        if (!$licence || ($file['file_id']>0 && $file['file_id']!==(int)$licence['file_id'])) {
+            throw new NuFailure(404,'ORDER_FILE_MISSING','This protected purchase is unavailable for your account.');
+        }
+        $file['file_id'] = (int)$licence['file_id'];
+        $file['file_path'] = NuSummaryReader::source((string)$licence['master_key']);
+        return $file;
     }
 
     public function catalogue(): array
     {
-        $files=[];
-        foreach ($this->rows() as $row) {
-            foreach ($this->files($row) as $index=>$file) {
-                $base='/exam-summaries/website/'.(int)$row['id'].'/'.$index;
-                $access=NuSummaryReader::isPrivate($file['file_path'])?['reader_path'=>$base]:['pdf_path'=>$base.'/pdf'];
-                $files[]=['name'=>$file['name'],'order_id'=>(int)$row['id']]+$access;
-                if (count($files)>=150) return $files;
-            }
+        $entries = [];
+        $ids = [];
+        $seen = [];
+        foreach ($this->purchases() as [$order,$slot,$file]) {
+            $id = $file['file_id'];
+            $path = $file['file_path'];
+            $identity = $id>0 ? 'file:'.$id : ($path!=='' ? 'path:'.$path : 'order:'.$order.':'.$slot);
+            if (isset($seen[$identity])) continue;
+            $seen[$identity] = true;
+            if ($id>0) $ids[] = $id;
+            $entries[] = [$order,$slot,$file];
+            if (count($entries)>=150) break;
+        }
+        $current = $this->catalogue->purchasedRows($ids);
+        $files = [];
+        foreach ($entries as [$order,$slot,$file]) {
+            $base = '/exam-summaries/website/'.(int)$order.'/'.$slot;
+            $protected = NuSummaryReader::protectedRecord($file)
+                || NuSummaryReader::protectedRecord($current[$file['file_id']] ?? [])
+                || $this->licenceLink($file['file_path']) !== null;
+            $access = $protected ? ['reader_path'=>$base] : ['pdf_path'=>$base.'/pdf'];
+            $files[] = ['name'=>$file['name'],'order_id'=>(int)$order]+$access;
         }
         return $files;
     }
 
     public function ownsAny(array $cart): bool
     {
-        $paths=array_column($cart,'file_path');
-        $ids=array_column($cart,'file_id');
-        try { $orders=$this->rows(); }
-        catch (PDOException $error) {
-            if ($error->getCode()==='42S02') return false;
-            throw $error;
-        }
-        foreach ($orders as $row) {
-            foreach ($this->files($row) as $file) {
-                if (($file['file_id']>0 && in_array($file['file_id'],$ids,true))
-                    || in_array($file['file_path'],$paths,true)) return true;
+        $ids = array_column($cart,'file_id');
+        $paths = array_filter(array_column($cart,'file_path'));
+        foreach ($this->purchases() as [,,$file]) {
+            if (($file['file_id']>0 && in_array($file['file_id'],$ids,true))
+                || in_array($file['file_path'],$paths,true)) return true;
+            $link = $file['file_id']<1 ? $this->licenceLink($file['file_path']) : null;
+            if ($link!==null) {
+                try {
+                    if (in_array($this->licence($file,$link)['file_id'],$ids,true)) return true;
+                } catch (NuFailure $error) {
+                    if ($error->reason!=='ORDER_FILE_MISSING') throw $error;
+                }
             }
         }
         return false;
     }
 
-    private function ownedFile(int $order, int $index): array
+    private function ownedFile(int $order, int $slot): array
     {
-        $row=$this->rows($order)[0]??null;
-        $file=$row===null?null:($this->files($row)[$index]??null);
-        if (!$file) throw new NuFailure(404,'ORDER_FILE_MISSING','This purchase is unavailable for your account.');
+        $walletOrder = $slot>self::CART_LIMIT;
+        $row = $this->rows($walletOrder,$order)[0] ?? null;
+        $file = $row===null ? null : ($this->files($row,$walletOrder)[$slot] ?? null);
+        if ($file===null) throw new NuFailure(404,'ORDER_FILE_MISSING','This purchase is unavailable for your account.');
+        $link = $this->licenceLink($file['file_path']);
+        if ($link!==null) $file = $this->licence($file,$link);
+        $id = $file['file_id'];
+        $current = $id>0 ? $this->catalogue->purchasedRows([$id]) : [];
+        $file['file_path'] = NuExamSummaryCatalogue::purchasedSource($file,$current[$id] ?? null);
+        $file['current'] = $current[$id] ?? [];
         return $file;
     }
 
-    public function read(int $order, int $index, int $account, ?int $page, mixed $revision): array|string
+    public function read(int $order, int $slot, int $account, ?int $page, mixed $revision): array|string
     {
-        return $this->reader->read($this->ownedFile($order,$index)['file_path'],$account,$page,$revision);
+        $file = $this->ownedFile($order,$slot);
+        return $this->reader->readPurchase($file['file_path'],$file['current'],$account,$page,$revision);
     }
 
-    public function document(int $order, int $index): array
+    public function document(int $order, int $slot): array
     {
-        $file=$this->ownedFile($order,$index);
+        $file = $this->ownedFile($order,$slot);
         if (NuSummaryReader::isPrivate($file['file_path'])) {
             throw new NuFailure(409,'SUMMARY_READER_ONLY','Open this protected summary in the latest NOUN Update reader.');
         }

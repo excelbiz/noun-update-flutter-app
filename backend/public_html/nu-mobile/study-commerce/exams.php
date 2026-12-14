@@ -3,12 +3,11 @@ declare(strict_types=1);
 
 require_once __DIR__.'/wallet.php';
 require_once __DIR__.'/pdfs.php';
-require_once __DIR__.'/summary-reader.php';
+require_once __DIR__.'/exam-catalogue.php';
 
 final class NuCentralExamSummaries
 {
-    private ?PDO $content=null;
-    private ?bool $privateCatalogue=null;
+    private readonly NuExamSummaryCatalogue $catalogue;
     private readonly NuExamPdfs $pdfs;
     private readonly NuSummaryReader $reader;
 
@@ -20,41 +19,45 @@ final class NuCentralExamSummaries
     ) {
         $this->pdfs=$pdfs??new NuExamPdfs($config);
         $this->reader=new NuSummaryReader($config);
+        $this->catalogue=new NuExamSummaryCatalogue($config);
     }
 
-    private function content(): PDO
-    { return $this->content??=nu_connect($this->config['content_db']); }
-
-    private function items(array $ids, bool $verify): array
+    private function catalogueRows(array $ids): array
     {
-        $this->privateCatalogue??=(int)$this->content()->query("SELECT COUNT(*) FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='files' AND COLUMN_NAME IN ('storage_type','security_level')")->fetchColumn()===2;
-        $columns=$this->privateCatalogue?',storage_type,security_level':'';
-        $sql='SELECT id,name,price,file_path'.$columns.' FROM files WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY id';
-        $s=$this->content()->prepare($sql);
-        $s->execute($ids);
+        $rows=$this->catalogue->rows($ids);
+        if(count($rows)!==count($ids))throw new NuFailure(409,'FILE_UNAVAILABLE','A selected Exam Summary is no longer available.');
+        return $rows;
+    }
+
+    private function items(array $rows, bool $verify): array
+    {
         $items=[];
-        foreach($s->fetchAll(PDO::FETCH_ASSOC) as $row){
-            $private=($row['storage_type']??null)==='private_local' || (int)($row['security_level']??0)>=2;
-            $source=$private ? NuSummaryReader::source((string)$row['file_path'])
-                : (string)($this->config['exam_summary_local_files'][(int)$row['id']]??$row['file_path']);
-            if ($verify) {
-                try {
-                    if ($private) {
+        foreach($rows as $row){
+            try {
+                $source=$this->catalogue->checkoutSource($row);
+                if ($verify) {
+                    if (NuSummaryReader::isPrivate($source)) {
                         $this->reader->read($source,$this->buyer->account);
                     } else {
                         $pdf=$this->pdfs->open($source,true);
                         fclose($pdf['stream']);
                     }
-                } catch (NuFailure $e) {
-                    if (!in_array($e->reason,['FILE_UNAVAILABLE','DRIVE_PDF_UNAVAILABLE'],true)) throw $e;
-                    throw new NuFailure(422,$e->reason,'Exam Summary #'.(int)$row['id'].' has no accessible PDF. Your wallet has not been charged.');
                 }
+            } catch (NuFailure $error) {
+                if (in_array($error->reason,['FILE_UNAVAILABLE','DRIVE_PDF_UNAVAILABLE','SUMMARY_MASTER_REFERENCE','SUMMARY_MASTER_MISSING'],true)) {
+                    $prefix='Exam Summary #'.(int)$row['id'].' ('.$row['name'].')';
+                    $detail=match($error->reason){
+                        'SUMMARY_MASTER_REFERENCE' => ' needs its private master PDF linked in Power Space.',
+                        'SUMMARY_MASTER_MISSING' => ' needs its private master PDF restored in Power Space.',
+                        default => ' has no accessible PDF.',
+                    };
+                    throw new NuFailure(422,$error->reason,$prefix.$detail.' Your wallet has not been charged.');
+                }
+                throw $error;
             }
             $items[]=['file_id'=>(int)$row['id'],'name'=>(string)$row['name'],
                 'price_kobo'=>nu_money_to_kobo($row['price']),'file_path'=>$source];
         }
-        if(count($items)!==count($ids))throw new NuFailure(409,'FILE_UNAVAILABLE','A selected Exam Summary is no longer available.');
         return $items;
     }
 
@@ -87,8 +90,9 @@ final class NuCentralExamSummaries
         $this->buyer->wallet();
         $this->buyer->rate('exam-quote',40);
         $this->checkOwned($ids);
-        $this->checkWebsiteOrders($this->items($ids,false));
-        $items=$this->items($ids,true);
+        $rows=$this->catalogueRows($ids);
+        $this->checkWebsiteOrders($rows);
+        $items=$this->items($rows,true);
         [$subtotal,$fee,$total]=$this->totals($items);
         $quote=bin2hex(random_bytes(16));
         $expires=gmdate('Y-m-d H:i:s',time()+600);
@@ -114,8 +118,9 @@ final class NuCentralExamSummaries
             WHERE id=? AND account_id=? AND wallet_user_id=? AND expires_at>UTC_TIMESTAMP()',[$quote,$this->buyer->account,$walletUser]);
         if (!$current) throw new NuFailure(409,'QUOTE_EXPIRED','Review a fresh order total before paying.');
         $ids=array_column(json_decode($current['items_json'],true,32,JSON_THROW_ON_ERROR),'file_id');
-        $this->checkWebsiteOrders($this->items($ids,false));
-        $validated=$this->items($ids,true);
+        $rows=$this->catalogueRows($ids);
+        $this->checkWebsiteOrders($rows);
+        $validated=$this->items($rows,true);
         $orderId=$this->buyer->purchase(['nu_mobile_exam_quotes','nu_mobile_exam_items'],function(array $wallet)use($quote,$walletUser,$key,$validated){
             $old=$this->buyer->row("SELECT id FROM nu_cwallet_orders WHERE idempotency_key=? AND service_code='mobile_exam_summary'",[$key]);
             if($old)return (int)$old['id'];
@@ -132,7 +137,9 @@ final class NuCentralExamSummaries
             $ids=array_column($quoted,'file_id');
             if(!$ids||count($ids)>30)throw new RuntimeException('Exam quote data is invalid.');
             $this->checkOwned($ids);
-            $items=$this->items($ids,false);
+            $rows=$this->catalogueRows($ids);
+            $this->checkWebsiteOrders($rows);
+            $items=$this->items($rows,false);
             [$subtotal,$fee,$total]=$this->totals($items);
             if($items!==$validated||$items!==$quoted||$total!==(int)$q['total_minor']||$fee!==(int)$q['fee_minor'])
                 throw new NuFailure(409,'PRICE_CHANGED','This order changed. Review a fresh total before paying.');
@@ -149,7 +156,9 @@ final class NuCentralExamSummaries
 
     private function checkWebsiteOrders(array $cart): void
     {
-        if ($this->websiteOrders?->ownsAny($cart)) {
+        $items=array_map(static fn(array $row):array=>['file_id'=>(int)$row['id'],
+            'file_path'=>NuSummaryReader::reference((string)$row['file_path']) ?? (string)$row['file_path']],array_values($cart));
+        if ($this->websiteOrders?->ownsAny($items)) {
             throw new NuFailure(409,'ALREADY_OWNED','A selected summary is already in Website Purchases. Remove it before checking out.');
         }
     }
@@ -173,11 +182,13 @@ final class NuCentralExamSummaries
         if(!$order)throw new NuFailure(404,'ORDER_NOT_FOUND','This order is not in your account.');
         $items=$this->buyer->run('SELECT id,file_id,name,file_path,price_minor AS price_kobo FROM nu_mobile_exam_items
             WHERE order_id=? AND account_id=? ORDER BY id',[$id,$this->buyer->account])->fetchAll(PDO::FETCH_ASSOC);
+        $current=$this->catalogue->purchasedRows(array_map('intval',array_column($items,'file_id')));
         $order['id']=(int)$order['id'];
         $order['total_kobo']=(int)$order['total_kobo'];
         $order['items']=array_map(static fn(array $r)=>['id'=>(int)$r['id'],'file_id'=>(int)$r['file_id'],
             'name'=>$r['name'],'price_kobo'=>(int)$r['price_kobo'],
-            'reader_path'=>NuSummaryReader::isPrivate($r['file_path'])?'/downloads/'.$r['id']:null],$items);
+            'reader_path'=>(NuSummaryReader::protectedRecord($r)||NuSummaryReader::protectedRecord($current[(int)$r['file_id']]??[]))
+                ?'/downloads/'.$r['id']:null],$items);
         return $order;
     }
 
@@ -187,13 +198,17 @@ final class NuCentralExamSummaries
             WHERE i.id=? AND i.account_id=? AND o.service_code='mobile_exam_summary' AND o.status='fulfilled'",
             [$id,$this->buyer->account]);
         if(!$row)throw new NuFailure(404,'FILE_NOT_OWNED','This summary is not in your account.');
+        $fileId=(int)$row['file_id'];
+        $current=$this->catalogue->purchasedRows([$fileId]);
+        $row['file_path']=NuExamSummaryCatalogue::purchasedSource($row,$current[$fileId]??null);
+        $row['current']=$current[$fileId]??[];
         return $row;
     }
 
     public function read(int $id, ?int $page=null, mixed $revision=null): array|string
     {
         $row=$this->ownedFile($id);
-        return $this->reader->read($row['file_path'],$this->buyer->account,$page,$revision);
+        return $this->reader->readPurchase($row['file_path'],$row['current'],$this->buyer->account,$page,$revision);
     }
 
     public function document(int $id, bool $probe = false): array

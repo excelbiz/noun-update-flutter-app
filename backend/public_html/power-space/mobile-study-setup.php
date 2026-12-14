@@ -72,6 +72,7 @@ button{font:inherit;background:#005538;color:#fff;border:0;border-radius:8px;pad
 </style>
 <main>
 <a href="/power-space/mobile-app-management.php">Mobile App Management</a>
+<?php if (is_readable(__DIR__.'/mobile-exam-summary-files.php')): ?> · <a href="/power-space/mobile-exam-summary-files.php">Exam Summary files</a><?php endif; ?>
 <h1>Study setup</h1>
 <p>Install missing mobile exam tables in the databases already used by the app.</p>
 <?php if ($message!==''): ?><p class="notice" role="status"><?= $escape($message) ?></p><?php endif; ?>

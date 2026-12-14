@@ -99,20 +99,19 @@ probe('Past Questions source', static function() use ($nuConfig): string {
 });
 if ($fileId!=='') {
     probe('Exam Summary #'.$fileId, static function() use ($nuConfig,$fileId): string {
-        $content=nu_connect($nuConfig['content_db']);
-        $statement=$content->prepare('SELECT * FROM files WHERE id=?');
-        $statement->execute([$fileId]);
-        $row=$statement->fetch(PDO::FETCH_ASSOC);
+        require_once $nuConfig['root'].'/nu-mobile/study-commerce/exam-catalogue.php';
+        $catalogue=new NuExamSummaryCatalogue($nuConfig);
+        $row=$catalogue->rows([(int)$fileId])[(int)$fileId]??null;
         if (!$row) throw new RuntimeException('Catalogue entry is missing.');
         require_once $nuConfig['root'].'/nu-mobile/study-commerce/pdfs.php';
-        if (($row['storage_type']??null)==='private_local'||(int)($row['security_level']??0)>=2) {
-            require_once $nuConfig['root'].'/nu-mobile/study-commerce/summary-reader.php';
+        $source=$catalogue->checkoutSource($row);
+        if (NuSummaryReader::isPrivate($source)) {
             $reader=new NuSummaryReader($nuConfig);
-            $result=$reader->read(NuSummaryReader::source((string)$row['file_path']),0);
+            $result=$reader->read($source,0);
             return 'private master readable ('.$result['pages'].' pages)';
         }
         $pdfs=new NuExamPdfs($nuConfig);
-        $pdf=$pdfs->open((string)($nuConfig['exam_summary_local_files'][(int)$fileId]??$row['file_path']),true);
+        $pdf=$pdfs->open($source,true);
         fclose($pdf['stream']);
         return 'catalogue PDF is accessible to the mobile API';
     });

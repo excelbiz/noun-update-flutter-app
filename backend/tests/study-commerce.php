@@ -348,7 +348,7 @@ try{
     file_put_contents($root.'/includes/summary-private-storage.php','<?php function nu_summary_private_root(): string { return '
         .var_export($temp.'/private',true).'; }');
     $content->exec("ALTER TABLE files ADD storage_type VARCHAR(20) NULL, ADD security_level INT NULL");
-    $content->prepare("INSERT INTO files VALUES (7,'Private Exam Summary',100,?,'private_local',2)")->execute([$master]);
+    $content->prepare("INSERT INTO files VALUES (7,'Private Exam Summary',100,?,'private_local',2)")->execute(['masters/'.$master.'.pdf']);
     [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[7]]);
     check($status===200&&!str_contains(json_encode($json),$master)&&$debits()===4,
         'Protected summary quote skips a broken Python override and verifies the master before debit');
@@ -366,6 +366,66 @@ try{
     check($status===404,'Another account cannot open the purchased private summary');
     [$status]=request($reader.'/pdf');
     check($status===409,'The original private PDF stays behind the reader');
+
+    $anotherMaster=str_repeat('d',48);
+    copy($temp.'/private/masters/'.$master.'.pdf',$temp.'/private/masters/'.$anotherMaster.'.pdf');
+    $products=$content->prepare("INSERT INTO files VALUES (?, ?,100,?,'private_local',2)");
+    $products->execute([8,'Unlinked private summary','https://drive.google.com/file/d/OldCatalogueFixture/view']);
+    $products->execute([9,'Missing private master',str_repeat('b',48)]);
+    $products->execute([10,'Website wallet summary','summary-master:'.$anotherMaster]);
+    $products->execute([11,'Licensed website summary',$anotherMaster]);
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[8]]);
+    check($status===422&&$json['error']['code']==='SUMMARY_MASTER_REFERENCE'&&str_contains($json['error']['message'],'#8')
+        &&$debits()===5,'Checkout names an unlinked Level 2 catalogue item before creating any debit');
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[9]]);
+    check($status===422&&$json['error']['code']==='SUMMARY_MASTER_MISSING'&&str_contains($json['error']['message'],'#9')
+        &&$debits()===5,'Checkout identifies a missing private master separately from an invalid reference');
+
+    $auth->exec('CREATE TABLE orders (id INT PRIMARY KEY, customer_email VARCHAR(191), amount_paid DECIMAL(10,2), purchased_files JSON)');
+    $auth->exec('CREATE TABLE nu_summary_licenses (license_id VARCHAR(128) PRIMARY KEY, account_id INT, file_id INT, master_key CHAR(48), status VARCHAR(16))');
+    $licence=str_repeat('c',32);
+    $licenceLink='https://nounupdate.com/download-summary.php?license='.$licence;
+    $auth->prepare("INSERT INTO nu_summary_licenses VALUES (?,12,11,?,'active')")->execute([$licence,$anotherMaster]);
+    $insertReceipt=$auth->prepare("INSERT INTO orders VALUES (?, 'verified@example.test',100,?)");
+    $insertReceipt->execute([21,json_encode([['file_name'=>'Licensed website summary','file_path'=>$licenceLink]],JSON_THROW_ON_ERROR)]);
+    $websiteOrder=$wallet->prepare("INSERT INTO nu_cwallet_orders
+        (order_reference,wallet_user_id,wallet_account_id,service_code,product_code,amount_minor,status,idempotency_key,metadata_json)
+        VALUES (?,70,1,'exam_summary','exam_summary_cart',10000,?,?,?)");
+    $walletItems=json_encode(['items'=>[['file_id'=>10,'file_name'=>'Website wallet summary','file_path'=>'https://example.test/old-storage.pdf']]],JSON_THROW_ON_ERROR);
+    $websiteOrder->execute(['WEB-EXAM-FIXTURE','fulfilled','website-paid-example',$walletItems]);
+    $websiteOrderId=(int)$wallet->lastInsertId();
+    $websiteOrder->execute(['WEB-REFUNDED-FIXTURE','refunded','website-refunded-example',
+        json_encode(['items'=>[['file_id'=>9,'file_name'=>'Refunded summary','file_path'=>$anotherMaster]]],JSON_THROW_ON_ERROR)]);
+    $refundedOrderId=(int)$wallet->lastInsertId();
+
+    [$status,$json]=request('/exam-summaries/website');
+    $entries=array_column($json['data']['items'],'reader_path','name');
+    $walletReader='/exam-summaries/website/'.$websiteOrderId.'/101';
+    $licenceReader='/exam-summaries/website/21/1';
+    check($status===200&&$entries===['Licensed website summary'=>$licenceReader,'Website wallet summary'=>$walletReader]
+        &&!str_contains(json_encode($json),$licence)&&!str_contains(json_encode($json),$anotherMaster),
+        'Website Purchases includes fulfilled wallet receipts and licensed items without exposing the licence or master');
+    foreach ([$walletReader,$licenceReader] as $websiteReader) {
+        [$status,$json]=request($websiteReader.'/read');
+        check($status===200&&$json['data']['pages']===1,'A paid website item opens in the private reader');
+        [$status]=request($websiteReader.'/read',null,'b');
+        check($status===404,'A different account cannot read the website purchase');
+    }
+    [$status]=request('/exam-summaries/website/'.$refundedOrderId.'/101/read');
+    check($status===404,'A refunded wallet order does not grant Exam Summary access');
+    foreach ([10,11] as $alreadyBought) {
+        [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[$alreadyBought]]);
+        check($status===409&&$json['error']['code']==='ALREADY_OWNED'&&$debits()===5,
+            'Wallet orders and private licences are recognised before a repeat purchase can be quoted');
+    }
+    [$status]=request($walletReader.'/pdf');
+    check($status===409,'The wallet receipt cannot return the original protected PDF');
+
+    $content->prepare('UPDATE files SET file_path=? WHERE id=7')->execute([$anotherMaster]);
+    unlink($temp.'/private/masters/'.$master.'.pdf');
+    [$status,$json]=request($reader.'/read');
+    check($status===200&&$json['data']['pages']===1&&$json['data']['revision']!==$revision&&$debits()===5,
+        'Replacing the missing master under the same catalogue ID restores an earlier paid mobile purchase');
 
 } catch(Throwable $e){
     echo file_get_contents($temp.'/server.log');

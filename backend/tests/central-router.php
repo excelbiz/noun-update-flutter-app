@@ -25,7 +25,8 @@ mkdir($root.'/admin/mobile',0700,true);
 mkdir($root.'/power-space',0700,true);
 mkdir($root.'/sessions',0700,true);
 copy(dirname(__DIR__).'/public_html/api/central/index.php',$root.'/api/central/index.php');
-foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mobile-app-management.php','power-space/mobile-study-setup.php'] as $path) {
+foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mobile-app-management.php','power-space/mobile-study-setup.php',
+    'power-space/mobile-exam-summary-files.php'] as $path) {
     copy(dirname(__DIR__).'/public_html/'.$path, $root.'/'.$path);
 }
 foreach(['workspace','account-settings','profile-photo','companion'] as $module){
@@ -41,7 +42,7 @@ foreach (['mock-native.sql','pop-mobile-grading.sql'] as $migration) {
 }
 foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
-    'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php',
+    'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
     'pop-practice/cache.php','pop-practice/website-engine.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
@@ -529,6 +530,11 @@ PHP);
     check($status===200&&isset($setupToken[1])&&str_contains($html,'nu_mobile_router_mock_test')
         &&str_contains($html,'nu_mobile_router_pop_test')&&str_contains($html,'nu_mobile_pop_preparation_limits'),
         'Study setup identifies the websites used for Mock attempts and POP grading');
+    $summaryFilesPage='/power-space/mobile-exam-summary-files.php';
+    [$status]=managementRequest($summaryFilesPage);
+    check($status===302&&str_contains($html,$summaryFilesPage),'Study setup links to the protected Exam Summary file check');
+    [$status]=managementRequest($summaryFilesPage,$adminCookie,['file_id'=>82,'csrf'=>str_repeat('0',64)]);
+    check($status===403,'Exam Summary master changes require the Power Space form token');
 
     $legacy=$temp.'/legacy-mobile';
     foreach (['mock','companion','pop-practice','academic'] as $directory) mkdir($legacy.'/'.$directory,0700,true);

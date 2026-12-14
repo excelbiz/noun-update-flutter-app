@@ -39,6 +39,11 @@ function verifiedAccountEmail(PDO $pdo,int $accountId): ?string {
     $email=strtolower(trim($found));
     return filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null;
 }
+function centralLinkedWalletUser(PDO $pdo, int $accountId): int {
+    $statement=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=? LIMIT 1');
+    $statement->execute([$accountId]);
+    return (int)$statement->fetchColumn();
+}
 function keepMobileSession(PDO $pdo, string $token): void {
     // Extend this already authenticated mobile session at most once a day.
     // Revocation and the website's account-status and user-agent checks still apply.
@@ -277,10 +282,20 @@ try {
     if ($route==='/exam-summaries/website'||preg_match('#^/exam-summaries/website/([1-9][0-9]{0,17})/([1-9][0-9]{0,2})/(pdf|read|page/([1-9][0-9]{0,3}))$#D',$route,$websiteFile)) {
         if ($method!=='GET') failure(405,'METHOD_NOT_ALLOWED','This website purchase request is not supported.');
         $email=verifiedAccountEmail($pdo,$accountId);
-        if ($email===null) failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify the email address used for your website purchases.');
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/study-commerce/website-orders.php';
-        $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig);
+        $walletUser=centralLinkedWalletUser($pdo,$accountId);
+        $walletDb=null;
+        if ($walletUser>0) {
+            try {
+                require_once $root.'/includes/central-wallet-bootstrap.php';
+                $walletDb=nu_cwallet_pdo();
+            } catch (Throwable $error) {
+                error_log('[MOBILE SUMMARY] Website wallet purchases unavailable: '.get_class($error));
+            }
+        }
+        if ($email===null && $walletDb===null) failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify the email address used for your website purchases.');
+        $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig,$accountId,$walletDb,$walletUser);
         if ($route==='/exam-summaries/website') response(['data'=>['items'=>$websiteOrders->catalogue()]]);
         if ($websiteFile[3]!=='pdf') {
             $page=isset($websiteFile[4])?(int)$websiteFile[4]:null;
@@ -303,10 +318,9 @@ try {
         require_once $root.'/nu-mobile/study-commerce/wallet.php';
         require_once $root.'/includes/central-wallet-bootstrap.php';
         // Account-to-wallet links belong to the authenticated identity database.
-        $link=$pdo->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=? LIMIT 1');
-        $link->execute([$accountId]);
-        $walletUser=(int)$link->fetchColumn();
-        $buyer=new NuStudyWallet(nu_cwallet_pdo(),$accountId,$walletUser);
+        $walletUser=centralLinkedWalletUser($pdo,$accountId);
+        $walletDb=nu_cwallet_pdo();
+        $buyer=new NuStudyWallet($walletDb,$accountId,$walletUser);
         if($method==='GET'&&$route==='/study-status/checkout'){
             $buyer->wallet();
             response(['data'=>[
@@ -325,9 +339,9 @@ try {
             require_once $root.'/nu-mobile/study-commerce/exams.php';
             $email=verifiedAccountEmail($pdo,$accountId);
             $websiteOrders=null;
-            if ($email!==null) {
+            if ($email!==null || $walletUser>0) {
                 require_once $root.'/nu-mobile/study-commerce/website-orders.php';
-                $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig);
+                $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig,$accountId,$walletDb,$walletUser);
             }
             $exams=new NuCentralExamSummaries($buyer,$nuConfig,websiteOrders:$websiteOrders);
             if($method==='POST'&&$route==='/exam-summaries/quote')response(['data'=>$exams->quote($body['file_ids']??null,$walletUser)]);
