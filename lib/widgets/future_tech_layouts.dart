@@ -120,8 +120,8 @@ class TechExamCard extends StatelessWidget{
  }
 }
 class TechStudyProgress extends StatefulWidget{
- const TechStudyProgress({super.key,required this.api,required this.courses,required this.balance,required this.onCourses,required this.onFund,this.userId,this.preview=false});
- final ApiClient api;final List<String> courses;final String balance;final String? userId;final bool preview;final VoidCallback onCourses,onFund;
+ const TechStudyProgress({super.key,required this.api,required this.courses,required this.onCourses,required this.onPremiumPapers,this.userId,this.preview=false});
+ final ApiClient api;final List<String> courses;final String? userId;final bool preview;final VoidCallback onCourses,onPremiumPapers;
  @override State<TechStudyProgress> createState()=>_TechStudyProgressState();
 }
 class _TechStudyProgressState extends State<TechStudyProgress>{
@@ -143,9 +143,16 @@ class _TechStudyProgressState extends State<TechStudyProgress>{
    SizedBox(width:47,height:47,child:Stack(alignment:Alignment.center,children:[SizedBox.expand(child:CircularProgressIndicator(value:progress??0,strokeWidth:6,color:t.primary,backgroundColor:t.primary.withValues(alpha:.15))),Text(progress==null?'—':'${(progress!*100).round()}%',style:techText(c,size:13,weight:FontWeight.w700))])),
    const SizedBox(width:9),Expanded(child:Text(progress==null?'Open your courses':'$complete of ${widget.courses.length} courses completed',style:techText(c,size:9))),
   ])]));
-  Widget wallet()=>TechPanel(onTap:widget.onFund,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[const TechGlyph(Icons.account_balance_wallet_rounded,size:30),const SizedBox(width:7),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Wallet Balance',style:techText(c,size:9)),FittedBox(fit:BoxFit.scaleDown,child:Text(widget.balance,style:techText(c,size:18,weight:FontWeight.w700)))]))]),
-   const SizedBox(height:10),SizedBox(width:double.infinity,child:FilledButton(style:FilledButton.styleFrom(minimumSize:const Size(0,29),padding:const EdgeInsets.symmetric(horizontal:8),textStyle:const TextStyle(fontFamily:'NUSans',fontSize:10),tapTargetSize:MaterialTapTargetSize.shrinkWrap),onPressed:widget.onFund,child:Text(widget.balance=='—'?'Sign in':'Fund Wallet')))]));
-  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[if(large)...[semester(),const SizedBox(height:10),wallet()]else Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:semester()),const SizedBox(width:10),Expanded(child:wallet())]),
+  Widget papers() => TechPanel(
+   onTap:widget.onPremiumPapers,
+   child:Row(children:[
+    const TechGlyph(Icons.quiz_outlined,size:30),
+    const SizedBox(width:8),
+    Expanded(child:Text('Premium Past Questions',style:techText(c,size:12,weight:FontWeight.w700))),
+    const Icon(Icons.chevron_right_rounded,size:16),
+   ]),
+  );
+  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[if(large)...[semester(),const SizedBox(height:10),papers()]else Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:semester()),const SizedBox(width:10),Expanded(child:papers())]),
    Padding(padding:const EdgeInsets.only(top:14,bottom:9),child:Row(children:[Expanded(child:Text('Continue Studying',style:techText(c,size:16,weight:FontWeight.w700))),TextButton(onPressed:widget.onCourses,child:const Text('View All ›',style:TextStyle(fontSize:10)))])),
    TechPanel(onTap:widget.onCourses,child:Row(children:[const TechGlyph(Icons.bar_chart_rounded,color:Color(0xffb78a17),size:43),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     Text(widget.courses.firstOrNull??'Add your courses',style:techText(c,size:12,weight:FontWeight.w700)),const SizedBox(height:4),Text(firstTitle??'Open your registered courses',style:techText(c,size:11,color:t.primary)),
@@ -155,10 +162,10 @@ class _TechStudyProgressState extends State<TechStudyProgress>{
  }
 }
 class TechHomeLayout extends StatelessWidget{
- const TechHomeLayout({super.key,required this.services,required this.api,required this.courses,required this.balance,required this.feed,required this.examSummary,required this.onOpen,required this.onCourses,required this.onSearch,required this.onFund,required this.onExam,required this.onArticle,required this.extra,this.exam,this.centre,this.userId,this.preview=false});
- final List<Map<String,dynamic>> services;final List<String> courses;final ApiClient api;final Future<Map<String,dynamic>> feed;final String balance,examSummary;
+ const TechHomeLayout({super.key,required this.services,required this.api,required this.courses,required this.feed,required this.examSummary,required this.onOpen,required this.onCourses,required this.onSearch,required this.onPremiumPapers,required this.onExam,required this.onArticle,required this.extra,this.exam,this.centre,this.userId,this.preview=false});
+ final List<Map<String,dynamic>> services;final List<String> courses;final ApiClient api;final Future<Map<String,dynamic>> feed;final String examSummary;
  final Map<String,dynamic>? exam;final String? centre,userId;final bool preview;final void Function(Map<String,dynamic>) onOpen,onArticle;
- final VoidCallback onCourses,onSearch,onFund,onExam;final List<Widget> extra;
+ final VoidCallback onCourses,onSearch,onPremiumPapers,onExam;final List<Widget> extra;
  @override Widget build(BuildContext c){final large=MediaQuery.textScalerOf(c).scale(12)>16;
   final quick=<({String title,IconData icon,Color tone,VoidCallback tap})>[(title:'My Courses',icon:Icons.menu_book_rounded,tone:const Color(0xff0b724b),tap:onCourses)];
   for(final id in ['exam-summary','fees','personalized-timetable']){final rows=services.where((s)=>s['id']==id);if(rows.isEmpty)continue;final row=rows.first;
@@ -169,7 +176,7 @@ class TechHomeLayout extends StatelessWidget{
    if(large)Wrap(spacing:9,runSpacing:9,children:[for(var i=0;i<quick.length;i++)SizedBox(width:(MediaQuery.sizeOf(c).width-41)/2,child:cell(i))])
    else Row(children:[for(var i=0;i<quick.length;i++)...[if(i>0)const SizedBox(width:9),Expanded(child:cell(i))]]),
    const SizedBox(height:12),TechExamCard(summary:examSummary,exam:exam,centre:centre,onOpen:onExam),const SizedBox(height:10),TechNotice(feed:feed,onOpen:onArticle),const SizedBox(height:11),
-   TechStudyProgress(api:api,courses:courses,userId:userId,preview:preview,balance:balance,onCourses:onCourses,onFund:onFund),const SizedBox(height:16),...extra,
+   TechStudyProgress(api:api,courses:courses,userId:userId,preview:preview,onCourses:onCourses,onPremiumPapers:onPremiumPapers),const SizedBox(height:16),...extra,
   ]);
  }
 }

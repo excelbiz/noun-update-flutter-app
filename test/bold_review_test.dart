@@ -62,7 +62,9 @@ void main(){
    await tester.scrollUntilVisible(find.byType(BoldQuickTools),100,scrollable:find.byType(Scrollable).first);await tester.pumpAndSettle();
    expect(tester.widget<BoldQuickTools>(find.byType(BoldQuickTools)).services.length,4);
    final homeScroll=tester.state<ScrollableState>(find.descendant(of:find.byKey(const PageStorageKey('home')),matching:find.byType(Scrollable)).first);
-   homeScroll.position.jumpTo(0);await tester.pumpAndSettle();expect(find.text('₦5,000.00'),findsOneWidget);
+   homeScroll.position.jumpTo(0);await tester.pumpAndSettle();
+   expect(find.text('₦5,000.00'),findsNothing);
+   expect(find.text('Premium Past Questions'),findsOneWidget);
    final suffix='${scenario.$2.toInt()}-${scenario.$4?'dark':'light'}';
    final screenshots=scenario.$1==390&&scenario.$3==1;
    if(screenshots)await capture(tester,key,'bold-home-$suffix');

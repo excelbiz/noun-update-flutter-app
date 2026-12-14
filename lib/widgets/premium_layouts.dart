@@ -146,9 +146,8 @@ class _NavItem extends StatelessWidget {
 }
 
 class PremiumHomeLayout extends StatelessWidget {
-  const PremiumHomeLayout({super.key, required this.greeting, required this.meta, required this.nextExamSummary, this.nextExam, this.studyCentre, this.continueCourse, this.onSearch, this.onTopUp, this.importantUpdate=const SizedBox.shrink(), this.workspaceStatus=const SizedBox.shrink(), required this.courseCount, required this.walletBalance, required this.setupNeeded, required this.quickServices, required this.birthday, required this.motivation, required this.latestUpdates, required this.onSetup, required this.onCourses, required this.onExam, required this.onStudy, required this.onWallet, required this.onOpen});
+  const PremiumHomeLayout({super.key, required this.greeting, required this.meta, required this.nextExamSummary, this.nextExam, this.studyCentre, this.continueCourse, this.onSearch, this.importantUpdate=const SizedBox.shrink(), this.workspaceStatus=const SizedBox.shrink(), required this.courseCount, required this.setupNeeded, required this.quickServices, required this.birthday, required this.motivation, required this.latestUpdates, required this.onSetup, required this.onCourses, required this.onExam, required this.onStudy, required this.onPremiumPapers, required this.onOpen});
   final Widget importantUpdate;
-  final VoidCallback? onTopUp;
   final Map<String, dynamic>? nextExam;
   final String? studyCentre;
   final Widget? continueCourse;
@@ -158,7 +157,6 @@ class PremiumHomeLayout extends StatelessWidget {
   final String greeting;
   final String meta;
   final int courseCount;
-  final String walletBalance;
   final bool setupNeeded;
   final List<Map<String, dynamic>> quickServices;
   final Widget birthday;
@@ -168,7 +166,7 @@ class PremiumHomeLayout extends StatelessWidget {
   final VoidCallback onCourses;
   final VoidCallback onExam;
   final VoidCallback onStudy;
-  final VoidCallback onWallet;
+  final VoidCallback onPremiumPapers;
   final void Function(Map<String, dynamic>) onOpen;
 
   @override
@@ -207,17 +205,57 @@ class PremiumHomeLayout extends StatelessWidget {
     ]))));
   }
 
-  Widget _metrics(BuildContext context, List<(String label, String value, IconData icon, Color colour)> values) {
-    final t = SkinTokens.of(context);
-    return Row(children: [for (var i = 0; i < values.length; i++) ...[
-      if (i > 0) const SizedBox(width: 8),
-      Expanded(child: Container(height: 94, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Color.lerp(t.surface, values[i].colour, .08), borderRadius: BorderRadius.circular(t.radius), border: Border.all(color: values[i].colour.withValues(alpha: .15))), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(values[i].icon, size: 20, color: values[i].colour), const Spacer(),
-        Text(values[i].value, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontFamily: t.numberFont, fontWeight: FontWeight.w800)),
-        Text(values[i].label, style: Theme.of(context).textTheme.labelSmall?.copyWith(fontFamily: t.bodyFont, color: t.ink.withValues(alpha: .64))),
-      ]))),
-    ]]);
+  Widget _metric(BuildContext context, String label, IconData icon, Color tone, {
+    String? value,
+    VoidCallback? onTap,
+  }) {
+    final tokens = SkinTokens.of(context);
+    final theme = Theme.of(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    return Material(
+      color: Color.lerp(tokens.surface, tone, .08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.radius),
+        side: BorderSide(color: tone.withValues(alpha: .15)),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(tokens.radius),
+        child: SizedBox(
+          height: 94.0 + (textScale - 1).clamp(0.0, 2.0) * 40,
+          child: Padding(
+            padding: const EdgeInsets.all(11),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(icon, size: 20, color: tone),
+              const Spacer(),
+              if (value != null)
+                Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontFamily: tokens.numberFont, fontWeight: FontWeight.w800)),
+              Text(label, maxLines: 3, overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(fontFamily: tokens.bodyFont,
+                  color: tokens.ink.withValues(alpha: value == null ? .9 : .64),
+                  fontWeight: value == null ? FontWeight.w700 : null)),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
+
+  Widget _metrics(List<Widget> cards) => Row(children: [
+    for (var i = 0; i < cards.length; i++) ...[
+      if (i > 0) const SizedBox(width: 8),
+      Expanded(child: cards[i]),
+    ],
+  ]);
+
+  Widget _papersMetric(BuildContext context, Color tone) =>
+    _metric(context, 'Premium Past Questions', Icons.quiz_outlined, tone, onTap: onPremiumPapers);
+
+  Widget _papersCard(BuildContext context) => _actionCard(context,
+    title: 'Premium Past Questions', subtitle: 'Browse the catalogue and open your purchases',
+    icon: Icons.quiz_outlined, onTap: onPremiumPapers);
 
   Widget _quickTools(BuildContext context) {
     final t = SkinTokens.of(context); final items = quickServices.take(4).toList();
@@ -229,15 +267,15 @@ class PremiumHomeLayout extends StatelessWidget {
 
   Widget _tail(BuildContext context, String heading) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const SizedBox(height: 18), _heading(context, heading), _quickTools(context), const SizedBox(height: 18), _heading(context, 'Latest updates'), latestUpdates]);
 
-  Widget _smartCampus(BuildContext c) => _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _metrics(c, [('Wallet', walletBalance, Icons.account_balance_wallet_rounded, SkinTokens.of(c).primary), ('Courses', '$courseCount', Icons.menu_book_rounded, Colors.green)]), const SizedBox(height: 12), _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.red), const SizedBox(height: 10), _actionCard(c, title: 'Continue studying', subtitle: 'Open your courses and choose the next chapter.', icon: Icons.play_circle_fill_rounded, onTap: onStudy, tone: Colors.green), _tail(c, 'Quick tools')]);
+  Widget _smartCampus(BuildContext c) => _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _metrics([_papersMetric(c, SkinTokens.of(c).primary), _metric(c, 'Courses', Icons.menu_book_rounded, Colors.green, value: '$courseCount')]), const SizedBox(height: 12), _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.red), const SizedBox(height: 10), _actionCard(c, title: 'Continue studying', subtitle: 'Open your courses and choose the next chapter.', icon: Icons.play_circle_fill_rounded, onTap: onStudy, tone: Colors.green), _tail(c, 'Quick tools')]);
 
-  Widget _premiumDark(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.event_rounded, onTap: onExam, tone: t.gold, darkCard: true), const SizedBox(height: 10), _actionCard(c, title: 'Continue studying', subtitle: courseCount == 0 ? 'Add your courses to begin.' : '$courseCount courses ready in your library.', icon: Icons.auto_stories_rounded, onTap: onStudy, tone: Colors.greenAccent, darkCard: true), const SizedBox(height: 12), _metrics(c, [('Wallet', walletBalance, Icons.wallet_rounded, t.gold), ('Courses', '$courseCount', Icons.school_rounded, t.primary)]), _tail(c, 'Quick actions')]); }
+  Widget _premiumDark(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.event_rounded, onTap: onExam, tone: t.gold, darkCard: true), const SizedBox(height: 10), _actionCard(c, title: 'Continue studying', subtitle: courseCount == 0 ? 'Add your courses to begin.' : '$courseCount courses ready in your library.', icon: Icons.auto_stories_rounded, onTap: onStudy, tone: Colors.greenAccent, darkCard: true), const SizedBox(height: 12), _metrics([_papersMetric(c, t.gold), _metric(c, 'Courses', Icons.school_rounded, t.primary, value: '$courseCount')]), _tail(c, 'Quick actions')]); }
 
-  Widget _glass(BuildContext c) { final t = SkinTokens.of(c); Widget panel(Widget child) => ClipRRect(borderRadius: BorderRadius.circular(28), child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12), child: Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: t.surface.withValues(alpha: .58), borderRadius: BorderRadius.circular(28), border: Border.all(color: Colors.white.withValues(alpha: .34))), child: child))); return _page([_heading(c, greeting, subtitle: meta), panel(Column(children: [_metrics(c, [('Wallet', walletBalance, Icons.wallet_rounded, t.gold), ('Courses', '$courseCount', Icons.auto_stories_rounded, t.primary)])])), const SizedBox(height: 13), _setupCard(c), panel(Column(children: [_actionCard(c, title: 'Next exam', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.redAccent), const SizedBox(height: 9), _actionCard(c, title: 'Continue studying', subtitle: 'Pick up where you left off.', icon: Icons.play_arrow_rounded, onTap: onStudy, tone: t.primary)])), _tail(c, 'Shortcuts')]); }
+  Widget _glass(BuildContext c) { final t = SkinTokens.of(c); Widget panel(Widget child) => ClipRRect(borderRadius: BorderRadius.circular(28), child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12), child: Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: t.surface.withValues(alpha: .58), borderRadius: BorderRadius.circular(28), border: Border.all(color: Colors.white.withValues(alpha: .34))), child: child))); return _page([_heading(c, greeting, subtitle: meta), panel(Column(children: [_metrics([_papersMetric(c, t.gold), _metric(c, 'Courses', Icons.auto_stories_rounded, t.primary, value: '$courseCount')])])), const SizedBox(height: 13), _setupCard(c), panel(Column(children: [_actionCard(c, title: 'Next exam', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.redAccent), const SizedBox(height: 9), _actionCard(c, title: 'Continue studying', subtitle: 'Pick up where you left off.', icon: Icons.play_arrow_rounded, onTap: onStudy, tone: t.primary)])), _tail(c, 'Shortcuts')]); }
 
-  Widget _studentFriendly(BuildContext c) => _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.campaign_rounded, onTap: onExam, tone: Colors.red), const SizedBox(height: 10), _metrics(c, [('Courses', '$courseCount', Icons.menu_book_rounded, Colors.green), ('My wallet', walletBalance, Icons.wallet_rounded, Colors.amber)]), const SizedBox(height: 12), _actionCard(c, title: 'Continue studying', subtitle: courseCount == 0 ? 'Add your first course.' : 'Choose from $courseCount saved courses.', icon: Icons.menu_book_rounded, onTap: onStudy, tone: Colors.green), _tail(c, 'Quick tools')]);
+  Widget _studentFriendly(BuildContext c) => _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.campaign_rounded, onTap: onExam, tone: Colors.red), const SizedBox(height: 10), _metrics([_metric(c, 'Courses', Icons.menu_book_rounded, Colors.green, value: '$courseCount'), _papersMetric(c, Colors.amber)]), const SizedBox(height: 12), _actionCard(c, title: 'Continue studying', subtitle: courseCount == 0 ? 'Add your first course.' : 'Choose from $courseCount saved courses.', icon: Icons.menu_book_rounded, onTap: onStudy, tone: Colors.green), _tail(c, 'Quick tools')]);
 
-  Widget _minimal(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), Container(padding: const EdgeInsets.symmetric(vertical: 14), decoration: BoxDecoration(border: Border(top: BorderSide(color: t.ink.withValues(alpha: .10)), bottom: BorderSide(color: t.ink.withValues(alpha: .10)))), child: _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.calendar_today_outlined, onTap: onExam, tone: t.primary)), const SizedBox(height: 18), _metrics(c, [('Courses', '$courseCount', Icons.book_outlined, t.primary), ('Wallet', walletBalance, Icons.account_balance_wallet_outlined, t.gold)]), _tail(c, 'Quick actions')]); }
+  Widget _minimal(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), Container(padding: const EdgeInsets.symmetric(vertical: 14), decoration: BoxDecoration(border: Border(top: BorderSide(color: t.ink.withValues(alpha: .10)), bottom: BorderSide(color: t.ink.withValues(alpha: .10)))), child: _actionCard(c, title: 'Next examination', subtitle: nextExamSummary, icon: Icons.calendar_today_outlined, onTap: onExam, tone: t.primary)), const SizedBox(height: 18), _metrics([_metric(c, 'Courses', Icons.book_outlined, t.primary, value: '$courseCount'), _papersMetric(c, t.gold)]), _tail(c, 'Quick actions')]); }
 
   Widget _editorial(BuildContext c) => ListView(key: const PageStorageKey('home'), padding: const EdgeInsets.fromLTRB(16, 14, 16, 28), children: [
     EditorialSearch(onTap: onSearch ?? onStudy, label: 'Search for courses, updates, resources…'),
@@ -246,19 +284,20 @@ class PremiumHomeLayout extends StatelessWidget {
     const SizedBox(height: 12), latestUpdates,
     EditorialHeading('Continue Studying', action: onCourses),
     continueCourse ?? EditorialPanel(onTap: onStudy, child: Row(children: [const Icon(Icons.menu_book_outlined, color: editorialGreen), const SizedBox(width: 10), Expanded(child: Text(courseCount == 0 ? 'Add your courses to begin.' : '$courseCount courses in your library', style: editorialText(c, size: 13))), const Icon(Icons.arrow_forward, size: 19)])),
+    const SizedBox(height: 11), _papersCard(c),
     const EditorialHeading('Quick Tools'), EditorialQuickTools(services: quickServices, onOpen: onOpen),
     const SizedBox(height: 16), motivation,
     if (setupNeeded) _setupCard(c),
   ]);
 
-  Widget _productivity(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: t.heroSurface, borderRadius: BorderRadius.circular(12)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('NEXT EXAM', style: Theme.of(c).textTheme.labelSmall?.copyWith(color: Colors.white.withValues(alpha: .82), letterSpacing: 1.2)), const SizedBox(height: 6), Text(nextExamSummary, style: Theme.of(c).textTheme.titleLarge?.copyWith(color: Colors.white, fontFamily: t.displayFont, fontWeight: FontWeight.w800)), const SizedBox(height: 12), FilledButton.tonal(onPressed: onExam, child: const Text('View timetable'))])), const SizedBox(height: 12), _metrics(c, [('Tasks', '$courseCount courses', Icons.checklist_rounded, Colors.red), ('Wallet', walletBalance, Icons.wallet_rounded, Colors.teal), ('Study', 'Resume', Icons.play_arrow_rounded, Colors.blue)]), const SizedBox(height: 12), _actionCard(c, title: 'Continue studying', subtitle: 'Move one course forward today.', icon: Icons.menu_book_rounded, onTap: onStudy, tone: t.primary), _tail(c, 'Command shortcuts')]); }
+  Widget _productivity(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: t.heroSurface, borderRadius: BorderRadius.circular(12)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('NEXT EXAM', style: Theme.of(c).textTheme.labelSmall?.copyWith(color: Colors.white.withValues(alpha: .82), letterSpacing: 1.2)), const SizedBox(height: 6), Text(nextExamSummary, style: Theme.of(c).textTheme.titleLarge?.copyWith(color: Colors.white, fontFamily: t.displayFont, fontWeight: FontWeight.w800)), const SizedBox(height: 12), FilledButton.tonal(onPressed: onExam, child: const Text('View timetable'))])), const SizedBox(height: 12), _metrics([_metric(c, 'Tasks', Icons.checklist_rounded, Colors.red, value: '$courseCount courses'), _papersMetric(c, Colors.teal), _metric(c, 'Study', Icons.play_arrow_rounded, Colors.blue, value: 'Resume')]), const SizedBox(height: 12), _actionCard(c, title: 'Continue studying', subtitle: 'Move one course forward today.', icon: Icons.menu_book_rounded, onTap: onStudy, tone: t.primary), _tail(c, 'Command shortcuts')]); }
 
-  Widget _friendly(BuildContext c) => _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _actionCard(c, title: 'Upcoming exam', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.green), const SizedBox(height: 9), _actionCard(c, title: 'Latest academic notice', subtitle: 'Stay ahead of deadlines and important changes.', icon: Icons.notifications_active_rounded, onTap: () => onOpen({'id': 'news', 'label': 'News'}), tone: Colors.redAccent), const SizedBox(height: 12), _actionCard(c, title: 'Continue studying', subtitle: courseCount == 0 ? 'Start by adding your courses.' : '$courseCount courses are ready for you.', icon: Icons.play_circle_rounded, onTap: onStudy, tone: Colors.green), _tail(c, 'My quick tools')]);
+  Widget _friendly(BuildContext c) => _page([_heading(c, greeting, subtitle: meta), _setupCard(c), _actionCard(c, title: 'Upcoming exam', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.green), const SizedBox(height: 9), _actionCard(c, title: 'Latest academic notice', subtitle: 'Stay ahead of deadlines and important changes.', icon: Icons.notifications_active_rounded, onTap: () => onOpen({'id': 'news', 'label': 'News'}), tone: Colors.redAccent), const SizedBox(height: 12), _actionCard(c, title: 'Continue studying', subtitle: courseCount == 0 ? 'Start by adding your courses.' : '$courseCount courses are ready for you.', icon: Icons.play_circle_rounded, onTap: onStudy, tone: Colors.green), const SizedBox(height: 10), _papersCard(c), _tail(c, 'My quick tools')]);
 
-  Widget _futureTech(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.black.withValues(alpha: .24), borderRadius: BorderRadius.circular(16), border: Border.all(color: t.primary.withValues(alpha: .42)), boxShadow: [BoxShadow(color: t.primary.withValues(alpha: .10), blurRadius: 18)]), child: _metrics(c, [('Courses', '$courseCount', Icons.school_rounded, t.primary), ('Wallet', walletBalance, Icons.wallet_rounded, t.gold)])), const SizedBox(height: 11), _actionCard(c, title: 'NEXT EXAM', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.redAccent, darkCard: true), const SizedBox(height: 9), _actionCard(c, title: 'CONTINUE STUDY', subtitle: 'Resume your academic workspace.', icon: Icons.play_circle_outline_rounded, onTap: onStudy, tone: t.primary, darkCard: true), _tail(c, 'QUICK MODULES')]); }
+  Widget _futureTech(BuildContext c) { final t = SkinTokens.of(c); return _page([_heading(c, greeting, subtitle: meta), _setupCard(c), Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.black.withValues(alpha: .24), borderRadius: BorderRadius.circular(16), border: Border.all(color: t.primary.withValues(alpha: .42)), boxShadow: [BoxShadow(color: t.primary.withValues(alpha: .10), blurRadius: 18)]), child: _metrics([_metric(c, 'Courses', Icons.school_rounded, t.primary, value: '$courseCount'), _papersMetric(c, t.gold)])), const SizedBox(height: 11), _actionCard(c, title: 'NEXT EXAM', subtitle: nextExamSummary, icon: Icons.calendar_month_rounded, onTap: onExam, tone: Colors.redAccent, darkCard: true), const SizedBox(height: 9), _actionCard(c, title: 'CONTINUE STUDY', subtitle: 'Resume your academic workspace.', icon: Icons.play_circle_outline_rounded, onTap: onStudy, tone: t.primary, darkCard: true), _tail(c, 'QUICK MODULES')]); }
 
-  Widget _bold(BuildContext c) => BoldHomeLayout(balance:walletBalance,nextExamSummary:nextExamSummary,nextExam:nextExam,
-    services:quickServices,onOpen:onOpen,onWallet:onWallet,onTopUp:onTopUp??onWallet,onExam:onExam,
+  Widget _bold(BuildContext c) => BoldHomeLayout(nextExamSummary:nextExamSummary,nextExam:nextExam,
+    services:quickServices,onOpen:onOpen,onPremiumPapers:onPremiumPapers,onExam:onExam,
     onCourses:onCourses,onTools:onSearch??onStudy,continueCourse:continueCourse??const SizedBox.shrink(),
     importantUpdate:importantUpdate,latestUpdate:latestUpdates,birthday:birthday,workspaceStatus:workspaceStatus,
     motivation:motivation,setup:setupNeeded?_setupCard(c):null);

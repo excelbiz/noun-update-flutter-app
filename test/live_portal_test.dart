@@ -564,7 +564,8 @@ void main() {
       expect(find.byType(AcademicDashboard), findsOneWidget);
       expect(find.byWidgetPredicate((widget) => widget is Image && widget.image is AssetImage &&
         (widget.image as AssetImage).assetName == 'assets/images/noun_update_logo.png'), findsOneWidget);
-      expect(find.text('₦4,850.00'), findsOneWidget);
+      expect(find.text('₦4,850.00'), findsNothing);
+      expect(find.byTooltip('Open wallet'), findsNothing);
       expect(find.text('Academic Phase: Examination'), findsOneWidget);
       expect(find.text('Revise CHM310'), findsOneWidget);
       expect(find.text('E-Exam'), findsOneWidget);
@@ -586,6 +587,17 @@ void main() {
       await Appearance.instance.change(mode: ThemeMode.dark);
       await tester.pumpAndSettle();
       await capture(tester, key, 'academic-dashboard-dark');
+
+      final papers = find.byTooltip('Premium Past Questions');
+      final dashboardScroll = find.descendant(of: find.byType(AcademicDashboard), matching: find.byType(Scrollable)).first;
+      await tester.scrollUntilVisible(papers, 110, scrollable: dashboardScroll);
+      await tester.tap(papers);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Premium Past Questions'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      tester.state<ScrollableState>(dashboardScroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
 
       await tester.tap(shortcut('Status Views'));
       await tester.pump();

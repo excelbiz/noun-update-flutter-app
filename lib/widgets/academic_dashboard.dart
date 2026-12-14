@@ -12,15 +12,12 @@ const dashboardAssets = 'assets/images/dashboard/';
 class DashboardHeader extends StatelessWidget {
   const DashboardHeader({
     super.key,
-    required this.wallet,
     required this.notifications,
     required this.onMenu,
-    required this.onWallet,
   });
 
-  final String wallet;
   final Widget notifications;
-  final VoidCallback onMenu, onWallet;
+  final VoidCallback onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -87,56 +84,6 @@ class DashboardHeader extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 7),
-              Semantics(
-                button: true,
-                label: 'Wallet, $wallet',
-                child: Tooltip(
-                  message: 'Open wallet',
-                  child: InkWell(
-                    onTap: onWallet,
-                    borderRadius: BorderRadius.circular(30),
-                    child: ExcludeSemantics(
-                      child: Container(
-                        constraints: const BoxConstraints(
-                          minHeight: 35,
-                          maxWidth: 124,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.primaryContainer,
-                          borderRadius: BorderRadius.circular(30),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.account_balance_wallet_outlined,
-                              size: 17,
-                              color: colors.primary,
-                            ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                wallet,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.onPrimaryContainer,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
               notifications,
             ],
           ),
@@ -515,43 +462,23 @@ class AcademicDashboard extends StatelessWidget {
               const SizedBox(height: 8),
               DashboardTools(onOpen: onOpen),
               const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final tool in [
-                    (
-                      'Premium Papers',
-                      'premium-papers',
-                      Icons.description_outlined,
+              GlassSurface(
+                onTap: () => onOpen('study-rewards'),
+                padding: const EdgeInsets.all(9),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.redeem_outlined,
+                      size: 18,
+                      color: theme.colorScheme.primary,
                     ),
-                    ('Rewards', 'study-rewards', Icons.redeem_outlined),
-                  ]) ...[
-                    if (tool.$2 == 'study-rewards') const SizedBox(width: 7),
+                    const SizedBox(width: 6),
                     Expanded(
-                      child: GlassSurface(
-                        onTap: () => onOpen(tool.$2),
-                        padding: const EdgeInsets.all(9),
-                        child: Row(
-                          children: [
-                            Icon(
-                              tool.$3,
-                              size: 18,
-                              color: theme.colorScheme.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                tool.$1,
-                                style: theme.textTheme.labelLarge,
-                              ),
-                            ),
-                            const Icon(Icons.chevron_right_rounded, size: 17),
-                          ],
-                        ),
-                      ),
+                      child: Text('Rewards', style: theme.textTheme.labelLarge),
                     ),
+                    const Icon(Icons.chevron_right_rounded, size: 17),
                   ],
-                ],
+                ),
               ),
               const SizedBox(height: 5),
               _SectionHeading(
@@ -624,7 +551,7 @@ class DashboardTools extends StatelessWidget {
       'Academic\nCalendar',
       Icons.event_available_outlined,
     ),
-    ('wallet', 'Wallet', Icons.account_balance_wallet_outlined),
+    ('premium-papers', 'Premium\nPast Questions', Icons.quiz_outlined),
   ];
 
   @override
@@ -632,7 +559,7 @@ class DashboardTools extends StatelessWidget {
     builder: (context, constraints) {
       final scaled = MediaQuery.textScalerOf(context).scale(11);
       final columns = constraints.maxWidth < 305 && scaled > 14 ? 3 : 4;
-      final height = 58.0 + (scaled - 11).clamp(0, 22) * 2.5;
+      final height = 63.0 + (scaled - 11).clamp(0, 22) * 2.5;
       final colors = Theme.of(context).colorScheme;
       return GridView.builder(
         key: const ValueKey('dashboard-tools'),
@@ -666,7 +593,7 @@ class DashboardTools extends StatelessWidget {
                     child: Text(
                       label,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
+                      maxLines: id == 'premium-papers' ? 3 : 2,
                       overflow: TextOverflow.ellipsis,
                       semanticsLabel: label.replaceAll('\n', ' '),
                       style: TextStyle(

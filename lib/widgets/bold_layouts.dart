@@ -208,27 +208,28 @@ class BoldLatestUpdate extends StatelessWidget {
 }
 
 class BoldHomeLayout extends StatelessWidget {
-  const BoldHomeLayout({super.key, required this.balance, required this.nextExamSummary,
-    required this.services, required this.onOpen, required this.onWallet, required this.onTopUp,
+  const BoldHomeLayout({super.key, required this.nextExamSummary,
+    required this.services, required this.onOpen, required this.onPremiumPapers,
     required this.onExam, required this.onCourses, required this.onTools, required this.continueCourse,
     required this.importantUpdate, required this.latestUpdate, required this.birthday,
     required this.workspaceStatus, required this.motivation, this.nextExam, this.setup});
-  final String balance, nextExamSummary;
+  final String nextExamSummary;
   final Map<String, dynamic>? nextExam;
   final List<Map<String, dynamic>> services;
   final void Function(Map<String, dynamic>) onOpen;
-  final VoidCallback onWallet, onTopUp, onExam, onCourses, onTools;
+  final VoidCallback onPremiumPapers, onExam, onCourses, onTools;
   final Widget continueCourse, importantUpdate, latestUpdate, birthday, workspaceStatus, motivation;
   final Widget? setup;
-  Widget _balance(BuildContext c) => BoldPanel(onTap: onWallet, child: Column(
-    crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [
-      const BoldGlyph(Icons.account_balance_wallet_outlined, lineId: 'fees', size: 20), const SizedBox(width: 6),
-      Expanded(child: Text('Wallet Balance', style: boldText(c, size: 11, color: SkinTokens.of(c).primary, weight: FontWeight.w600))),
-    ]), const SizedBox(height: 12), FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(balance,style:boldText(c,size:22,weight:FontWeight.w800))),
-    const Spacer(), InkWell(onTap: onTopUp, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Text('${balance == '—' ? 'Sign in' : 'Top Up Wallet'} →', style: boldText(c,
-        size: 11, color: SkinTokens.of(c).primary, weight: FontWeight.w700)))),
-  ]));
+  Widget _papers(BuildContext context) => BoldPanel(
+    onTap: onPremiumPapers,
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const BoldGlyph(Icons.quiz_outlined, lineId: 'past-paper', size: 29),
+      const Spacer(),
+      Text('Premium Past Questions', style: boldText(context, size: 14, weight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      const Icon(Icons.arrow_forward_rounded, size: 17),
+    ]),
+  );
   Widget _exam(BuildContext c) {
     final date = DateTime.tryParse('${nextExam?['exam_datetime']}');
     final remaining = date?.difference(DateTime.now());
@@ -251,9 +252,9 @@ class BoldHomeLayout extends StatelessWidget {
     final extent = 146 + math.max(0.0, scale - 1) * 100;
     return ListView(key: const PageStorageKey('home'), padding: const EdgeInsets.fromLTRB(16, 9, 16, 24), children: [
       workspaceStatus, birthday, importantUpdate,
-      if (scale > 1.3) ...[SizedBox(height: extent, child: _balance(context)), const SizedBox(height: 10),
+      if (scale > 1.3) ...[SizedBox(height: extent, child: _papers(context)), const SizedBox(height: 10),
         SizedBox(height: extent, child: _exam(context))]
-      else SizedBox(height: extent, child: Row(children: [Expanded(child: _balance(context)),
+      else SizedBox(height: extent, child: Row(children: [Expanded(child: _papers(context)),
         const SizedBox(width: 11), Expanded(child: _exam(context))])),
       BoldHeading('Continue Studying', onAll: onCourses, action: 'View All'), continueCourse,
       BoldHeading('Quick Tools', onAll: onTools), BoldQuickTools(services: services, onOpen: onOpen),
