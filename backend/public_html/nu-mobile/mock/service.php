@@ -267,8 +267,8 @@ final class NuMobileMock
             'finished_at'=>gmdate('c',(int)$row['finished_at']),'score'=>(int)$row['score'],'total'=>(int)$row['question_count'],
             'time_seconds'=>max(0,(int)$row['finished_at']-(int)$row['started_at']),'source'=>'app',
         ],$rows);
-        if (($id=$this->websiteUser())===null) return $history;
         try {
+            if (($id=$this->websiteUser())===null) return $history;
             $native=array_fill_keys(array_column($history,'id'),true);
             foreach ($this->websiteHistory->recent($id,$limit) as $row) {
                 if ($row['native_id']!==null && isset($native[$row['native_id']])) continue;
@@ -335,7 +335,7 @@ final class NuMobileMock
             return $course;
         },$courses));
         usort($courses,static fn(array $a,array $b):int=>$a['average_percentage']<=>$b['average_percentage']);
-        return ['source'=>'mock','source_available'=>true,'account_linked'=>$this->websiteUser()!==null,'has_data'=>$count>0,
+        return ['source'=>'mock','source_available'=>true,'account_linked'=>$this->registration()['id']!==null,'has_data'=>$count>0,
             'summary'=>['attempts'=>$count,'courses'=>count($courses),'average_percentage'=>$count?round($sum/$count,1):null,
                 'best_percentage'=>$best,'total_time_seconds'=>$seconds,'average_time_seconds'=>$count?(int)round($seconds/$count):0,
                 'seconds_per_question'=>$questions?round($seconds/$questions,1):null],

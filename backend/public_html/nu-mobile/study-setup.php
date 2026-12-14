@@ -131,6 +131,16 @@ final class NuMobileStudySetup
         if ($feature==='mock' && !$missing && is_callable([NuMobileMock::class,'checkAttemptWrites'])) {
             NuMobileMock::checkAttemptWrites($db);
         }
+        if ($feature==='mock_sync' && !$missing) {
+            if (!(new NuMockWebsiteHistory($db))->syncReady()) {
+                throw new NuFailure(503,'MOCK_SYNC_STORAGE','The Mock website attempts and sync mapping both need InnoDB storage.');
+            }
+            self::query($db,'INSERT INTO attempts (user_id,course_id,attempted_questions,score,time_taken,attempt_date)
+                SELECT user_id,course_id,attempted_questions,score,time_taken,attempt_date FROM attempts WHERE 1=0');
+            self::query($db,'INSERT INTO nu_mobile_mock_site_attempts (run_id,mock_user_id,question_count)
+                SELECT run_id,mock_user_id,question_count FROM nu_mobile_mock_site_attempts WHERE 1=0');
+            self::query($db,'UPDATE nu_mobile_mock_site_attempts SET website_attempt_id=website_attempt_id WHERE 1=0');
+        }
         return ['database'=>$database,'missing'=>$missing];
     }
 
