@@ -197,7 +197,7 @@ final class NuWebsiteExamOrders
         if ($link!==null) $file = $this->licence($file,$link);
         $id = $file['file_id'];
         $current = $id>0 ? $this->catalogue->purchasedRows([$id]) : [];
-        $file['file_path'] = NuExamSummaryCatalogue::purchasedSource($file,$current[$id] ?? null);
+        $file['file_path'] = $this->catalogue->purchasedSource($file,$current[$id] ?? null);
         $file['current'] = $current[$id] ?? [];
         return $file;
     }

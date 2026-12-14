@@ -37,7 +37,7 @@ final class NuCentralExamSummaries
                 $source=$this->catalogue->checkoutSource($row);
                 if ($verify) {
                     if (NuSummaryReader::isPrivate($source)) {
-                        $this->reader->read($source,$this->buyer->account);
+                        $this->reader->check($source);
                     } else {
                         $pdf=$this->pdfs->open($source,true);
                         fclose($pdf['stream']);
@@ -52,6 +52,10 @@ final class NuCentralExamSummaries
                         default => ' has no accessible PDF.',
                     };
                     throw new NuFailure(422,$error->reason,$prefix.$detail.' Your wallet has not been charged.');
+                }
+                if (str_starts_with($error->reason,'READER_') || $error->reason==='SUMMARY_READER_SETUP') {
+                    throw new NuFailure($error->status,$error->reason,'Exam Summary #'.(int)$row['id'].' ('.$row['name'].'). '
+                        .$error->getMessage().' Your wallet has not been charged.');
                 }
                 throw $error;
             }
@@ -200,7 +204,7 @@ final class NuCentralExamSummaries
         if(!$row)throw new NuFailure(404,'FILE_NOT_OWNED','This summary is not in your account.');
         $fileId=(int)$row['file_id'];
         $current=$this->catalogue->purchasedRows([$fileId]);
-        $row['file_path']=NuExamSummaryCatalogue::purchasedSource($row,$current[$fileId]??null);
+        $row['file_path']=$this->catalogue->purchasedSource($row,$current[$fileId]??null);
         $row['current']=$current[$fileId]??[];
         return $row;
     }

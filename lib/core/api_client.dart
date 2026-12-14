@@ -474,7 +474,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.20',
+      'X-App-Version': '0.10.21',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

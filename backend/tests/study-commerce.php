@@ -369,17 +369,29 @@ try{
 
     $anotherMaster=str_repeat('d',48);
     copy($temp.'/private/masters/'.$master.'.pdf',$temp.'/private/masters/'.$anotherMaster.'.pdf');
+    $lockedMaster=str_repeat('e',48);
+    $generator=proc_open([$python,'-c','import fitz, sys; d=fitz.open(); d.new_page(); d.save(sys.argv[1], encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="test-owner", user_pw="test-reader")',
+        $temp.'/private/masters/'.$lockedMaster.'.pdf'],[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$temp.'/server.log','a']],$unused);
+    check(is_resource($generator)&&proc_close($generator)===0,'Password-protected test master exists');
     $products=$content->prepare("INSERT INTO files VALUES (?, ?,100,?,'private_local',2)");
     $products->execute([8,'Unlinked private summary','https://drive.google.com/file/d/OldCatalogueFixture/view']);
     $products->execute([9,'Missing private master',str_repeat('b',48)]);
     $products->execute([10,'Website wallet summary','summary-master:'.$anotherMaster]);
     $products->execute([11,'Licensed website summary',$anotherMaster]);
+    $products->execute([12,'Locked summary master',$lockedMaster]);
+    $products->execute([13,'Legacy absolute private master',$temp.'/private/masters/'.$anotherMaster.'.pdf']);
     [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[8]]);
     check($status===422&&$json['error']['code']==='SUMMARY_MASTER_REFERENCE'&&str_contains($json['error']['message'],'#8')
         &&$debits()===5,'Checkout names an unlinked Level 2 catalogue item before creating any debit');
     [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[9]]);
     check($status===422&&$json['error']['code']==='SUMMARY_MASTER_MISSING'&&str_contains($json['error']['message'],'#9')
         &&$debits()===5,'Checkout identifies a missing private master separately from an invalid reference');
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[12]]);
+    check($status===422&&$json['error']['code']==='READER_MASTER_PASSWORD'&&str_contains($json['error']['message'],'#12')
+        &&$debits()===5,'A locked private PDF fails at Review without touching the wallet');
+    [$status,$json]=request('/exam-summaries/quote',['file_ids'=>[13]]);
+    check($status===200&&!str_contains(json_encode($json),$temp)&&$debits()===5,
+        'A legacy catalogue path inside the private master directory is readable and stays private');
 
     $auth->exec('CREATE TABLE orders (id INT PRIMARY KEY, customer_email VARCHAR(191), amount_paid DECIMAL(10,2), purchased_files JSON)');
     $auth->exec('CREATE TABLE nu_summary_licenses (license_id VARCHAR(128) PRIMARY KEY, account_id INT, file_id INT, master_key CHAR(48), status VARCHAR(16))');

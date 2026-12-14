@@ -76,7 +76,7 @@ try {
             $stored = nu_summary_store_master($upload);
             $source = NuSummaryReader::source((string)$stored['key']);
             if (function_exists('nu_summary_worker')) nu_summary_worker(['mode'=>'validate','master'=>$stored['path']]);
-            $reader->read($source,0);
+            $reader->check($source);
             $statement = $catalogue->connection()->prepare("UPDATE files SET file_path=?, storage_type='private_local',
                 security_level=GREATEST(COALESCE(security_level,0),2)
                 WHERE id=? AND file_path <=> ? AND storage_type <=> ? AND security_level <=> ?");
@@ -106,8 +106,8 @@ if ($selected!==null) {
         $details = 'This catalogue entry uses a legacy PDF link.';
     } else {
         try {
-            $ready = $reader->read($catalogue->checkoutSource($selected),0);
-            $details = 'Private master is ready in the app ('.$ready['pages'].' pages).';
+            $pages = $reader->check($catalogue->checkoutSource($selected));
+            $details = 'Private master is ready in the app ('.$pages.' pages).';
         } catch (NuFailure $error) {
             $details = $error->getMessage();
         }

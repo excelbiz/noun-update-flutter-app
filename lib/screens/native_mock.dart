@@ -10,6 +10,7 @@ import '../core/assessments.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
+import 'mock_dashboard.dart';
 
 class NativeMockSetup extends StatefulWidget {
   const NativeMockSetup(
@@ -17,18 +18,20 @@ class NativeMockSetup extends StatefulWidget {
       required this.api,
       required this.signedIn,
       required this.onLogin,
+      this.onWallet,
       this.initialCourse});
   final ApiClient api;
   final bool signedIn;
   final String? initialCourse;
   final Future<bool> Function() onLogin;
+  final VoidCallback? onWallet;
   @override
   State<NativeMockSetup> createState() => _NativeMockSetupState();
 }
 
 class _NativeMockSetupState extends State<NativeMockSetup> {
   late bool _signedIn = widget.signedIn;
-  Map<String, dynamic>? _course, _active;
+  Map<String, dynamic>? _course, _active, _dashboard;
   String _mode = 'timed';
   Object? _error;
   bool _busy = false;
@@ -50,6 +53,13 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
   }
 
   Future<void> _load() async {
+    final dashboardRequest = widget.api.getJson('/mock/dashboard').then(
+      (raw) {
+        final data = unpack(raw);
+        return data['slot_limit'] is num ? data : null;
+      },
+      onError: (Object _) => null,
+    );
     try {
       final data = unpack(await widget.api.getJson('/mock/active'));
       if (mounted)
@@ -85,6 +95,8 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
           _storageBlocked = e is ApiException && e.code == 'MOCK_STORAGE_SETUP';
         });
     }
+    final dashboard = await dashboardRequest;
+    if (mounted && dashboard != null) setState(() => _dashboard = dashboard);
   }
 
   Future<Map<String, dynamic>?> _findCourse(String code) async {
@@ -101,6 +113,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
     if (code == null || _busy) return;
     setState(() => _busy = true);
     try {
+      await _load();
       final updated = await _findCourse(code);
       if (mounted && identical(_course, selected)) {
         setState(() {
@@ -115,6 +128,165 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _updateRegistration(String route, Map<String, dynamic> body) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final result = unpack(await widget.api.postJson(route, body));
+      if (!mounted) return;
+      final selected = _course;
+      final code = exactCourseCode(selected?['code']);
+      await _load();
+      final refreshed = code == null ? null : await _findCourse(code);
+      if (mounted && identical(_course, selected) && refreshed != null) {
+        setState(() => _course = refreshed);
+      }
+      if (mounted && result['message'] is String) nuMessage(context, result['message']);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = error);
+        nuMessage(context, error);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _connect() async {
+    if (_busy || !await _login() || !mounted) return;
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => const _MockConnectDialog(),
+    );
+    if (!mounted || password == null) return;
+    await _updateRegistration('/mock/connect', {'password': password});
+  }
+
+  Future<void> _register() async {
+    final course = _course;
+    final semester = _dashboard?['semester'];
+    if (_busy || course == null || semester is! String || semester.isEmpty) return;
+    final yes = await _approve(
+      'Register ${course['code']}?',
+      'Use one of your course slots for the $semester Mock semester.',
+      'Register course',
+    );
+    if (yes && mounted) {
+      await _updateRegistration('/mock/register-course', {
+        'course_id': course['id'],
+        'semester': semester,
+      });
+    }
+  }
+
+  Future<void> _activate() async {
+    final options = _dashboard?['payment'];
+    final semester = _dashboard?['semester'];
+    if (_busy || options is! Map || semester is! String || semester.isEmpty ||
+        options['wallet_enabled'] != true || options['price_kobo'] is! int) return;
+    final price = options['price_kobo'] as int;
+    final balance = options['balance_kobo'];
+    if (balance is num && balance < price && widget.onWallet != null) {
+      widget.onWallet!();
+      return;
+    }
+    final yes = await _approve(
+      'Activate Mock e-Exam?',
+      'Pay ${naira(price)} from your Central Wallet for $semester and register up to 13 courses.',
+      'Activate with wallet',
+    );
+    if (yes && mounted) {
+      await _updateRegistration('/mock/activate', {'semester': semester, 'price_kobo': price});
+    }
+  }
+
+  Future<bool> _approve(String title, String message, String confirm) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(confirm)),
+        ],
+      ),
+    ) ?? false;
+
+  Future<void> _progress() async {
+    if (!await _login() || !mounted) return;
+    final chosen = await pushNu<Map<String, dynamic>>(
+      context,
+      MockDashboard(api: widget.api, onOpenHistory: _history),
+    );
+    if (chosen != null && mounted) setState(() => _course = chosen);
+  }
+
+  Widget _semesterCard() {
+    final data = _dashboard!;
+    final active = data['active'] == true;
+    final linked = data['linked'] == true;
+    final payment = data['payment'] as Map? ?? {};
+    final price = payment['price_kobo'] ?? 150000;
+    final balance = payment['balance_kobo'];
+    final needsFunds = balance is num && price is num && balance < price && widget.onWallet != null;
+    return Column(
+      children: [
+        GlassRow(
+          icon: Icons.insights_outlined,
+          title: 'Mock dashboard',
+          subtitle: active
+              ? '${data['slots_used']} / ${data['slot_limit']} courses · ${data['semester']}'
+              : 'Registered courses, history and performance',
+          onTap: _busy ? null : _progress,
+        ),
+        if (!linked)
+          TextButton.icon(
+            onPressed: _busy ? null : _connect,
+            icon: const Icon(Icons.link_rounded),
+            label: const Text('Connect website Mock account'),
+          )
+        else if (!active && payment['wallet_enabled'] == true)
+          GlassAction(
+            label: needsFunds ? 'Fund wallet for Mock' : 'Activate for ${naira(price)}',
+            icon: Icons.account_balance_wallet_outlined,
+            onPressed: _busy ? null : _activate,
+          )
+        else if (!active && linked)
+          const Text('Semester activation is currently unavailable.'),
+      ],
+    );
+  }
+
+  Widget _lockedCourse() {
+    final access = _course!['access'];
+    final canPay = (_dashboard?['payment'] as Map?)?['wallet_enabled'] == true;
+    final (message, label, action) = switch (access) {
+      'connect_mock_account' || 'verify_email' || 'match_mock_account' =>
+        ('Connect the website Mock account that holds your course selections.', 'Connect website Mock account', _connect),
+      'register_course' =>
+        ('Register this departmental course using one of your semester slots.', 'Register course', _register),
+      'course_limit' =>
+        ('You have used all 13 slots for this semester. Open the dashboard to see your registered courses.', 'Open Mock dashboard', _progress),
+      'activation_required' when canPay =>
+        ('Activate this semester to register up to 13 courses.', 'Activate with wallet', _activate),
+      'activation_unavailable' =>
+        ('Mock e-Exam activation is temporarily unavailable. Check again shortly.', 'Check access again', _checkAccess),
+      _ =>
+        ('This course needs an active Mock semester and course registration.', 'Check access again', _checkAccess),
+    };
+    return StudyNotice(
+      title: 'Course access required',
+      message: message,
+      icon: Icons.lock_outline,
+      action: label,
+      onTap: _busy ? null : action,
+    );
   }
 
   Future<bool> _login() async {
@@ -241,9 +413,18 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
         title: 'Mock E-Exam',
         actions: [
           PopupMenuButton<String>(
-            onSelected: (value) =>
-                value == 'history' ? unawaited(_history()) : _settings(),
+            onSelected: (value) {
+              switch (value) {
+                case 'history':
+                  unawaited(_history());
+                case 'dashboard':
+                  unawaited(_progress());
+                default:
+                  _settings();
+              }
+            },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'dashboard', child: Text('Mock dashboard')),
               PopupMenuItem(value: 'settings', child: Text('Exam settings')),
               PopupMenuItem(value: 'history', child: Text('History')),
             ],
@@ -283,6 +464,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                 highlight: true,
                 onTap: _busy ? null : _resume,
               ),
+            if (_dashboard != null) _semesterCard(),
             if (_error != null) ...[
               StudyError(
                 feature: 'Mock e-Exam',
@@ -334,22 +516,7 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
             const SizedBox(height: 10),
             if (_busy) const LinearProgressIndicator(),
             if (_course != null && _course!['available'] != true)
-              StudyNotice(
-                title: 'Course access required',
-                message: switch (_course!['access']) {
-                  'verify_email' =>
-                    'Verify your NOUN Update account email. Use the same email for your Mock e-Exam activation.',
-                  'match_mock_account' =>
-                    'The verified email on this account needs to match your Mock e-Exam account.',
-                  'activation_unavailable' =>
-                    'Mock e-Exam activation is temporarily unavailable. Check again shortly.',
-                  _ =>
-                    'This course needs a Mock e-Exam activation for the current semester. If you already activated it, check access again using the same verified email.',
-                },
-                icon: Icons.lock_outline,
-                action: 'Check access again',
-                onTap: _busy ? null : _checkAccess,
-              )
+              _lockedCourse()
             else
               GlassAction(
                 label: _busy ? 'Opening exam…' : 'Start Mock Exam',
@@ -413,6 +580,51 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
                       ])),
                 ]))));
   }
+}
+
+class _MockConnectDialog extends StatefulWidget {
+  const _MockConnectDialog();
+
+  @override
+  State<_MockConnectDialog> createState() => _MockConnectDialogState();
+}
+
+class _MockConnectDialogState extends State<_MockConnectDialog> {
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_password.text.isNotEmpty) Navigator.pop(context, _password.text);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Connect website Mock'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Enter the existing Mock password for the email on your NOUN Update account.'),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _password,
+          obscureText: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _submit(),
+          decoration: const InputDecoration(labelText: 'Website Mock password'),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _submit, child: const Text('Connect')),
+    ],
+  );
 }
 
 class _MockLabel extends StatelessWidget {
@@ -542,7 +754,7 @@ class _MockHistory extends StatelessWidget {
               return const Center(child: CircularProgressIndicator());
             final rows = records(snap.data!['items']);
             if (rows.isEmpty)
-              return const Center(child: Text('No mobile mock attempts yet.'));
+              return const Center(child: Text('No completed Mock attempts yet.'));
             return ListView.builder(
                 padding: const EdgeInsets.all(14),
                 itemCount: rows.length,
@@ -558,12 +770,15 @@ class _MockHistory extends StatelessWidget {
                         if (finished != null)
                           MaterialLocalizations.of(context)
                               .formatMediumDate(finished),
-                        '${row['mode']}'
+                        row['source'] == 'website' ? 'Website · ${row['mode']}' : '${row['mode']}'
                       ].join(' · '),
                       onTap: () async {
                         try {
-                          await onOpen(unpack(
-                              await api.getJson('/mock/attempt/${row['id']}')));
+                          final id = '${row['id']}';
+                          final path = id.startsWith('site-')
+                              ? '/mock/website-attempt/${id.substring(5)}'
+                              : '/mock/attempt/$id';
+                          await onOpen(unpack(await api.getJson(path)));
                         } catch (e) {
                           if (context.mounted) nuMessage(context, e);
                         }
@@ -906,7 +1121,7 @@ class _MockQuestionsState extends State<MockQuestions> {
                                               : scheme.onSurfaceVariant),
                                       const SizedBox(width: 9),
                                       Expanded(
-                                          child: Text(
+                          child: Text(
                                               '${String.fromCharCode(65 + i)}. ${options[i]}',
                                               style: const TextStyle(
                                                   fontSize: 14))),
@@ -1097,6 +1312,17 @@ class MockResult extends StatelessWidget {
                                           ]),
                                     ])))),
                     const SizedBox(height: 10),
+                    if (result['website_saved'] is bool)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          result['website_saved'] == true
+                              ? 'Saved to your website Mock dashboard.'
+                              : 'Saved in the app. Website sync could not finish.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: nuMuted(context)),
+                        ),
+                      ),
                     GlassSurface(
                         padding: const EdgeInsets.all(11),
                         child: Column(children: [

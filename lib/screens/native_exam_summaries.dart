@@ -99,58 +99,32 @@ class _ExamShopState extends State<ExamShop> {
       if (!signedIn && !await signIn()) return;
       if (!mounted) return;
       final session = widget.api.sessionGeneration;
-      final q = quote ??= unpack(await widget.api.postJson(
-        '/exam-summaries/quote',
-        {'file_ids': selected.toList()},
-      ));
-      if (!mounted || session != widget.api.sessionGeneration) return;
-      final id = q['quote_id'];
-      if (id is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
-        throw const ApiException('The order total could not be confirmed.');
-      }
       setState(() => confirming = true);
-      final yes = await showModalBottomSheet<bool>(
+      final approved = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
         showDragHandle: true,
         useSafeArea: true,
         isScrollControlled: true,
-        builder: (context) => SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(15, 0, 15, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GlassHero(
-                      title: 'Review your order',
-                      subtitle: 'Exam Summaries  ·  Central Wallet',
-                      icon: Icons.shopping_bag_outlined,
-                      compact: true),
-                  const SizedBox(height: 10),
-                  for (final item in records(q['items']))
-                    GlassRow(
-                        icon: Icons.picture_as_pdf_rounded,
-                        title: '${item['name']}',
-                        subtitle: naira(item['price_kobo']),
-                        compact: true),
-                  NuTitle(naira(q['total_kobo']),
-                      subtitle:
-                          'Total including ${naira(q['fee_kobo'])} service charge'),
-                  GlassAction(
-                      label: 'Pay from wallet',
-                      icon: Icons.lock_outline,
-                      onPressed: () => Navigator.pop(context, true)),
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel')),
-                ],
-              )),
+        builder: (context) => _ExamWalletReview(
+          load: () async {
+            final data = quote ?? unpack(await widget.api.postJson(
+              '/exam-summaries/quote',
+              {'file_ids': selected.toList()},
+            ));
+            final id = data['quote_id'];
+            if (id is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+              throw const ApiException('The order total could not be confirmed.');
+            }
+            return data;
+          },
         ),
       );
       if (mounted) setState(() => confirming = false);
-      if (yes != true || !mounted || session != widget.api.sessionGeneration)
+      if (approved == null || !mounted || session != widget.api.sessionGeneration) {
         return;
+      }
+      final id = approved['quote_id'] as String;
+      quote = approved;
       final order = unpack(await widget.api.postJson(
           '/exam-summaries/purchase', {'quote_id': id},
           idempotencyKey: 'app-$id'));
@@ -161,7 +135,8 @@ class _ExamShopState extends State<ExamShop> {
       });
       await pushNu(context, OrderPage(api: widget.api, id: '${order['id']}'));
     } catch (e) {
-      if (mounted)
+      if (mounted) {
+        nuMessage(context, e is ApiException ? e.message : 'Check My Exam Summaries before retrying the payment.');
         setState(() {
           paymentError = e;
           if (e is ApiException &&
@@ -169,12 +144,15 @@ class _ExamShopState extends State<ExamShop> {
                 'QUOTE_EXPIRED',
                 'PRICE_CHANGED',
                 'FILE_UNAVAILABLE',
+                'SUMMARY_MASTER_REFERENCE',
+                'SUMMARY_MASTER_MISSING',
                 'ALREADY_OWNED',
                 'LOGIN_REQUIRED'
               ].contains(e.code)) {
             quote = null;
           }
         });
+      }
     } finally {
       if (mounted)
         setState(() {
@@ -331,6 +309,83 @@ class _ExamShopState extends State<ExamShop> {
               )),
         ]),
       );
+}
+
+class _ExamWalletReview extends StatefulWidget {
+  const _ExamWalletReview({required this.load});
+
+  final Future<Map<String, dynamic>> Function() load;
+
+  @override
+  State<_ExamWalletReview> createState() => _ExamWalletReviewState();
+}
+
+class _ExamWalletReviewState extends State<_ExamWalletReview> {
+  late Future<Map<String, dynamic>> _quote = widget.load();
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(15, 0, 15, 14),
+        child: FutureBuilder<Map<String, dynamic>>(
+          future: _quote,
+          builder: (context, snapshot) {
+            final quote = snapshot.data;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const GlassHero(
+                  title: 'Review your order',
+                  subtitle: 'Exam Summaries  ·  Central Wallet',
+                  icon: Icons.shopping_bag_outlined,
+                  compact: true,
+                ),
+                const SizedBox(height: 10),
+                if (snapshot.hasError)
+                  StudyError(
+                    feature: 'Exam Summary checkout',
+                    error: snapshot.error!,
+                    retry: () => setState(() => _quote = widget.load()),
+                  )
+                else if (snapshot.connectionState != ConnectionState.done || quote == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      children: [
+                        LinearProgressIndicator(),
+                        SizedBox(height: 10),
+                        Text('Checking the PDFs and wallet total…'),
+                      ],
+                    ),
+                  )
+                else ...[
+                  for (final item in records(quote['items']))
+                    GlassRow(
+                      icon: Icons.picture_as_pdf_rounded,
+                      title: '${item['name']}',
+                      subtitle: naira(item['price_kobo']),
+                      compact: true,
+                    ),
+                  NuTitle(naira(quote['total_kobo']),
+                    subtitle: 'Total including ${naira(quote['fee_kobo'])} service charge'),
+                  GlassAction(
+                    label: 'Pay from wallet',
+                    icon: Icons.lock_outline,
+                    onPressed: () => Navigator.pop(context, quote),
+                  ),
+                ],
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
 }
 
 class OrdersPage extends StatelessWidget {

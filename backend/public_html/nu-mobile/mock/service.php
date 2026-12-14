@@ -2,21 +2,20 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/grade.php';
-
-final class NuMockFailure extends RuntimeException
-{
-    public function __construct(public readonly int $status, public readonly string $reason, string $message)
-    { parent::__construct($message); }
-}
+require_once __DIR__.'/website-account.php';
+require_once __DIR__.'/website-history.php';
 
 final class NuMobileMock
 {
     private readonly PDO $attempts;
+    private readonly NuMockWebsiteHistory $websiteHistory;
 
     public function __construct(private readonly PDO $mock, private readonly int $account,
-        private readonly ?string $verifiedEmail, ?PDO $attempts = null)
+        private readonly ?string $verifiedEmail, ?PDO $attempts = null,
+        private readonly ?NuMockWebsiteAccount $websiteAccount = null)
     {
         $this->attempts = $attempts ?? $mock;
+        $this->websiteHistory = new NuMockWebsiteHistory($mock);
     }
 
     public static function questionBank(array $config): ?PDO
@@ -69,23 +68,48 @@ final class NuMobileMock
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private function access(): array
+    private function websiteUser(): ?int
     {
-        if ($this->verifiedEmail === null) return ['verify_email', []];
+        if ($this->websiteAccount!==null) return $this->websiteAccount->identity();
+        if ($this->verifiedEmail===null) return null;
+        $rows=$this->rows('SELECT id FROM mock_users WHERE LOWER(TRIM(email))=LOWER(?) LIMIT 2',[$this->verifiedEmail]);
+        return count($rows)===1 ? (int)$rows[0]['id'] : null;
+    }
+
+    private function semester(): string
+    {
+        return trim((string)($this->rows("SELECT setting_value FROM settings WHERE setting_key='current_semester' LIMIT 1")[0]['setting_value']??''));
+    }
+
+    private function registration(): array
+    {
+        $result=['state'=>'activation_unavailable','id'=>null,'semester'=>'','active'=>false,'courses'=>[]];
         try {
-            $semester = trim((string)($this->rows("SELECT setting_value FROM settings WHERE setting_key='current_semester' LIMIT 1")[0]['setting_value'] ?? ''));
-            if ($semester === '') return ['activation_unavailable', []];
-            // Match exactly one legacy account, tolerating spacing in the old email field.
-            $rows = $this->rows('SELECT id FROM mock_users WHERE LOWER(TRIM(email))=LOWER(?) LIMIT 2', [$this->verifiedEmail]);
-            if (count($rows) !== 1) return ['match_mock_account', []];
-            $active = $this->rows('SELECT usc.course_id FROM user_semester_courses usc JOIN mock_users u ON u.id=usc.user_id
-                WHERE u.id=? AND usc.semester_id=? AND u.is_premium=1 AND u.activated_semester=?',
-                [(int)$rows[0]['id'], $semester, $semester]);
-            return ['activation_required', array_fill_keys(array_map(static fn($v)=>(int)$v['course_id'],$active),true)];
+            $id=$this->websiteUser();
+            if ($id===null) {
+                $result['state']=$this->websiteAccount!==null ? 'connect_mock_account'
+                    : ($this->verifiedEmail===null ? 'verify_email' : 'match_mock_account');
+                $result['semester']=$this->semester();
+                return $result;
+            }
+            $semester=$this->semester();
+            if ($semester==='') return $result;
+            $user=$this->rows('SELECT is_premium,activated_semester FROM mock_users WHERE id=?',[$id])[0]??[];
+            $active=(int)($user['is_premium']??0)===1 && trim((string)($user['activated_semester']??''))===$semester;
+            $courses=$this->rows('SELECT DISTINCT c.id,c.name,c.title,c.units FROM user_semester_courses usc
+                JOIN courses c ON c.id=usc.course_id WHERE usc.user_id=? AND usc.semester_id=? ORDER BY c.name',[$id,$semester]);
+            return ['state'=>$active ? (count($courses)<NU_MOCK_SEMESTER_COURSE_LIMIT ? 'register_course' : 'course_limit') : 'activation_required',
+                'id'=>$id,'semester'=>$semester,'active'=>$active,'courses'=>$courses];
         } catch (PDOException $error) {
             error_log('[CENTRAL MOBILE API] Mock activation SQLSTATE '.$error->getCode().' driver '.(int)($error->errorInfo[1]??0));
-            return ['activation_unavailable', []];
+            return $result;
         }
+    }
+
+    private function access(): array
+    {
+        $action=$this->registration();
+        return [$action['state'],$action['active'] ? array_fill_keys(array_map('intval',array_column($action['courses'],'id')),true) : []];
     }
 
     private static function activationFailure(string $reason): NuMockFailure
@@ -93,13 +117,44 @@ final class NuMobileMock
         return match ($reason) {
             'verify_email' => new NuMockFailure(403, 'MOCK_ACCESS', 'Verify your NOUN Update account email to use your Mock e-Exam activation.'),
             'match_mock_account' => new NuMockFailure(403, 'MOCK_ACCESS', 'Use the same verified email on NOUN Update and your Mock e-Exam account.'),
+            'connect_mock_account' => new NuMockFailure(403,'MOCK_LINK_REQUIRED','Connect your existing website Mock account.'),
+            'register_course' => new NuMockFailure(409,'MOCK_REGISTER_COURSE','Register this course using one of your semester slots.'),
+            'course_limit' => new NuMockFailure(409,'MOCK_COURSE_LIMIT','You have already registered 13 courses for this semester.'),
             'activation_unavailable' => new NuMockFailure(503, 'MOCK_ACTIVATION_SETUP', 'Mock e-Exam activation is temporarily unavailable. Try again shortly.'),
             default => new NuMockFailure(403, 'MOCK_ACCESS', 'This course needs an active Mock e-Exam course activation for the current semester.'),
         };
     }
 
     private static function free(array $course): bool
-    { return (bool)preg_match('/^(?:NOUN-)?GST[0-9]/i', trim((string)$course['name'])); }
+    { return nu_mobile_mock_free_course((string)$course['name']); }
+
+    private static function course(array $course,string $access): array
+    {
+        return ['id'=>(int)$course['id'],'code'=>trim((string)$course['name']),'title'=>self::plain($course['title']),
+            'units'=>(int)$course['units'],'available'=>in_array($access,['free','activated'],true),'access'=>$access];
+    }
+
+    public function dashboard(): array
+    {
+        $registration=$this->registration();
+        $cards=array_map(static fn(array $course):array=>self::course($course,
+            $registration['active'] ? 'activated' : $registration['state']),$registration['courses']);
+        $payment=['price_kobo'=>150000,'wallet_enabled'=>false,'balance_kobo'=>null];
+        if (!$registration['active'] && $this->websiteAccount!==null) $payment=$this->websiteAccount->paymentOptions();
+        return ['linked'=>$registration['id']!==null,'active'=>$registration['active'],'state'=>$registration['state'],
+            'semester'=>$registration['semester'],'courses'=>$cards,'slots_used'=>count($cards),'slot_limit'=>NU_MOCK_SEMESTER_COURSE_LIMIT,
+            'website_results'=>$this->websiteHistory->syncReady(),'payment'=>$payment];
+    }
+
+    public function register(mixed $courseId,mixed $semester): array
+    {
+        if (!is_int($courseId) || $courseId<1 || !is_string($semester) || $semester==='') {
+            throw new NuMockFailure(422,'MOCK_REGISTER_COURSE','Choose a course from the current semester catalogue.');
+        }
+        $id=$this->websiteUser();
+        if ($id===null) throw self::activationFailure('connect_mock_account');
+        return nu_mobile_mock_register_course($this->mock,$id,$courseId,$semester);
+    }
 
     /** Public DTO has only course metadata and access belonging to this account. */
     public function courses(string $query): array
@@ -113,8 +168,7 @@ final class NuMobileMock
         return array_map(static function(array $course) use ($locked, $access) {
             $id = (int)$course['id'];
             $grant = self::free($course) ? 'free' : (isset($access[$id]) ? 'activated' : $locked);
-            return ['id'=>$id, 'code'=>trim((string)$course['name']), 'title'=>self::plain($course['title']),
-                'units'=>(int)$course['units'], 'available'=>in_array($grant,['free','activated'],true), 'access'=>$grant];
+            return self::course($course,$grant);
         }, $source);
     }
 
@@ -175,7 +229,6 @@ final class NuMobileMock
             $row['question_type'] = nuQuizQuestionType($row);
             $row['options'] = $row['question_type'] === 'mcq' ? nuQuizOptions($row) : null;
             if (!nuQuizGradeQuestion($row,null)['counted'] || trim((string)$row['question_text']) === '') continue;
-            unset($row['id']);
             $questions[] = $row;
             if (count($questions) === $limit) break;
         }
@@ -204,14 +257,89 @@ final class NuMobileMock
         return $this->view($this->find($id));
     }
 
-    public function history(): array
+    public function history(int $limit=50): array
     {
+        $limit=max(1,min($limit,100));
         $rows = $this->attemptRows('SELECT id,course_code,course_title,mode,started_at,finished_at,score,question_count FROM nu_mobile_mock_runs
-            WHERE account_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 50', [$this->account]);
-        return array_map(static fn($row)=>[
+            WHERE account_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT '.$limit, [$this->account]);
+        $history=array_map(static fn($row)=>[
             'id'=>$row['id'],'course_code'=>$row['course_code'],'course_title'=>$row['course_title'],'mode'=>$row['mode'],
             'finished_at'=>gmdate('c',(int)$row['finished_at']),'score'=>(int)$row['score'],'total'=>(int)$row['question_count'],
+            'time_seconds'=>max(0,(int)$row['finished_at']-(int)$row['started_at']),'source'=>'app',
         ],$rows);
+        if (($id=$this->websiteUser())===null) return $history;
+        try {
+            $native=array_fill_keys(array_column($history,'id'),true);
+            foreach ($this->websiteHistory->recent($id,$limit) as $row) {
+                if ($row['native_id']!==null && isset($native[$row['native_id']])) continue;
+                unset($row['native_id']);
+                $history[]=$row;
+            }
+        } catch (PDOException $error) {
+            error_log('[MOBILE MOCK] Website history unavailable: '.$error->getCode());
+        }
+        usort($history,static fn(array $a,array $b):int=>strcmp($b['finished_at'],$a['finished_at']));
+        return array_slice($history,0,$limit);
+    }
+
+    public function websiteResult(int $attemptId): array
+    {
+        $id=$this->websiteUser();
+        if ($id===null) throw new NuMockFailure(404,'MOCK_ATTEMPT','Attempt not found.');
+        return $this->websiteHistory->result($id,$attemptId);
+    }
+
+    public function leaderboard(string $root,?int $courseId): array
+    {
+        if ($this->websiteUser()===null) throw self::activationFailure('connect_mock_account');
+        return $this->websiteHistory->leaderboard($root,$courseId);
+    }
+
+    public function analytics(): array
+    {
+        $history=$this->history(100);
+        $courses=[];
+        $trend=[];
+        $recent=[];
+        $sum=0.0;
+        $best=null;
+        $seconds=0;
+        $questions=0;
+        foreach ($history as $i=>$attempt) {
+            $total=(int)$attempt['total'];
+            if ($total<1) continue;
+            $percentage=round(max(0,min(100,$attempt['score']*100/$total)),1);
+            $code=(string)$attempt['course_code'];
+            $sum+=$percentage;
+            $best=max($best??0,$percentage);
+            $seconds+=$attempt['time_seconds'];
+            $questions+=$total;
+            $course=$courses[$code]??['course_code'=>$code,'course_title'=>$attempt['course_title'],'attempts'=>0,'sum'=>0.0,
+                'best_percentage'=>0,'total_time_seconds'=>0,'question_count'=>0,'last_attempt_at'=>$attempt['finished_at']];
+            $course['attempts']++;
+            $course['sum']+=$percentage;
+            $course['best_percentage']=max($course['best_percentage'],$percentage);
+            $course['total_time_seconds']+=$attempt['time_seconds'];
+            $course['question_count']+=$total;
+            $courses[$code]=$course;
+            $point=$attempt+['percentage'=>$percentage,'question_count'=>$total,'attempted_at'=>$attempt['finished_at']];
+            if ($i<12) $recent[]=$point;
+            if ($i<20) $trend[]=['course_code'=>$code,'percentage'=>$percentage,'attempted_at'=>$attempt['finished_at']];
+        }
+        $count=array_sum(array_column($courses,'attempts'));
+        $courses=array_values(array_map(static function(array $course):array {
+            $course['average_percentage']=round($course['sum']/$course['attempts'],1);
+            $course['average_time_seconds']=(int)round($course['total_time_seconds']/$course['attempts']);
+            $course['seconds_per_question']=round($course['total_time_seconds']/$course['question_count'],1);
+            unset($course['sum'],$course['question_count']);
+            return $course;
+        },$courses));
+        usort($courses,static fn(array $a,array $b):int=>$a['average_percentage']<=>$b['average_percentage']);
+        return ['source'=>'mock','source_available'=>true,'account_linked'=>$this->websiteUser()!==null,'has_data'=>$count>0,
+            'summary'=>['attempts'=>$count,'courses'=>count($courses),'average_percentage'=>$count?round($sum/$count,1):null,
+                'best_percentage'=>$best,'total_time_seconds'=>$seconds,'average_time_seconds'=>$count?(int)round($seconds/$count):0,
+                'seconds_per_question'=>$questions?round($seconds/$questions,1):null],
+            'courses'=>$courses,'trend'=>array_reverse($trend),'recent'=>$recent,'generated_at'=>gmdate('c')];
     }
 
     private function find(string $id, bool $lock = false): array
@@ -291,9 +419,18 @@ final class NuMobileMock
             if ($e instanceof PDOException) throw self::storageFailure($e, $action, isset($row) ? (int)$row['course_id'] : null);
             throw $e;
         }
-        return $action==='save'&&$row['finished_at']===null
-            ? ['status'=>'active','id'=>$row['id'],'server_now'=>time()]
-            : $this->view($row);
+        if ($action==='save'&&$row['finished_at']===null) return ['status'=>'active','id'=>$row['id'],'server_now'=>time()];
+        $result=$this->view($row);
+        if ($row['finished_at']!==null && $row['mode']==='timed') {
+            try {
+                $id=$this->websiteUser();
+                if ($id!==null) $result['website_saved']=$this->websiteHistory->publish($id,$row);
+            } catch (Throwable $error) {
+                error_log('[MOBILE MOCK] Website result sync failed: '.get_class($error).' '.$error->getCode());
+                $result['website_saved']=false;
+            }
+        }
+        return $result;
     }
 
     private static function plain(mixed $value): string

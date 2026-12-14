@@ -91,7 +91,7 @@ jobs:
           cp assets/data/information.json backend/public_html/nu-mobile/information.default.json
           cd backend
           mkdir -p public_html/nu-mobile/migrations
-          cp sql/mock-native.sql sql/pop-mobile-grading.sql public_html/nu-mobile/migrations/
+          cp sql/mock-native.sql sql/mock-website-sync.sql sql/pop-mobile-grading.sql public_html/nu-mobile/migrations/
           power_space_admin_files=(
             INSTALL-MOBILE-POWER-SPACE.md
             templates/power-space-mobile-admin-menu.html
@@ -101,9 +101,9 @@ jobs:
             public_html/nu-mobile/mobile-admin.local.example.php
             public_html/power-space/mobile-app-management.php
           )
-          zip -q -r ../NOUN-Update-0.10.20-Website-API.zip INSTALL-MOBILE-0.10.20.md INSTALL-EXAM-SUMMARY-REPAIR.md INSTALL-MOBILE-0.10.19.md INSTALL-MOBILE-0.10.18.md INSTALL-MOBILE-0.10.17.md INSTALL-MOBILE-0.10.16.md INSTALL-MOBILE-0.10.15.md INSTALL-MOBILE-0.10.13.md INSTALL-MOBILE-0.10.12.md INSTALL-MOBILE-0.10.11.md INSTALL-MOBILE-0.10.10.md INSTALL-MOBILE-0.10.9.md INSTALL-MOBILE-0.10.8.md INSTALL-MOBILE-0.10.4.md INSTALL-MOBILE-0.10.2.md INSTALL-MOBILE-POWER-SPACE.md public_html/api/v1 public_html/api/central public_html/api/premium-tma/mobile.php public_html/nu-mobile public_html/admin/mobile public_html/power-space/mobile-app-management.php public_html/power-space/mobile-study-setup.php public_html/power-space/mobile-exam-summary-files.php sql templates tools
-          zip -q -r ../NOUN-Update-0.10.20-cPanel-Update.zip INSTALL-MOBILE-0.10.20.md INSTALL-EXAM-SUMMARY-REPAIR.md INSTALL-MOBILE-0.10.19.md sql/study-commerce.sql sql/mobile-editorial.sql sql/mock-native.sql sql/pop-mobile-grading.sql sql/academic-classification.sql sql/mobile-paper-access.sql sql/mobile-wallet-funding.sql public_html/api/central/index.php public_html/nu-mobile public_html/power-space/mobile-study-setup.php public_html/power-space/mobile-exam-summary-files.php tools/study-preflight.php "${power_space_admin_files[@]}"
-          zip -q ../NOUN-Update-Exam-Summary-Checkout-cPanel.zip INSTALL-EXAM-SUMMARY-REPAIR.md public_html/api/central/index.php public_html/nu-mobile/study-commerce/{exam-catalogue,exams,summary-reader,website-orders}.php public_html/power-space/mobile-study-setup.php public_html/power-space/mobile-exam-summary-files.php
+          zip -q -r ../NOUN-Update-0.10.21-Website-API.zip INSTALL-MOBILE-0.10.21.md INSTALL-EXAM-SUMMARY-REPAIR.md INSTALL-MOBILE-0.10.20.md INSTALL-MOBILE-0.10.19.md INSTALL-MOBILE-0.10.18.md INSTALL-MOBILE-0.10.17.md INSTALL-MOBILE-0.10.16.md INSTALL-MOBILE-0.10.15.md INSTALL-MOBILE-0.10.13.md INSTALL-MOBILE-0.10.12.md INSTALL-MOBILE-0.10.11.md INSTALL-MOBILE-0.10.10.md INSTALL-MOBILE-0.10.9.md INSTALL-MOBILE-0.10.8.md INSTALL-MOBILE-0.10.4.md INSTALL-MOBILE-0.10.2.md INSTALL-MOBILE-POWER-SPACE.md public_html/activate_course_process.php public_html/api/mock/wallet-purchase.php public_html/api/v1 public_html/api/central public_html/api/premium-tma/mobile.php public_html/nu-mobile public_html/admin/mobile public_html/power-space/mobile-app-management.php public_html/power-space/mobile-study-setup.php public_html/power-space/mobile-exam-summary-files.php sql templates tools
+          zip -q -r ../NOUN-Update-0.10.21-cPanel-Update.zip INSTALL-MOBILE-0.10.21.md INSTALL-EXAM-SUMMARY-REPAIR.md INSTALL-MOBILE-0.10.20.md sql/study-commerce.sql sql/mobile-editorial.sql sql/mock-native.sql sql/mock-website-sync.sql sql/pop-mobile-grading.sql sql/academic-classification.sql sql/mobile-paper-access.sql sql/mobile-wallet-funding.sql public_html/activate_course_process.php public_html/api/mock/wallet-purchase.php public_html/api/central/index.php public_html/nu-mobile public_html/power-space/mobile-study-setup.php public_html/power-space/mobile-exam-summary-files.php tools/study-preflight.php "${power_space_admin_files[@]}"
+          zip -q ../NOUN-Update-0.10.21-Mock-Summary-cPanel.zip INSTALL-MOBILE-0.10.21.md public_html/activate_course_process.php public_html/api/mock/wallet-purchase.php public_html/api/central/index.php public_html/nu-mobile/mock/{course-registration,website-account,website-history,service}.php public_html/nu-mobile/{paper-reader.php,render-paper.py,study-setup.php} public_html/nu-mobile/migrations/mock-website-sync.sql public_html/nu-mobile/study-commerce/{exam-catalogue,exams,summary-reader,website-orders}.php public_html/power-space/mobile-{study-setup,exam-summary-files}.php
           zip -q ../NOUN-Update-Mobile-Power-Space-Admin.zip "${power_space_admin_files[@]}"
 
       - name: Upload website API package
@@ -111,9 +111,9 @@ jobs:
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.20-Website-API.zip
-            NOUN-Update-0.10.20-cPanel-Update.zip
-            NOUN-Update-Exam-Summary-Checkout-cPanel.zip
+            NOUN-Update-0.10.21-Website-API.zip
+            NOUN-Update-0.10.21-cPanel-Update.zip
+            NOUN-Update-0.10.21-Mock-Summary-cPanel.zip
             NOUN-Update-Mobile-Power-Space-Admin.zip
           if-no-files-found: error
           retention-days: 14

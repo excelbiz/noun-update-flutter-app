@@ -22,6 +22,12 @@ final class NuMobileStudySetup
                 'nu_mobile_pop_preparation_limits' => 'account_id,window_hour,requests',
             ],
         ],
+        'mock_sync' => [
+            'file' => 'mock-website-sync.sql',
+            'tables' => [
+                'nu_mobile_mock_site_attempts'=>'run_id,website_attempt_id,mock_user_id,question_count',
+            ],
+        ],
     ];
 
     public function __construct(private readonly string $root, private readonly PDO $accounts, private readonly array $config) {}
@@ -59,6 +65,12 @@ final class NuMobileStudySetup
     private function connection(string $feature): PDO|mysqli
     {
         if ($feature==='mock') return $this->mockConnection();
+        if ($feature==='mock_sync') {
+            $bank=NuMobileMock::questionBank($this->config);
+            if (!$bank) throw new NuFailure(503,'MOCK_BANK_SETUP','Check the mobile Mock question-bank connection.');
+            self::query($bank,'SELECT id,user_id,course_id,attempted_questions,score,time_taken,attempt_date FROM attempts LIMIT 0');
+            return $bank;
+        }
         if ($feature==='pop') {
             $db=NuWebsitePopBank::connect($this->root)->connection();
             self::query($db,'SELECT course_code,title,units FROM extracted_texts LIMIT 0');

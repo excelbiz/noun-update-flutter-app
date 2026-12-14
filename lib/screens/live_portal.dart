@@ -3,6 +3,7 @@ import '../widgets/glass_dock.dart';
 import '../widgets/academic_dashboard.dart';
 import '../widgets/news_banner_ad.dart';
 import '../widgets/status_updates.dart';
+import '../widgets/whatsapp_support.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -397,7 +398,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.result=>ResultCheck(updates:_published,onRead:_openStory,
     onCgpa:()=>pushNu(context,const NativeCgpa())),
 
-   StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy),
+   StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy,onWallet:_openWallet),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses,
      onSignIn:() async => await _signInForStudy() ? workspace.scope : null),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount),
@@ -791,7 +792,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    if(pendingReference!=null)NuPanel(child:Column(children:[const Text('A payment is awaiting confirmation.'),SelectableText(pendingReference!,style:const TextStyle(fontSize:11)),TextButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Recheck payment'))])),
    NuTitle('My account'),NuPanel(padding:0,child:Column(children:[ListTile(leading:Icon(Icons.description_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('My Exam Summaries'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,OrdersPage(api:api))),ListTile(leading:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary),title:const Text('Profile details'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount())),if(PremiumService.instance.isPremium)ListTile(leading:Icon(Icons.auto_awesome_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('Profile style'),subtitle:const Text('Premium frame and profile appearance'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,ProfileCosmeticsPage(api:api,name:'${profile!['name']}')).then((_)=>setState((){})))])),
    OutlinedButton(onPressed:busy?null:()=>_run(_glassSignOut),child:const Text('Sign out')),
-  ],const NuTitle('Library & membership'),NuPanel(padding:0,child:Column(children:[_row('Saved items','Your reading list',Icons.bookmark_border,_saved),_row('Downloads','Manage offline resources',Icons.download_outlined,()=>pushNu(context,NativeDownloads(api:api))),_row('Premium','Membership and benefits',Icons.workspace_premium_outlined,()=>pushNu(context,PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount)))])),if(profile!=null)NuPanel(padding:0,child:_row('Birthday','Let NOUN Update celebrate with you',Icons.cake_outlined,()=>pushNu(context,BirthdaySettings(api:api)).then((_){if(mounted)setState((){});}))),NuPanel(padding:0,child:_row('Saved Motivation','Your favourite quotes',Icons.favorite_border,()=>pushNu(context,SavedMotivation(api:api)))),const NuTitle('Preferences'),NuPanel(padding:0,child:ListTile(leading:const Icon(Icons.tune_rounded),title:const Text('Appearance & settings'),subtitle:const Text('Reading font, display mode and connection'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,AppearanceSettings(api:api)))),NuPanel(padding:0,child:Column(children:[_row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),_row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Website passwords and payment keys are never stored in the app. Sign out from Profile to end your session.'))))))])),const NuTitle('Help & support'),const NuPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
+  ],const NuTitle('Library & membership'),NuPanel(padding:0,child:Column(children:[_row('Saved items','Your reading list',Icons.bookmark_border,_saved),_row('Downloads','Manage offline resources',Icons.download_outlined,()=>pushNu(context,NativeDownloads(api:api))),_row('Premium','Membership and benefits',Icons.workspace_premium_outlined,()=>pushNu(context,PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount)))])),if(profile!=null)NuPanel(padding:0,child:_row('Birthday','Let NOUN Update celebrate with you',Icons.cake_outlined,()=>pushNu(context,BirthdaySettings(api:api)).then((_){if(mounted)setState((){});}))),NuPanel(padding:0,child:_row('Saved Motivation','Your favourite quotes',Icons.favorite_border,()=>pushNu(context,SavedMotivation(api:api)))),const NuTitle('Preferences'),NuPanel(padding:0,child:ListTile(leading:const Icon(Icons.tune_rounded),title:const Text('Appearance & settings'),subtitle:const Text('Reading font, display mode and connection'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,AppearanceSettings(api:api)))),NuPanel(padding:0,child:Column(children:[_row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),_row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Website passwords and payment keys are never stored in the app. Sign out from Profile to end your session.'))))))])),const NuTitle('Help & support'),const WhatsAppSupport(),const NuPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
   if(_glass)NuPanel(padding:0,child:Column(children:[
    _row('About NOUN Update','Who we are',Icons.info_outline,()=>_service({'id':'about','label':'About NOUN Update'})),
    _row('Privacy Policy','How your data is handled',Icons.privacy_tip_outlined,()=>_service({'id':'privacy-policy','label':'Privacy Policy'})),
@@ -845,6 +846,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    GlassRow(icon:Icons.favorite_border,title:'Saved Motivation',compact:true,onTap:()=>pushNu(context,SavedMotivation(api:api))),
    GlassRow(icon:Icons.support_agent_rounded,title:'Help & Support',compact:true,
     onTap:()=>_service({'id':'support','label':'Help & Support'})),
+   const WhatsAppSupport(),
    for(final item in [('about','About NOUN Update',Icons.info_outline),('privacy-policy','Privacy Policy',Icons.privacy_tip_outlined),('terms-of-use','Terms of Use',Icons.gavel_outlined)])
     GlassRow(icon:item.$3,title:item.$2,compact:true,onTap:()=>_service({'id':item.$1,'label':item.$2})),
    if(student!=null)FilledButton.icon(
@@ -882,7 +884,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     _row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Sign out from Profile to end your session.')))))),
    ])),
    if(profile!=null)...[const SizedBox(height:16),OutlinedButton(onPressed:busy?null:()=>_run(_glassSignOut),child:const Text('Sign out'))],
-   const EditorialHeading('Help & support'),const EditorialPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
+   const EditorialHeading('Help & support'),const WhatsAppSupport(),const EditorialPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
   ]);
  }
  void _walletHistory()=>pushNu(context,NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(16),children:[BoldTransactions(rows:records(wallet?['transactions']),onAll:()=>Navigator.pop(context))])));
@@ -944,6 +946,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final premium=SkinTokens.of(context).skin.isPremium;
   final appBar=_glass?(tab==0?AppBar(
    toolbarHeight:46,titleSpacing:0,automaticallyImplyLeading:false,
+   actions:const [WhatsAppSupport(iconOnly:true)],
    title:ListenableBuilder(listenable:_walletUpdates,builder:(context,_)=>DashboardHeader(
     wallet:wallet==null?'Wallet':_balanceVisible?editorialMoney(wallet!['balance_kobo']):'••••',
     onMenu:()=>_scaffoldKey.currentState?.openDrawer(),onWallet:_openWallet,

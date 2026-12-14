@@ -238,7 +238,14 @@ try {
         if ($route==='/wallet/fund') response(['data'=>$funding->initialize($account,$body,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
         response(['data'=>$funding->status($fundingReference[1])]);
     }
-    if (str_starts_with($route, '/mock/')) {
+    $premiumMockAnalytics=$method==='GET'&&$route==='/premium/analytics/mock';
+    if (str_starts_with($route, '/mock/') || $premiumMockAnalytics) {
+        if ($premiumMockAnalytics) {
+            $entitlement=$companion->entitlement($accountId);
+            if (empty($entitlement['active']) || empty($entitlement['features']['mock_analytics'])) {
+                failure(403,'PREMIUM_FEATURE_REQUIRED','Active NOUN Update Premium is required for this analytics view. Your exam practice remains available without this analytics layer.');
+            }
+        }
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/companion/analytics.php';
         require_once $root.'/nu-mobile/mock/service.php';
@@ -256,12 +263,33 @@ try {
             error_log('[CENTRAL MOBILE API] Mock attempt connection failed: '.get_class($e).' '.$e->getCode());
             failure(503,'MOCK_STORAGE_SETUP','Mock e-Exam could not open saved attempts. Try again shortly.');
         }
-        $mock = new NuMobileMock($mockDb, $accountId, $verified, $attempts);
+        $walletUser=centralLinkedWalletUser($pdo,$accountId);
+        $website=new NuMockWebsiteAccount($pdo,$mockDb,$account,$walletUser,$verified,$root);
+        $mock = new NuMobileMock($mockDb,$accountId,$verified,$attempts,$website);
         try {
             if ($method==='GET' && $route==='/mock/status') response(['data'=>$mock->status()]);
             if ($method==='GET' && $route==='/mock/courses') response(['data'=>['items'=>$mock->courses((string)($_GET['q']??''))]]);
             if ($method==='GET' && $route==='/mock/active') response(['data'=>['attempt'=>$mock->active()]]);
             if ($method==='GET' && $route==='/mock/history') response(['data'=>['items'=>$mock->history()]]);
+            if ($method==='GET' && $route==='/mock/dashboard') response(['data'=>$mock->dashboard()]);
+            if ($method==='GET' && ($route==='/mock/analytics'||$premiumMockAnalytics)) response(['data'=>$mock->analytics()]);
+            if ($method==='GET' && $route==='/mock/leaderboard') {
+                $course=isset($_GET['course_id'])?filter_var($_GET['course_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):null;
+                if ($course===false) failure(422,'MOCK_COURSE','Choose an existing Mock course.');
+                response(['data'=>['items'=>$mock->leaderboard($root,$course)]]);
+            }
+            if ($method==='GET' && preg_match('#^/mock/website-attempt/([1-9][0-9]{0,17})$#D',$route,$matchAttempt)) {
+                response(['data'=>$mock->websiteResult((int)$matchAttempt[1])]);
+            }
+            if ($method==='POST' && $route==='/mock/connect') {
+                require_once $root.'/includes/central-wallet-bootstrap.php';
+                require_once $root.'/nu-mobile/study-commerce/wallet.php';
+                (new NuStudyWallet(nu_cwallet_pdo(),$accountId,$walletUser))->rate('mock-account-link',6);
+                $website->connect($body['password']??null);
+                response(['data'=>$mock->dashboard()]);
+            }
+            if ($method==='POST' && $route==='/mock/activate') response(['data'=>$website->activate($body['semester']??null,$body['price_kobo']??null)]);
+            if ($method==='POST' && $route==='/mock/register-course') response(['data'=>$mock->register($body['course_id']??null,$body['semester']??null)]);
             if ($method==='POST' && $route==='/mock/start') {
                 if (!is_int($body['course_id']??null)||!is_string($body['mode']??null)) {
                     failure(422,'MOCK_START','Choose a course and practice mode.');
@@ -470,24 +498,18 @@ try {
             $companion->saveQuote($accountId,$body['quote_id'],$body['saved']);
             response(['data'=>['saved'=>$body['saved']]]);
         }
-        if($method==='GET' && ($route==='/premium/analytics/mock' || $route==='/premium/analytics/pop')) {
+        if($method==='GET' && $route==='/premium/analytics/pop') {
             $entitlement=$companion->entitlement($accountId);
-            $feature=$route==='/premium/analytics/mock'?'mock_analytics':'pop_analytics';
-            if(empty($entitlement['active']) || empty($entitlement['features'][$feature])) {
+            if(empty($entitlement['active']) || empty($entitlement['features']['pop_analytics'])) {
                 failure(403,'PREMIUM_FEATURE_REQUIRED','Active NOUN Update Premium is required for this analytics view. Your exam practice remains available without this analytics layer.');
             }
             $email=verifiedAccountEmail($pdo,$accountId);
             if($email===null)failure(409,'ACCOUNT_EMAIL_REQUIRED','Verify your account email before loading analytics.');
             require_once $root.'/nu-mobile/companion/analytics.php';
-            if($feature==='pop_analytics'){
-                require_once $root.'/nu-mobile/pop-practice/cache.php';
-                $analytics=new NuPremiumAnalytics($pdo,null,
-                    static fn(string $email):array=>NuWebsitePopBank::connect($root)->history($email));
-                response(['data'=>$analytics->pop($email)]);
-            }
-            require_once $root.'/nu-mobile/bootstrap.php';
-            $mock=isset($nuConfig['mock_db'])?nu_connect($nuConfig['mock_db']):NuPremiumAnalytics::mockPdoFromEnvironment();
-            response(['data'=>(new NuPremiumAnalytics($pdo,$mock))->mock($email)]);
+            require_once $root.'/nu-mobile/pop-practice/cache.php';
+            $analytics=new NuPremiumAnalytics($pdo,null,
+                static fn(string $email):array=>NuWebsitePopBank::connect($root)->history($email));
+            response(['data'=>$analytics->pop($email)]);
         }
     }
     if ($method==='GET' && $route==='/app/bootstrap') {

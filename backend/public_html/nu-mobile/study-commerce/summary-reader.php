@@ -39,12 +39,20 @@ final class NuSummaryReader
         return str_starts_with($source,self::PREFIX);
     }
 
-    private function master(string $source): string
+    public function catalogueSource(string $path): string
     {
-        $key=substr($source,strlen(self::PREFIX));
-        if (!self::isPrivate($source) || !preg_match('/\A[a-f0-9]{48}\z/',$key)) {
-            throw new NuFailure(404,'FILE_UNAVAILABLE','This protected summary is unavailable.');
+        $canonical=self::reference($path);
+        if ($canonical!==null) return $canonical;
+        $path=trim($path);
+        if (preg_match('~\A/(?:[^\x00-\x1f\x7f/]+/)+([a-f0-9]{48})\.pdf\z~',$path,$match)
+            && realpath(dirname($path))===$this->masterDirectory()) {
+            return self::source($match[1]);
         }
+        return self::source($path);
+    }
+
+    private function masterDirectory(): string
+    {
         $public=realpath($this->config['root']);
         $storage=$this->config['root'].'/includes/summary-private-storage.php';
         if (!is_readable($storage)) throw new NuFailure(503,'SUMMARY_READER_SETUP','The private summary library could not be opened.');
@@ -58,6 +66,16 @@ final class NuSummaryReader
         if (!$public||!$directory||!is_dir($directory)||$directory===$public||str_starts_with($directory,$public.DIRECTORY_SEPARATOR)) {
             throw new NuFailure(503,'SUMMARY_READER_SETUP','The private summary master directory is unavailable.');
         }
+        return $directory;
+    }
+
+    private function master(string $source): string
+    {
+        $key=substr($source,strlen(self::PREFIX));
+        if (!self::isPrivate($source) || !preg_match('/\A[a-f0-9]{48}\z/',$key)) {
+            throw new NuFailure(404,'FILE_UNAVAILABLE','This protected summary is unavailable.');
+        }
+        $directory=$this->masterDirectory();
         $path=realpath($directory.'/'.$key.'.pdf');
         if (!$path||dirname($path)!==$directory||basename($path)!==$key.'.pdf'||!is_file($path)||!is_readable($path)) {
             throw new NuFailure(422,'SUMMARY_MASTER_MISSING','The private master PDF is missing or unreadable.');
@@ -75,13 +93,19 @@ final class NuSummaryReader
         return $this->renderer->page($path,$page,$watermark,self::MAX_PAGES,self::MAX_BYTES);
     }
 
+    public function check(string $source): int
+    {
+        return $this->renderer->checkFirstPage($this->master($source),self::MAX_PAGES,self::MAX_BYTES);
+    }
+
     public function readPurchase(string $saved, array $current, int $account, ?int $page, mixed $expected): array|string
     {
         try {
             return $this->read($saved,$account,$page,$expected);
         } catch (NuFailure $error) {
-            $replacement=self::reference((string)($current['file_path'] ?? ''));
-            if ($error->reason!=='SUMMARY_MASTER_MISSING' || $replacement===null || $replacement===$saved) throw $error;
+            if ($error->reason!=='SUMMARY_MASTER_MISSING' || !self::protectedRecord($current)) throw $error;
+            $replacement=$this->catalogueSource((string)$current['file_path']);
+            if ($replacement===$saved) throw $error;
             return $this->read($replacement,$account,$page,$expected);
         }
     }

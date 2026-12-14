@@ -6,7 +6,8 @@ $pdo=new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4','root','test-only-
     [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
 $pdo->exec('CREATE DATABASE IF NOT EXISTS nu_mobile_mock_test CHARACTER SET utf8mb4');
 $pdo->exec('USE nu_mobile_mock_test');
-foreach(['nu_mobile_mock_runs','courses','questions','mock_users','settings','user_semester_courses'] as $table)$pdo->exec("DROP TABLE IF EXISTS $table");
+foreach(['nu_mobile_mock_runs','nu_mobile_mock_site_attempts','nu_mock_wallet_links','nu_mock_wallet_deliveries',
+    'attempts','courses','questions','mock_users','settings','user_semester_courses'] as $table)$pdo->exec("DROP TABLE IF EXISTS $table");
 $pdo->exec(file_get_contents(__DIR__.'/../sql/mock-native.sql'));
 $pdo->exec("CREATE TABLE courses(id INT PRIMARY KEY,name VARCHAR(64),title VARCHAR(100),units INT)");
 $pdo->exec("CREATE TABLE questions(id INT AUTO_INCREMENT PRIMARY KEY,course_id INT,question_type VARCHAR(20),
@@ -76,5 +77,96 @@ try {
     throw new RuntimeException('Expected a storage error.');
 } catch(NuMockFailure $e) {
     ok($e->reason==='MOCK_STORAGE_SETUP','Missing separate attempt table has a distinct error code');
+}
+
+$pdo->exec("ALTER TABLE courses ADD question_count INT NOT NULL DEFAULT 70");
+$pdo->exec("ALTER TABLE mock_users ADD password VARCHAR(255) NULL");
+$pdo->exec("CREATE TABLE attempts (id INT AUTO_INCREMENT PRIMARY KEY,user_id INT,course_id INT,attempted_questions JSON,
+    score INT,time_taken INT,attempt_date DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
+$pdo->exec(file_get_contents(__DIR__.'/../sql/mock-website-sync.sql'));
+$pdo->exec("CREATE TABLE nu_mock_wallet_links (account_id INT UNIQUE,wallet_user_id INT UNIQUE,mock_user_id INT UNIQUE,linked_email VARCHAR(191))");
+$pdo->exec("CREATE TABLE nu_mock_wallet_deliveries (wallet_user_id INT,mock_user_id INT,semester_id VARCHAR(60),status VARCHAR(20))");
+$pdo->exec("INSERT INTO nu_mock_wallet_links VALUES (41,80,12,'verified@example.test')");
+$site=$pdo->prepare("INSERT INTO attempts (user_id,course_id,attempted_questions,score,time_taken) VALUES (12,2,?,1,82)");
+$site->execute([json_encode([['question'=>'Website question','user_answer'=>'A','correct_answer'=>'A','status'=>'correct']],JSON_THROW_ON_ERROR)]);
+$websiteAttempt=(int)$pdo->lastInsertId();
+$temp=sys_get_temp_dir().'/nu-mock-wallet-fixture-'.bin2hex(random_bytes(5));
+mkdir($temp.'/includes',0700,true);
+file_put_contents($temp.'/includes/mock-wallet-adapter.php', <<<'PHP'
+<?php
+function nu_mock_current_semester(PDO $db):string {
+    return (string)$db->query("SELECT setting_value FROM settings WHERE setting_key='current_semester'")->fetchColumn();
+}
+function nu_mock_user(PDO $db,int $user):array {
+    $s=$db->prepare('SELECT * FROM mock_users WHERE id=?');$s->execute([$user]);return $s->fetch(PDO::FETCH_ASSOC);
+}
+function nu_mock_is_premium(array $user,string $semester):bool {
+    return (int)$user['is_premium']===1&&$user['activated_semester']===$semester;
+}
+function nu_mock_link_accounts(PDO $db,array $account,int $wallet,int $user):array {
+    $s=$db->prepare('INSERT INTO nu_mock_wallet_links VALUES (?,?,?,?)');
+    $s->execute([$account['id'],$wallet,$user,$account['email']]);
+    return [];
+}
+function nu_mock_payment_context(PDO $db,int $id):array {
+    return ['wallet_user_id'=>81,'price_minor'=>150000,'balance_minor'=>200000,'linked'=>true,'wallet_enabled'=>true];
+}
+function nu_mock_purchase_wallet(PDO $db,int $user,string $key,string $courses):array {
+    $GLOBALS['mock_test_wallet_confirmations'][]=$key;
+    $db->prepare('UPDATE mock_users SET is_premium=1,activated_semester=? WHERE id=?')->execute([nu_mock_current_semester($db),$user]);
+    return ['success'=>true,'balance_minor'=>50000,'order_reference'=>'MOCK-TEST'];
+}
+PHP);
+try {
+    $link=new NuMockWebsiteAccount($pdo,$pdo,['id'=>41,'email'=>'verified@example.test'],80,null,$temp);
+    $linked=new NuMobileMock($pdo,41,null,$pdo,$link);
+    ok($linked->courses('CIT842')[0]['available']===true&&$linked->dashboard()['slots_used']===1,
+        'An official website wallet link restores the paid semester and choices with no email verification flag');
+    $different=new NuMockWebsiteAccount($pdo,$pdo,['id'=>42,'email'=>'verified@example.test'],82,null,$temp);
+    ok($different->identity()===null,'A matching unverified email alone never grants another Mock account');
+    $siteResult=$linked->websiteResult($websiteAttempt);
+    ok($siteResult['score']===1&&$siteResult['review'][0]['text']==='Website question',
+        'The app reads the signed-in Mock account’s website history and answer analysis');
+    ok(rejects(fn()=>(new NuMobileMock($pdo,42,null,$pdo,$different))->websiteResult($websiteAttempt),404),
+        'A different Central Account cannot view a website Mock result');
+    $linked->change($practice['id'],'finish',[]);
+    $timed=$linked->start(1,'timed');
+    $completed=$linked->change($timed['id'],'finish',[]);
+    $linked->change($timed['id'],'finish',[]);
+    $saved=(int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_mock_site_attempts')->fetchColumn();
+    ok($completed['website_saved']===true&&$saved===1
+        &&(int)$pdo->query('SELECT COUNT(*) FROM attempts')->fetchColumn()===2,
+        'New timed mobile results publish to the website once when submit is retried');
+    $items=$linked->history();
+    ok(count(array_filter($items,static fn($r)=>$r['id']===$timed['id']))===1
+        &&count(array_filter($items,static fn($r)=>$r['id']==='site-'.$websiteAttempt))===1,
+        'The dashboard merges website history and app results without duplicate entries');
+    ok($linked->analytics()['summary']['attempts']===count($items),'Dashboard analytics count the merged history');
+
+    $pdo->prepare("INSERT INTO mock_users (id,email,is_premium,password) VALUES (20,'connect@example.test',0,?)")
+        ->execute([password_hash('test-mock-password',PASSWORD_DEFAULT)]);
+    $newOwner=new NuMockWebsiteAccount($pdo,$pdo,['id'=>43,'email'=>'connect@example.test'],81,null,$temp);
+    ok(rejects(fn()=>$newOwner->connect('incorrect'),403),'An unlinked Mock account requires proof of its website sign-in');
+    $newOwner->connect('test-mock-password');
+    ok($newOwner->identity()===20&&rejects(fn()=>nu_mobile_mock_register_course($pdo,20,2),403),
+        'A connected but unpaid Mock account cannot register a paid course');
+    ok(rejects(fn()=>$newOwner->activate('2026_2',10000),409),'The wallet rejects an outdated Mock activation price');
+    $paid=$newOwner->activate('2026_2',150000);
+    $again=$newOwner->activate('2026_2',150000);
+    ok($paid['success']&&$again['already_active']&&count($GLOBALS['mock_test_wallet_confirmations'])===1,
+        'The mobile confirmation uses the website wallet adapter once for the active semester');
+    $course=$pdo->prepare('INSERT INTO courses(id,name,title,units) VALUES(?,?,?,2)');
+    for ($i=20;$i<33;$i++) {
+        $course->execute([$i,'CIT'.$i,'Course '.$i]);
+        $q->execute([$i,'fill_in_the_blank','Fixture',null,'Fixture','Explanation']);
+        nu_mobile_mock_register_course($pdo,20,$i,'2026_2');
+    }
+    ok(nu_mobile_mock_register_course($pdo,20,20,'2026_2')['slots_used']===13
+        &&rejects(fn()=>nu_mobile_mock_register_course($pdo,20,2,'2026_2'),409),
+        'The app and website share 13 distinct registration slots per activated semester');
+} finally {
+    unlink($temp.'/includes/mock-wallet-adapter.php');
+    rmdir($temp.'/includes');
+    rmdir($temp);
 }
 echo "$checks native mock checks passed.\n";

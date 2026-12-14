@@ -37,13 +37,14 @@ mkdir($root.'/nu-mobile/academic',0700,true);
 mkdir($root.'/nu-mobile/study-commerce',0700,true);
 mkdir($root.'/nu-mobile/tma',0700,true);
 foreach (['mock','pop-practice','migrations'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
-foreach (['mock-native.sql','pop-mobile-grading.sql'] as $migration) {
+foreach (['mock-native.sql','mock-website-sync.sql','pop-mobile-grading.sql'] as $migration) {
     copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
 }
 foreach (['academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
+    'mock/course-registration.php','mock/website-account.php','mock/website-history.php',
     'pop-practice/cache.php','pop-practice/website-engine.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
@@ -506,7 +507,9 @@ PHP);
     $mockSetup=new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_router_mock_test','root','test-only-password',
         [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
     $mockSetup->exec('CREATE TABLE courses(id INT PRIMARY KEY,name VARCHAR(64),title VARCHAR(120),units SMALLINT);
-        CREATE TABLE questions(id INT PRIMARY KEY,course_id INT,question_type VARCHAR(20),options TEXT,answer TEXT)');
+        CREATE TABLE questions(id INT PRIMARY KEY,course_id INT,question_type VARCHAR(20),options TEXT,answer TEXT);
+        CREATE TABLE attempts(id INT AUTO_INCREMENT PRIMARY KEY,user_id INT,course_id INT,attempted_questions JSON,
+            score INT,time_taken INT,attempt_date DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
     $popSetup=new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_router_pop_test','root','test-only-password',
         [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
     $popSetup->exec('CREATE TABLE extracted_texts(course_code VARCHAR(20),title VARCHAR(120),units SMALLINT);
@@ -572,6 +575,9 @@ PHP;
         'Repeating Mock setup preserves saved attempts');
     [$status,$result]=request('/mock/status');
     check($status===200&&$result['data']['attempt_storage']===true,'The existing app sees Mock storage on the next check');
+    [$status,$html]=managementRequest($setupPage,$adminCookie,['feature'=>'mock_sync','csrf'=>$setupToken[1]]);
+    check($status===200&&$mockSetup->query("SHOW TABLES LIKE 'nu_mobile_mock_site_attempts'")->fetchColumn(),
+        'Power Space sets up result sync inside the existing website Mock database');
     [$status,$html]=managementRequest($setupPage,$adminCookie,['feature'=>'pop','csrf'=>$setupToken[1]]);
     check($status===200&&str_contains($html,'POP Exam Practice storage is ready')
         &&$popSetup->query("SHOW TABLES LIKE 'nu_mobile_pop_submissions'")->fetchColumn()

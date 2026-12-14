@@ -13,7 +13,7 @@ require_once $root.'/includes/central-auth.php';
 require_once $root.'/nu-mobile/bootstrap.php';
 require_once $root.'/nu-mobile/study-setup.php';
 $setup=new NuMobileStudySetup($root,nu_auth_pdo(),$nuConfig);
-$features=['mock'=>'Mock e-Exam','pop'=>'POP Exam Practice'];
+$features=['mock'=>'Mock e-Exam','mock_sync'=>'Mock website result sync','pop'=>'POP Exam Practice'];
 $csrf=nu_mobile_manager_csrf_token($admin);
 $escape=static fn(string $text):string=>htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -29,7 +29,7 @@ if ($method==='POST') {
             ['/power-space/mobile-study-setup.php'=>'Open Study setup']);
     }
     if (!is_string($feature)||!isset($features[$feature])) {
-        nu_mobile_admin_page(422,'Choose an exam feature','Choose Mock e-Exam or POP Exam Practice.',
+        nu_mobile_admin_page(422,'Choose an exam feature','Choose an exam storage setup option.',
             ['/power-space/mobile-study-setup.php'=>'Open Study setup']);
     }
     session_write_close();

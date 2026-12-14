@@ -51,21 +51,21 @@ class _PremiumAnalyticsPageState extends State<PremiumAnalyticsPage> {
         const SizedBox(height:14),
         if(PremiumService.instance.allows('reports'))FilledButton.icon(onPressed:exporting?null:()=>_export(snapshot.data!),icon:const Icon(Icons.picture_as_pdf_outlined),label:Text(exporting?'Preparing PDF…':'Download / Share PDF Report')),
         if(PremiumService.instance.allows('reports'))const Padding(padding:EdgeInsets.only(top:8,bottom:8),child:Text('The report is generated on your device from the same analytics shown below.')),
-        const SizedBox(height:10),for(final result in snapshot.data!)_AnalyticsSection(data:result),
+        const SizedBox(height:10),for(final result in snapshot.data!)PracticeAnalyticsSection(data:result),
         const NuPanel(child:Text('Analytics is an extra Premium layer only. Mock e-Exam and POP Exam Practice remain available under their normal free-access rules.')),
       ]);
     }),
   );
 }
 
-class _AnalyticsSection extends StatelessWidget {
-  const _AnalyticsSection({required this.data}); final Map<String,dynamic> data;
+class PracticeAnalyticsSection extends StatelessWidget {
+  const PracticeAnalyticsSection({super.key,required this.data}); final Map<String,dynamic> data;
   String get source=>'${data['source']}'; bool get isMock=>source=='mock'; String get title=>isMock?'Mock e-Exam Analytics':'POP Exam Practice Analytics';
   String _pct(dynamic value)=>value is num?'${value.toStringAsFixed(value%1==0?0:1)}%':'—';
   String _time(dynamic value){if(value is! num||value<=0)return '—';final seconds=value.round();final hours=seconds~/3600;final minutes=(seconds%3600)~/60;if(hours>0)return '${hours}h ${minutes}m';if(minutes>0)return '${minutes}m';return '${seconds}s';}
   @override Widget build(BuildContext context){
     if(data['source_available']!=true)return NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(title,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:8),const Text('This analytics source is not connected on the server yet. Your practice tool itself is unaffected.')]));
-    if(data['account_linked']==false)return NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(title,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:8),const Text('No matching practice account was found for your central-account email. Use the same email across NOUN Update services, or contact support to link the accounts.')]));
+    if(data['account_linked']==false&&data['has_data']!=true)return NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(title,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:8),const Text('Connect your website Mock account to see its saved results here.')]));
     if(data['has_data']!=true)return NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(title,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:8),const Text('Complete at least one practice attempt and your analytics will appear here.')]));
     final summary=Map<String,dynamic>.from(data['summary'] as Map? ?? const {});final courses=records(data['courses']);final trend=records(data['trend']);final difficulty=records(data['difficulty']);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[

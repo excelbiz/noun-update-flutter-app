@@ -56,20 +56,20 @@ final class NuExamSummaryCatalogue
 
     public function checkoutSource(array $row): string
     {
-        if (NuSummaryReader::protectedRecord($row)) return NuSummaryReader::source((string)$row['file_path']);
+        if (NuSummaryReader::protectedRecord($row)) return (new NuSummaryReader($this->config))->catalogueSource((string)$row['file_path']);
         return (string)($this->config['exam_summary_local_files'][(int)$row['id']] ?? $row['file_path']);
     }
 
     /** Use the current protected master for the same proven purchase. */
-    public static function purchasedSource(array $snapshot, ?array $current): string
+    public function purchasedSource(array $snapshot, ?array $current): string
     {
         $path = (string)($snapshot['file_path'] ?? '');
         $saved = NuSummaryReader::reference($path);
         if ($saved!==null) return $saved;
         if ($current!==null && NuSummaryReader::protectedRecord($current)) {
-            return NuSummaryReader::source((string)$current['file_path']);
+            return $this->checkoutSource($current);
         }
-        return NuSummaryReader::protectedRecord($snapshot) ? NuSummaryReader::source($path) : $path;
+        return NuSummaryReader::protectedRecord($snapshot) ? (new NuSummaryReader($this->config))->catalogueSource($path) : $path;
     }
 
     public function purchasedRows(array $ids): array

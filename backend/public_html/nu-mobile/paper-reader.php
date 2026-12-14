@@ -53,7 +53,17 @@ final class NuMobilePdfRenderer
 
     public function count(string $file, int $maxPages, int $maxBytes): int
     {
-        return (int)$this->run($file,0,'',$maxPages,$maxBytes,40,static function (string $output) use($maxPages): bool {
+        return $this->pageCount($file,0,'',$maxPages,$maxBytes);
+    }
+
+    public function checkFirstPage(string $file, int $maxPages, int $maxBytes): int
+    {
+        return $this->pageCount($file,-1,'000000000000',$maxPages,$maxBytes);
+    }
+
+    private function pageCount(string $file,int $mode,string $reference,int $maxPages,int $maxBytes): int
+    {
+        return (int)$this->run($file,$mode,$reference,$maxPages,$maxBytes,48,static function (string $output) use($maxPages): bool {
             $count=filter_var(trim($output),FILTER_VALIDATE_INT);
             return $count!==false && $count>=1 && $count<=$maxPages;
         });
@@ -74,13 +84,20 @@ final class NuMobilePdfRenderer
     private function run(string $file, int $page, string $watermark, int $maxPages, int $maxBytes, int $limit, Closure $valid): string
     {
         if (!function_exists('proc_open') || !is_file($file) || !is_readable($file)) throw self::unavailable();
-        $deadline=microtime(true)+12;
-        foreach ($this->interpreters() as $python) {
-            if (microtime(true)>=$deadline) break;
+        $deadline=microtime(true)+14;
+        $versions=iterator_to_array($this->interpreters(),false);
+        $reason=null;
+        foreach ($versions as $index=>$python) {
+            $now=microtime(true);
+            if ($now>=$deadline) break;
             $command=[$python,__DIR__.'/render-paper.py',$file,(string)$page,$watermark,(string)$maxPages,(string)$maxBytes];
-            $output=$this->runInterpreter($command,$limit,$deadline);
+            $output=$this->runInterpreter($command,$limit,$index<count($versions)-1?min($now+5,$deadline):$deadline);
             if ($output!==null && $valid($output)) return $output;
+            if (in_array($output,['NU_READER_PASSWORD','NU_READER_LIMIT','NU_READER_DOCUMENT'],true)) $reason=$output;
         }
+        if ($reason==='NU_READER_PASSWORD') throw new NuFailure(422,'READER_MASTER_PASSWORD','The private master PDF needs to be replaced with the original copy that opens without a password.');
+        if ($reason==='NU_READER_LIMIT') throw new NuFailure(422,'READER_FILE_LIMIT','This PDF exceeds the protected reader’s page or file-size limit.');
+        if ($reason==='NU_READER_DOCUMENT') throw new NuFailure(422,'READER_DOCUMENT','The private PDF could not be read. Check the original master in Power Space.');
         error_log('[MOBILE PDF] No configured website interpreter produced a valid reader page or page count.');
         throw self::unavailable();
     }
