@@ -558,8 +558,8 @@ class DashboardTools extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final scaled = MediaQuery.textScalerOf(context).scale(11);
-      final columns = constraints.maxWidth < 305 && scaled > 14 ? 3 : 4;
-      final height = 31.0 + scaled * 3 * 1.16;
+      final columns = constraints.maxWidth < 305 ? 3 : 4;
+      final height = 58.0 + (scaled - 11).clamp(0, 22) * 4.8;
       final colors = Theme.of(context).colorScheme;
       return GridView.builder(
         key: const ValueKey('dashboard-tools'),

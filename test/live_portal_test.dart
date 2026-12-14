@@ -568,8 +568,13 @@ void main() {
       expect(find.byTooltip('Open wallet'), findsNothing);
       expect(find.text('Academic Phase: Examination'), findsOneWidget);
       expect(find.text('Revise CHM310'), findsOneWidget);
+      final dashboardScroll = find.descendant(of: find.byType(AcademicDashboard), matching: find.byType(Scrollable)).first;
+      await tester.scrollUntilVisible(find.text('E-Exam'), 110, scrollable: dashboardScroll);
       expect(find.text('E-Exam'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('POP'), 110, scrollable: dashboardScroll);
       expect(find.text('POP'), findsOneWidget);
+      tester.state<ScrollableState>(dashboardScroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
       expect(find.text('Upcoming Exams'), findsOneWidget);
       expect(badge(2), findsOneWidget);
 
@@ -589,7 +594,6 @@ void main() {
       await capture(tester, key, 'academic-dashboard-dark');
 
       final papers = find.byTooltip('Premium Past Questions');
-      final dashboardScroll = find.descendant(of: find.byType(AcademicDashboard), matching: find.byType(Scrollable)).first;
       await tester.scrollUntilVisible(papers, 110, scrollable: dashboardScroll);
       await tester.tap(papers);
       await tester.pumpAndSettle();
