@@ -559,7 +559,7 @@ class DashboardTools extends StatelessWidget {
     builder: (context, constraints) {
       final scaled = MediaQuery.textScalerOf(context).scale(11);
       final columns = constraints.maxWidth < 305 && scaled > 14 ? 3 : 4;
-      final height = 63.0 + (scaled - 11).clamp(0, 22) * 2.5;
+      final height = 31.0 + scaled * 3 * 1.16;
       final colors = Theme.of(context).colorScheme;
       return GridView.builder(
         key: const ValueKey('dashboard-tools'),
@@ -588,19 +588,21 @@ class DashboardTools extends StatelessWidget {
                 children: [
                   Icon(icon, size: 24, color: colors.primary),
                   const SizedBox(height: 3),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      maxLines: id == 'premium-papers' ? 3 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      semanticsLabel: label.replaceAll('\n', ' '),
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                        height: 1.04,
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        maxLines: id == 'premium-papers' ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        semanticsLabel: label.replaceAll('\n', ' '),
+                        style: TextStyle(
+                          color: colors.onSurface,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11,
+                          height: 1.14,
+                        ),
                       ),
                     ),
                   ),

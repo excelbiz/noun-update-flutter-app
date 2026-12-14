@@ -45,7 +45,7 @@ void main(){
   final api=TechReviewApi(),key=GlobalKey(),suffix='${scenario.$2.toInt()}-${scenario.$4?'dark':'light'}';final screenshots=scenario.$1==390;
   Widget wrap(Widget child)=>RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:buildSkinTheme(AppSkin.futureTech,brightness:scenario.$4?Brightness.dark:Brightness.light),builder:(c,child)=>MediaQuery(data:MediaQuery.of(c).copyWith(textScaler:TextScaler.linear(scenario.$3)),child:child!),home:child));
   await tester.pumpWidget(wrap(LivePortal(apiClient:api,preview:true,previewData:futurePreviewData())));await tester.pumpAndSettle();await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/skins/study.webp'),tester.element(find.byType(LivePortal))));await tester.pumpAndSettle();
-  expect(find.text('65%'),findsOneWidget);expect(find.text('70%'),findsOneWidget);expect(find.text('4 of 6 courses completed'),findsOneWidget);expect(find.text('₦12,500.00'),findsOneWidget);expect(tester.takeException(),isNull);
+  expect(find.text('65%'),findsOneWidget);expect(find.text('70%'),findsOneWidget);expect(find.text('4 of 6 courses completed'),findsOneWidget);expect(find.text('₦12,500.00'),findsNothing);expect(find.text('Premium Past Questions'),findsOneWidget);expect(tester.takeException(),isNull);
   if(screenshots)await capture(tester,key,'future-home-$suffix');
   await tester.tap(find.text('Study').last);await tester.pumpAndSettle();
   if(scenario.$3==1)expect(find.byType(TechResourceRow),findsNWidgets(6));expect(tester.takeException(),isNull);
