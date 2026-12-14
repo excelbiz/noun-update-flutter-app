@@ -43,7 +43,7 @@ class _NativeAuthState extends State<NativeAuth> {
     'register' => 'Create your account',
     'reset' => 'Reset your password',
     'change' => 'Choose a new password',
-    _ => 'Welcome back',
+    _ => 'Welcome back!',
   };
 
   String get subtitle => switch (mode) {
