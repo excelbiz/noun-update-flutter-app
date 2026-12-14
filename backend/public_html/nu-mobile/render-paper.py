@@ -13,6 +13,10 @@ except ImportError:
         sys.stdout.write("NU_READER_DEPENDENCY")
         sys.exit(1)
 
+if not hasattr(fitz, "open") or not hasattr(fitz, "Pixmap"):
+    sys.stdout.write("NU_READER_DEPENDENCY")
+    sys.exit(1)
+
 
 class ReaderIssue(Exception):
     pass
@@ -45,7 +49,7 @@ def encode_jpeg(pixmap) -> bytes:
 
 
 def render_page(path: Path, number: int, reference: str, max_pages: int, max_bytes: int) -> bytes:
-    if not -1 <= number <= max_pages <= 1200 or not 1 <= max_bytes <= 50_000_000:
+    if not -1 <= number <= max_pages <= 1200 or not 1 <= max_bytes <= 50 * 1024 * 1024:
         raise ValueError("Invalid page request")
     if number and not re.fullmatch(r"[0-9A-F]{12}", reference):
         raise ValueError("Invalid reader reference")

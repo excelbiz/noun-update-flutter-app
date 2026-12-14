@@ -8,7 +8,7 @@ final class NuSummaryReader
 {
     private const PREFIX = 'summary-master:';
     private const MAX_PAGES = 1200;
-    private const MAX_BYTES = 50000000;
+    private const MAX_BYTES = 50 * 1024 * 1024;
     private readonly NuMobilePdfRenderer $renderer;
 
     public function __construct(private readonly array $config)

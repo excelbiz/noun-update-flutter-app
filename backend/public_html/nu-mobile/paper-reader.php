@@ -83,10 +83,13 @@ final class NuMobilePdfRenderer
 
     private function run(string $file, int $page, string $watermark, int $maxPages, int $maxBytes, int $limit, Closure $valid): string
     {
-        if (!function_exists('proc_open') || !is_file($file) || !is_readable($file)) throw self::unavailable();
+        if (!is_file($file) || !is_readable($file)) throw self::unavailable();
+        if (!function_exists('proc_open')) throw new NuFailure(503,'READER_PROCESS_DISABLED','The server cannot start the protected PDF reader. In Power Space, ask the administrator to check PHP process access.');
         $deadline=microtime(true)+14;
         $versions=iterator_to_array($this->interpreters(),false);
+        if (!$versions) throw new NuFailure(503,'READER_PYTHON_MISSING','The protected PDF reader needs a working Python executable. Check the reader configuration in Power Space.');
         $reason=null;
+        $missingPackage=false;
         foreach ($versions as $index=>$python) {
             $now=microtime(true);
             if ($now>=$deadline) break;
@@ -94,10 +97,12 @@ final class NuMobilePdfRenderer
             $output=$this->runInterpreter($command,$limit,$index<count($versions)-1?min($now+5,$deadline):$deadline);
             if ($output!==null && $valid($output)) return $output;
             if (in_array($output,['NU_READER_PASSWORD','NU_READER_LIMIT','NU_READER_DOCUMENT'],true)) $reason=$output;
+            if ($output==='NU_READER_DEPENDENCY') $missingPackage=true;
         }
         if ($reason==='NU_READER_PASSWORD') throw new NuFailure(422,'READER_MASTER_PASSWORD','The private master PDF needs to be replaced with the original copy that opens without a password.');
         if ($reason==='NU_READER_LIMIT') throw new NuFailure(422,'READER_FILE_LIMIT','This PDF exceeds the protected reader’s page or file-size limit.');
         if ($reason==='NU_READER_DOCUMENT') throw new NuFailure(422,'READER_DOCUMENT','The private PDF could not be read. Check the original master in Power Space.');
+        if ($missingPackage) throw new NuFailure(503,'READER_DEPENDENCY','The server’s protected PDF reader needs PyMuPDF in its configured Python environment.');
         error_log('[MOBILE PDF] No configured website interpreter produced a valid reader page or page count.');
         throw self::unavailable();
     }
