@@ -41,11 +41,15 @@ Uri articleBase(Object? value) {
   return article.host == host || article.host == 'www.$host' ? article : site;
 }
 
-Future<bool> openContentLink(Uri url) async {
+Future<bool> openContentLink(Uri url, {bool allowBrowserFallback = false}) async {
   final target = contentLink(url.toString());
   if (target == null) return false;
   try {
-    return await launchUrl(target, mode: LaunchMode.externalApplication);
+    if (await launchUrl(target, mode: LaunchMode.externalApplication)) return true;
+  } catch (_) {}
+  if (!allowBrowserFallback) return false;
+  try {
+    return await launchUrl(target, mode: LaunchMode.platformDefault);
   } catch (_) {
     return false;
   }

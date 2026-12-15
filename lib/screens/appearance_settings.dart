@@ -32,6 +32,7 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
   }
   Future<void> _display(DisplayPreference value) async {
     try { await Appearance.instance.change(display:value,api:widget.api); }
+    on AppearanceSyncException { if(mounted)nuMessage(context,'Display preference saved on this device.'); }
     catch (_) { if(mounted)nuMessage(context,'The display preference could not be saved.'); }
   }
   Future<void> _time({required bool start}) async {
@@ -63,7 +64,7 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
             const SizedBox(height:8),
             Wrap(spacing:6,runSpacing:5,children:[
               for(final display in DisplayPreference.values)
-                ChoiceChip(label:Text(display.label),selected:a.displayPreference==display,
+                ChoiceChip(key:ValueKey('mode-${display.name}'),label:Text(display.label),selected:a.displayPreference==display,
                     onSelected:saving?null:(_)=>_display(display)),
             ]),
             if(a.scheduled)...[
@@ -86,9 +87,12 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
             Wrap(spacing:6,children:[for(final size in Appearance.textSizes.keys)
               ChoiceChip(label:Text(size),selected:a.textSize==size,onSelected:saving?null:(_)=>save(textSize:size))]),
             const SizedBox(height:8),
-            DropdownButtonFormField<String>(initialValue:a.font,decoration:const InputDecoration(labelText:'Reading font'),
-              items:[for(final name in Appearance.fonts.keys)DropdownMenuItem(value:name,child:Text(name))],
-              onChanged:saving?null:(value){if(value!=null)save(font:value);}),
+            Text('Reading font',style:Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height:5),
+            Wrap(spacing:6,runSpacing:4,children:[
+              for(final font in Appearance.fonts.keys)ChoiceChip(label:Text(font),selected:a.font==font,
+                onSelected:saving?null:(_)=>save(font:font)),
+            ]),
           ])),
           SwitchListTile(title:const Text('Frosted bottom navigation'),value:a.transparentDock,
             onChanged:(value)async{try{await a.setTransparentDock(value);}catch(_){if(mounted)nuMessage(this.context,'The navigation preference could not be saved.');}}),

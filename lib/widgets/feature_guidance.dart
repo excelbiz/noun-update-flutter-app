@@ -39,9 +39,8 @@ Future<bool> showFeatureIntroduction(BuildContext context, FeatureHelp guide) as
     if (!context.mounted) return false;
     if (prefs.getBool('$_seenPrefix${guide.id}') == true) return true;
     final result = await _showWalkthrough(context, guide, introduction: true);
-    if (result == null) return false;
     await _markSeen(guide);
-    return context.mounted;
+    return result != null && context.mounted;
   } finally {
     _introductionOpen = false;
   }

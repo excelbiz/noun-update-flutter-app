@@ -445,7 +445,7 @@ class _GroupConversationState extends State<GroupConversation>
         _recording = true;
         _voicePaused = false;
       });
-      unawaited(HapticFeedback.lightImpact());
+      if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) unawaited(HapticFeedback.lightImpact());
       _voiceTick = Timer.periodic(const Duration(milliseconds: 200), _updateVoiceMeter);
     } catch (_) {
       if (_current && !_stopBeforeStart) {
@@ -476,10 +476,10 @@ class _GroupConversationState extends State<GroupConversation>
     final offset = details.offsetFromOrigin;
     if (offset.dx <= -70 && -offset.dx >= -offset.dy) {
       unawaited(_finishVoice(_VoiceFinish.discard));
-      unawaited(HapticFeedback.selectionClick());
+      if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) unawaited(HapticFeedback.selectionClick());
     } else if (offset.dy <= -62) {
       setState(() => _voiceLocked = true);
-      unawaited(HapticFeedback.selectionClick());
+      if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) unawaited(HapticFeedback.selectionClick());
     }
   }
 
@@ -994,7 +994,7 @@ class _GroupConversationState extends State<GroupConversation>
       direction: DismissDirection.startToEnd,
       dismissThresholds: const {DismissDirection.startToEnd: .22},
       confirmDismiss: (_) async {
-        unawaited(HapticFeedback.selectionClick());
+        if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) unawaited(HapticFeedback.selectionClick());
         _startReply(row);
         return false;
       },

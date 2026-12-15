@@ -277,13 +277,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final prefs=await SharedPreferences.getInstance();
   if(!mounted||generation!=api.sessionGeneration)return;
   unawaited(photos.sync(p?['id']?.toString(),p?['photo_revision'] as String?));
+  if(mounted&&generation==api.sessionGeneration){setState((){profile=p;wallet=b['wallet']==null?null:Map<String,dynamic>.from(b['wallet'] as Map);pendingReference=p==null?null:prefs.getString('nu_pending_${p['id']}');accountError=b['wallet_warning'] as String?;photoAvailable=flags?['profile_photo']==true;});_published.setUser(p?['id']?.toString());_walletUpdates.value++;}
   if(p!=null){
    final scope='${p['id']}';
-   await PremiumService.instance.refresh(api,scope);
+   unawaited(PremiumService.instance.refresh(api,scope));
    if(!mounted||generation!=api.sessionGeneration)return;
    if(workspace.scope!=scope){await _workspace(scope,bootstrapRemote:bootstrapWorkspace);}else{await workspace.load(bootstrapRemote:bootstrapWorkspace);await _refreshTimetable();}
   }
-  if(mounted&&generation==api.sessionGeneration){setState((){profile=p;wallet=b['wallet']==null?null:Map<String,dynamic>.from(b['wallet'] as Map);pendingReference=p==null?null:prefs.getString('nu_pending_${p['id']}');accountError=b['wallet_warning'] as String?;photoAvailable=flags?['profile_photo']==true;});_published.setUser(p?['id']?.toString());_walletUpdates.value++;}
  }catch(e){
   if(!mounted)return;
   final currentGeneration=api.sessionGeneration;

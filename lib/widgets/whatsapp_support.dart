@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/app_config.dart';
@@ -201,12 +200,7 @@ class _ReviewSupportState extends State<_ReviewSupport> {
     try{
       final config=await widget.config;
       if(!mounted)return;
-      final url=config.urlFor(reviewed);
-      var opened=false;
-      try{opened=await launchUrl(url,mode:LaunchMode.externalApplication);}catch(_){}
-      if(!opened && mounted){
-        try{opened=await launchUrl(url,mode:LaunchMode.platformDefault);}catch(_){}
-      }
+      final opened=await config.openWhatsApp(reviewed);
       if(opened){
         if(session==widget.api.sessionGeneration)unawaited(widget.draft.recordInitiated(widget.api));
         if(mounted)nuMessage(context,'WhatsApp opened. Tap Send in WhatsApp when you are ready.');

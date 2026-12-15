@@ -5,6 +5,10 @@ import 'api_client.dart';
 import 'notification_service.dart';
 import 'personal_style.dart';
 
+class AppearanceSyncException implements Exception {
+  const AppearanceSyncException();
+}
+
 class Appearance extends ChangeNotifier {
   static final instance = Appearance();
   static const storageKey = 'nu-appearance-v1';
@@ -248,6 +252,7 @@ class Appearance extends ChangeNotifier {
       catch (_) {
         // The on-device selection is already saved for use offline.
         if (revision == _revision) notifyListeners();
+        throw const AppearanceSyncException();
       }
     }
   }

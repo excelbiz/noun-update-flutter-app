@@ -33,6 +33,11 @@ class _StyleCustomizerState extends State<StyleCustomizer> {
       await appearance.change(style: widget.profileOnly ? null : style,
         profileStyle: widget.profileOnly ? profile : null, api: widget.api);
       if (mounted) Navigator.pop(context);
+    } on AppearanceSyncException {
+      if (mounted) {
+        nuMessage(context, 'Style saved on this device. It will sync when you reconnect.');
+        Navigator.pop(context);
+      }
     } catch (_) {
       if (mounted) nuMessage(context, 'The style could not be saved. Please try again.');
     } finally {

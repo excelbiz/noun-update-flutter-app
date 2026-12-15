@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'content_links.dart';
+
 import 'api_client.dart';
 import 'app_config.dart';
 
@@ -95,6 +97,9 @@ class SupportConfiguration {
       text is String && RegExp(r'^[1-9][0-9]{7,14}$').hasMatch(text) ? text : AppConfig.supportWhatsAppNumber;
 
   Uri urlFor(String reviewedMessage) => Uri.https('wa.me', '/$number', {'text':reviewedMessage});
+
+  Future<bool> openWhatsApp(String reviewedMessage) =>
+      openContentLink(urlFor(reviewedMessage),allowBrowserFallback:true);
 }
 
 class SupportDraft {

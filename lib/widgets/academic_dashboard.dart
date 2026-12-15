@@ -410,24 +410,11 @@ class AcademicDashboard extends StatelessWidget {
                 future: calendar,
                 builder: (context, snapshot) {
                   final phase=dashboardAcademicPhase(snapshot.data,now);
-                  final action=switch(phase.toLowerCase()){
-                    'registration'=>('Check your registration fees','fees',Icons.calculate_outlined),
-                    'tma'=>('Revise with the TMA Archive','tma-archive',Icons.assignment_outlined),
-                    'examination'=>('Practise for your examinations','study-hub',Icons.fact_check_outlined),
-                    'results'||'semester break'=>('Browse scholarship updates','scholarships',Icons.school_outlined),
-                    _=>null,
-                  };
-                  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-                    _AcademicCard(
-                      semester:dashboardSemester(timetable?.currentPeriod,now),phase:phase,
-                      courseCount:courseCount,next:exams.firstOrNull,now:now,waiting:timetableLoading,
-                      onTap:()=>onOpen('academic-calendar-tab'),
-                    ),
-                    if(action!=null)Padding(padding:const EdgeInsets.only(top:7),child:GlassRow(
-                      icon:action.$3,title:action.$1,compact:true,
-                      onTap:()=>onOpen(action.$2),
-                    )),
-                  ]);
+                  return _AcademicCard(
+                    semester:dashboardSemester(timetable?.currentPeriod,now),phase:phase,
+                    courseCount:courseCount,next:exams.firstOrNull,now:now,waiting:timetableLoading,
+                    onTap:()=>onOpen('academic-calendar-tab'),
+                  );
                 },
               ),
               const SizedBox(height: 8),
@@ -473,6 +460,21 @@ class AcademicDashboard extends StatelessWidget {
               ),
               if (studyToday != null) studyToday!,
               const SizedBox(height: 8),
+              FutureBuilder<Map<String,dynamic>>(
+                future:calendar,
+                builder:(context,snapshot){
+                  final phase=dashboardAcademicPhase(snapshot.data,now);
+                  final action=switch(phase.toLowerCase()){
+                    'registration'=>('Check your registration fees','fees',Icons.calculate_outlined),
+                    'tma'=>('Revise with the TMA Archive','tma-archive',Icons.assignment_outlined),
+                    'examination'=>('Practise for your examinations','study-hub',Icons.fact_check_outlined),
+                    'results'||'semester break'=>('Browse scholarship updates','scholarships',Icons.school_outlined),
+                    _=>null,
+                  };
+                  return action==null?const SizedBox.shrink():GlassRow(icon:action.$3,title:action.$1,
+                    compact:true,onTap:()=>onOpen(action.$2));
+                },
+              ),
               DashboardTools(onOpen: onOpen),
               const SizedBox(height: 8),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
