@@ -4,12 +4,13 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/appearance.dart';
 
 enum GlassDockTab {
   home('Home', CupertinoIcons.house),
   study('Study', CupertinoIcons.book),
-  ai('AI', Icons.auto_awesome_outlined),
-  calendar('Calendar', Icons.calendar_month_outlined),
+  updates('Updates', Icons.newspaper_outlined),
+  connect('Connect', Icons.forum_outlined),
   account('Profile', CupertinoIcons.person);
 
   const GlassDockTab(this.label, this.icon);
@@ -95,7 +96,7 @@ class GlassDock extends StatelessWidget {
                           selected: selected == tab,
                           onTap: () {
                             if (selected != tab) {
-                              unawaited(HapticFeedback.selectionClick());
+                              if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) unawaited(HapticFeedback.selectionClick());
                             }
                             onSelected(tab);
                           },

@@ -33,3 +33,12 @@ settingsRejected(fn()=>$service->save(501,['data_saver'=>'yes']),'reject non-boo
 settingsRejected(fn()=>$service->save(501,['notify_tmas'=>1]),'reject non-boolean notification category');
 settingsRejected(fn()=>$service->save(501,['notifications_enabled'=>'yes']),'reject non-boolean notification master switch');
 settingsOk((int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_account_settings WHERE account_id=501')->fetchColumn()===1,'updates retain one row per account');
+
+$new=$service->save(501,['glass_style'=>'gold','scholar_style'=>'midnight','scheduled'=>true,'dark_start'=>1260,'dark_end'=>360]);
+settingsOk($new['settings']['glass_style']==='gold'&&$new['settings']['scholar_style']==='midnight'
+    &&$new['settings']['scheduled']===true&&$new['settings']['dark_start']===1260,'New cosmetics and a custom schedule sync through account settings');
+settingsRejected(fn()=>$service->save(501,['glass_style'=>'unknown']),'reject unknown style');
+settingsRejected(fn()=>$service->save(501,['dark_end'=>1260]),'reject identical schedule times');
+$compat=$service->save(501,['mode'=>'light','automatic'=>false]);
+settingsOk($compat['settings']['scheduled']===false&&$compat['settings']['glass_style']==='gold',
+    'An older client can switch appearance mode while preserving new styles');

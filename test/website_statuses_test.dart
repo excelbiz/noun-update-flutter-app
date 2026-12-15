@@ -100,7 +100,7 @@ void main() {
   );
 
   testWidgets(
-    'text statuses stay open until Next and update viewed rings',
+    'text statuses respect pause, advance on time and update viewed rings',
     (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       SharedPreferences.setMockInitialValues({});
@@ -134,10 +134,13 @@ void main() {
       await tester.tap(find.text('Open this tool'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(seconds: 90));
       expect(find.byType(StatusViewer), findsOneWidget);
       expect(find.text('1 / 2'), findsOneWidget);
-      await tester.tap(find.byTooltip('Next status'));
+      await tester.tap(find.byTooltip('Pause status'));
+      await tester.pump(const Duration(seconds: 20));
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.tap(find.byTooltip('Play status'));
+      await tester.pump(const Duration(seconds: 11));
       await tester.pump();
       expect(find.text('2 / 2'), findsOneWidget);
       await tester.tap(find.byTooltip('Previous status'));

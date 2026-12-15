@@ -1,5 +1,7 @@
 import 'glass_components.dart';
 import 'feature_guidance.dart';
+import 'whatsapp_support.dart';
+import '../core/app_support.dart';
 import '../core/feature_help.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -20,15 +22,16 @@ Future<T?> pushNu<T>(BuildContext context,Widget page,{FeatureHelp? introduction
  if(guide!=null&&!await showFeatureIntroduction(context,guide))return null;
  if(!context.mounted)return null;
  final navigator=Navigator.of(context);
+ final content=SupportIdentity.of(context)?.wrap(context,page)??page;
  if(GreenGlass.of(context)!=null){
   final reduced=MediaQuery.disableAnimationsOf(context);
   if(reduced||Theme.of(context).platform==TargetPlatform.android){
-   return navigator.push<T>(_NuPageRoute(builder:(_)=>page,reduced:reduced));
+   return navigator.push<T>(_NuPageRoute(builder:(_)=>content,reduced:reduced));
   }
-  return navigator.push<T>(MaterialPageRoute(builder:(_)=>page));
+  return navigator.push<T>(MaterialPageRoute(builder:(_)=>content));
  }
  final themes=InheritedTheme.capture(from:context,to:navigator.context);
- return navigator.push<T>(MaterialPageRoute(builder:(_)=>themes.wrap(page)));
+ return navigator.push<T>(MaterialPageRoute(builder:(_)=>themes.wrap(content)));
 }
 class _NuPageRoute<T> extends MaterialPageRoute<T> {
  _NuPageRoute({required super.builder,required this.reduced});
@@ -136,12 +139,13 @@ class NuPanel extends StatelessWidget {
   ]),child:glass?ClipRRect(borderRadius:BorderRadius.circular(radius),child:BackdropFilter(filter:ui.ImageFilter.blur(sigmaX:5,sigmaY:5),child:panel)):panel);
  }
 }
-class NuPage extends StatelessWidget {const NuPage({super.key,required this.title,required this.child,this.actions,this.helpTopic});final String title;final Widget child;final List<Widget>? actions;final String? helpTopic;
+class NuPage extends StatelessWidget {const NuPage({super.key,required this.title,required this.child,this.actions,this.helpTopic,this.support});final String title;final Widget child;final List<Widget>? actions;final String? helpTopic;final SupportContext? support;
  @override Widget build(BuildContext context){
  final t=SkinTokens.of(context);
  final guide=guideForTitle(helpTopic??title)??FeatureHelpScope.maybeOf(context);
  final appBarActions=<Widget>[
   ...?actions,
+  if(support!=null)WhatsAppSupport(iconOnly:true,details:support),
   if(guide!=null)IconButton(
    tooltip:'How to use this page',
    onPressed:()=>showFeatureGuide(context,guide),

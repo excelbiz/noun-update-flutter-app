@@ -166,7 +166,7 @@ class _PremiumPapersState extends State<PremiumPapers> {
   Future<void> _paperActions(Map<String, dynamic> paper, int id, String title) async {
     if (_acting || !_supportsReader) return;
     if (paper['view_ready'] == true) {
-      await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title));
+      await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title,course:paper['course_code']?.toString()));
       return;
     }
     final price = paper['price_kobo'] as int?;
@@ -185,7 +185,7 @@ class _PremiumPapersState extends State<PremiumPapers> {
       if (!mounted || session!=widget.api.sessionGeneration) return;
       await _load();
       if (mounted && session==widget.api.sessionGeneration) {
-        await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title));
+        await pushNu(context,ProtectedPaperReader(api:widget.api,paper:id,title:title,course:paper['course_code']?.toString()));
       }
     } on ApiException catch (error) {
       if (!mounted) return;

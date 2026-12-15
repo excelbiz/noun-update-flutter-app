@@ -123,7 +123,7 @@ class ApiClient {
     if(value==null||value.hasAuthority||value.hasScheme)return false;
     final route=value.path;
     return route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
-      ||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
+      ||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
       ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
@@ -595,7 +595,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.25',
+      'X-App-Version': AppConfig.version,
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

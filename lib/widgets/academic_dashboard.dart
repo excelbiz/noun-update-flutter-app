@@ -1,3 +1,4 @@
+import '../core/green_glass.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
@@ -637,7 +638,8 @@ class _AcademicCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const mint = Color(0xffbbf5cf);
+    final tokens = GreenGlass.of(context);
+    final mint = tokens == null ? const Color(0xffbbf5cf) : Color.lerp(tokens.jewel, Colors.white, .26)!;
     final start = next?.examDateTime;
     final examDay = start?.toLocal();
     DateTime day(DateTime value) =>
@@ -657,10 +659,10 @@ class _AcademicCard extends StatelessWidget {
         onTap: onTap,
         child: Stack(
           children: [
-            const Positioned.fill(
+            Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
+                  gradient: tokens?.banner ?? const LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [Color(0xff087c51), Color(0xff003b29)],

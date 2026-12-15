@@ -36,11 +36,13 @@ class StoryArtwork extends StatelessWidget {
     required this.url,
     this.cacheWidth = 800,
     this.showFallbackIcon = true,
+    this.fit = BoxFit.cover,
   });
 
   final String? url;
   final int cacheWidth;
   final bool showFallbackIcon;
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +72,7 @@ class StoryArtwork extends StatelessWidget {
         ExcludeSemantics(child: fallback),
         Image.network(
           url!,
-          fit: BoxFit.cover,
+          fit: fit,
           cacheWidth: cacheWidth,
           excludeFromSemantics: true,
           errorBuilder: (_, __, ___) => const SizedBox.shrink(),

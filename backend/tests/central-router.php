@@ -38,11 +38,12 @@ foreach(['workspace','account-settings','profile-photo','companion','community']
 mkdir($root.'/nu-mobile/academic',0700,true);
 mkdir($root.'/nu-mobile/study-commerce',0700,true);
 mkdir($root.'/nu-mobile/tma',0700,true);
+mkdir($root.'/nu-mobile/support',0700,true);
 foreach (['mock','pop-practice','migrations'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
 foreach (['mock-native.sql','mock-website-sync.sql','pop-mobile-grading.sql'] as $migration) {
     copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
 }
-foreach (['community/sharing.php','academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
+foreach (['support/service.php','community/sharing.php','academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
@@ -164,6 +165,19 @@ try{
         usleep(100000);
     }
     check($ready,'HTTP server starts');
+    [$status,$support]=request('/app/support/config',bearer:false);
+    check($status===200&&$support['data']['whatsapp_number']==='2349166272869','Mobile support uses a public contact configuration with the official default');
+    $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/mobile-support-0.10.26.sql'));
+    $supportRequest=['reference'=>'NU-APP-0123456789ABCDEF','category'=>'wallet','screen'=>'wallet_transaction','version'=>'0.10.26'];
+    [$status]=request('/app/support/initiate','POST',$supportRequest,false);
+    check($status===401,'Only an authenticated mobile account can record an initiation');
+    for($retry=0;$retry<2;$retry++){
+        [$status,$support]=request('/app/support/initiate','POST',$supportRequest);
+        check($status===200&&$support['data']['status']==='initiated'&&$support['data']['source']==='mobile_app',
+            'Mobile support retries record an initiation only');
+    }
+    check((int)$pdo->query('SELECT COUNT(*) FROM nu_mobile_support_events')->fetchColumn()===1,
+        'A repeated support reference creates no duplicate event');
     [$status]=request('/workspace','GET',null,false,true);
     check($status===401,'Ambient website cookie cannot authenticate the mobile API');
     [$status,$response,$headers]=request('/auth/login','POST',['email'=>'fixture@example.test','password'=>'fixture-password'],false);

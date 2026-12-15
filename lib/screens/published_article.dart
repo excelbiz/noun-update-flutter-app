@@ -102,7 +102,17 @@ class _ArticlePageState extends State<ArticlePage> {
                     borderRadius: BorderRadius.circular(16),
                     child: AspectRatio(
                       aspectRatio: 1.65,
-                      child: StoryArtwork(url: cover, cacheWidth: 1200),
+                      child: Semantics(button: true, label: 'View full article image',
+                        child: InkWell(
+                          onTap: () => showDialog<void>(context: context, builder: (context) => Dialog.fullscreen(
+                            child: Stack(fit: StackFit.expand, children: [
+                              InteractiveViewer(maxScale: 4, child: Image.network(cover, fit: BoxFit.contain)),
+                              Align(alignment: AlignmentDirectional.topEnd, child: SafeArea(child: CloseButton(onPressed: () => Navigator.pop(context)))),
+                            ]),
+                          )),
+                          child: StoryArtwork(url: cover, cacheWidth: 1200, fit: BoxFit.contain),
+                        )),
+
                     ),
                   ),
                 ],

@@ -25,6 +25,13 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "nounupdate/app_info").setMethodCallHandler { call, result ->
+            if (call.method == "version") {
+                @Suppress("DEPRECATION")
+                val version = packageManager.getPackageInfo(packageName, 0).versionName
+                result.success(version)
+            } else result.notImplemented()
+        }
         MethodChannel(messenger, "nounupdate/protected_reader").setMethodCallHandler { call, result ->
             val lease = call.arguments as? String ?: "reader"
             when (call.method) {

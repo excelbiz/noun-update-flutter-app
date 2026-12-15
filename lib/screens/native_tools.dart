@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../core/api_client.dart';
+import '../core/app_support.dart';
+import '../widgets/whatsapp_support.dart';
 import '../core/content_links.dart';
 import '../core/offline_materials.dart';
 import '../core/study_state_store.dart';
@@ -219,9 +221,15 @@ class _NativePdfState extends State<NativePdf>{
  ]):error!=null?Center(child:AsyncError(error!,_retry)):const Center(child:CircularProgressIndicator());
   // Retain the same viewer element and position when showing/hiding the toolbar.
   return Scaffold(appBar:fullScreen?null:AppBar(title:Text(widget.title,maxLines:2,overflow:TextOverflow.ellipsis),
-   actions:count==0?null:[
-    IconButton(tooltip:'Find a page',onPressed:_jump,icon:const Icon(Icons.search,size:20)),
-    PopupMenuButton<String>(onSelected:(value){
+   actions:[
+    if(error!=null) WhatsAppSupport(iconOnly:true,details:SupportContext(
+      category:purchased?SupportCategory.summaries:SupportCategory.materials,
+      origin:purchased?'summary_reader':'material_reader',
+      course:RegExp(r'\b[A-Z]{2,5}[0-9]{3}\b').firstMatch(widget.title.toUpperCase())?.group(0),
+      diagnostic:error is ApiException?(error as ApiException).code:null,
+    )),
+    if(count>0) IconButton(tooltip:'Find a page',onPressed:_jump,icon:const Icon(Icons.search,size:20)),
+    if(count>0) PopupMenuButton<String>(onSelected:(value){
      switch(value){
       case 'bookmark':unawaited(_setBookmark());
       case 'goto':if(bookmark!=null)turn(bookmark!);

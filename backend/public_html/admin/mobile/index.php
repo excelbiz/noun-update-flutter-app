@@ -21,6 +21,12 @@ if(defined('NU_MOBILE_MANAGEMENT_IN_POWER_SPACE') && NU_MOBILE_MANAGEMENT_IN_POW
 require_once $root.'/nu-mobile/companion/service.php';
 require_once $root.'/nu-mobile/editorial.php';
 $pdo=nu_auth_pdo();$service=new NuCompanion($pdo);
+$supportPath=$root.'/nu-mobile/support/service.php';
+$support=null;
+if(is_readable($supportPath)){
+ require_once $supportPath;
+ $support=new NuMobileSupport($pdo);
+}
 $editorial=new NuMobileEditorial($pdo,rtrim(getenv('NU_SITE_URL')?:'https://nounupdate.com','/'));
 function h(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function textInput(string $key,int $max=500):string{$v=$_POST[$key]??'';if(!is_string($v)||mb_strlen($v)>$max)throw new InvalidArgumentException('Invalid '.$key);return trim($v);}
@@ -41,6 +47,18 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
    foreach(['ad_free','premium_skins'] as $feature)$features[$feature]=isset($_POST[$feature]);
    $new=['premium_enabled'=>isset($_POST['premium_enabled']),'new_subscriptions_enabled'=>isset($_POST['new_subscriptions_enabled']),'renewals_enabled'=>isset($_POST['renewals_enabled']),'features'=>$features];
    $pdo->prepare('UPDATE nu_mobile_configuration SET premium_enabled=?,new_subscriptions_enabled=?,renewals_enabled=?,features_json=? WHERE id=1')->execute([(int)$new['premium_enabled'],(int)$new['new_subscriptions_enabled'],(int)$new['renewals_enabled'],json_encode($features)]);
+  }elseif($action==='support'&&$support!==null){
+   $row=row($pdo,'SELECT features_json FROM nu_mobile_configuration WHERE id=1 FOR UPDATE');
+   if(!$row)throw new InvalidArgumentException('Install the mobile configuration tables first.');
+   $features=json_decode($row['features_json'],true,32,JSON_THROW_ON_ERROR)?:[];
+   $old=$features['app_support']??[];
+   $new=NuMobileSupport::settings([
+    'whatsapp_number'=>textInput('whatsapp_number',15),
+    'support_hours'=>textInput('support_hours',120),
+    'response_time'=>textInput('response_time',120),
+   ]);
+   $features['app_support']=$new;
+   $pdo->prepare('UPDATE nu_mobile_configuration SET features_json=? WHERE id=1')->execute([json_encode($features,JSON_THROW_ON_ERROR)]);
   }elseif($action==='plan'){
    $id=textInput('plan_id',50);$old=row($pdo,'SELECT * FROM nu_mobile_premium_plans WHERE id=? FOR UPDATE',[$id]);if(!$old)throw new InvalidArgumentException('Plan not found.');
    $regular=moneyInput('regular_price');$promo=textInput('promo_price',16)===''?null:moneyInput('promo_price');
@@ -91,7 +109,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
    $new=$service->entitlement($target);
   }else throw new InvalidArgumentException('Invalid action.');
   $pdo->prepare('INSERT INTO nu_mobile_admin_audit(admin_id,account_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?)')->execute([$actor,$target,$action,json_encode($old),json_encode($new),$reason]);
-  $fragment=match($action){'editorial_post'=>'#posts','quote'=>'#quotes','paper_catalogue'=>'#papers',default=>''};
+  $fragment=match($action){'editorial_post'=>'#posts','quote'=>'#quotes','paper_catalogue'=>'#papers','support'=>'#support',default=>''};
   $pdo->commit();header('Location: '.$returnPage.'?saved=1'.$fragment,true,303);exit;
  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();error_log('[MOBILE ADMIN] '.$e->getMessage());$message=$e instanceof InvalidArgumentException?$e->getMessage():'The change could not be saved. Reload and try again.';}
 }
@@ -101,6 +119,8 @@ $quotes=$pdo->query('SELECT * FROM nu_mobile_motivation ORDER BY id DESC LIMIT 1
 try{$editorialPosts=$editorial->recent();}
 catch(PDOException $e){$editorialPosts=null;error_log('[MOBILE EDITORIAL ADMIN] Posts unavailable: '.$e->getCode());}
 
+$supportConfig=$support?->config();
+$supportEvents=$support?->latest();
 $active=(int)$pdo->query("SELECT COUNT(DISTINCT account_id) FROM nu_mobile_premium_subscriptions WHERE status='active' AND started_at<=UTC_TIMESTAMP() AND expires_at>UTC_TIMESTAMP()")->fetchColumn();
 function hiddenFields(string $action):void{global $csrf;echo '<input type="hidden" name="csrf" value="'.h($csrf).'"><input type="hidden" name="action" value="'.h($action).'">';}
 function reason():void{echo '<label>Reason for this change<input name="reason" required maxlength="500"></label><button>Save changes</button>';}
@@ -113,6 +133,24 @@ body{font:16px system-ui;background:#f4f7f2;color:#173a2a;margin:0}main{max-widt
 <?php if($message):?><p class="notice"><?=h($message)?></p><?php endif;?><?php if(isset($_GET['saved'])):?><p class="notice">Changes saved and audited.</p><?php endif;?>
 <p><strong><?=$active?></strong> active Premium accounts. Dates and promotion times below use UTC. Quotes use the Nigerian calendar date.</p>
 <section><h2>Premium master control</h2><form method="post"><?php hiddenFields('configuration');?><label><input type="checkbox" name="premium_enabled" <?=$config['premium_enabled']?'checked':''?>> Premium system enabled</label><label><input type="checkbox" name="new_subscriptions_enabled" <?=$config['new_subscriptions_enabled']?'checked':''?>> Allow new Premium purchases from the central wallet</label><label><input type="checkbox" name="renewals_enabled" <?=$config['renewals_enabled']?'checked':''?>> Allow Premium renewals/extensions from the central wallet</label><?php foreach(['ad_free'=>'Ad-free','premium_skins'=>'Premium skins'] as $k=>$label):?><label><input type="checkbox" name="<?=h($k)?>" <?=!empty($config['premium_features'][$k])?'checked':''?>> <?=h($label)?></label><?php endforeach;?><p>Wallet purchase switches are OFF by default. Enable them only after the latest mobile Premium backend is deployed and a real low-value test account has passed purchase, duplicate retry, insufficient balance and recovery checks.</p><?php reason();?></form></section>
+<?php if($supportConfig!==null):?>
+<section id="support"><h2>Mobile App Support</h2>
+<form method="post"><?php hiddenFields('support');?>
+<label>WhatsApp number in international digits<input name="whatsapp_number" required inputmode="numeric" maxlength="15" value="<?=h($supportConfig['whatsapp_number'])?>"></label>
+<label>Support availability<input name="support_hours" maxlength="120" value="<?=h($supportConfig['support_hours'])?>"></label>
+<label>Expected response time<input name="response_time" maxlength="120" value="<?=h($supportConfig['response_time'])?>"></label>
+<?php reason();?></form>
+<h3>WhatsApp support initiations</h3>
+<p>These records show where the student opened WhatsApp from the app. Message delivery is handled in WhatsApp.</p>
+<?php if($supportEvents===null):?><p>Import the mobile support migration to record signed-in requests.</p>
+<?php elseif(!$supportEvents):?><p>No mobile app support initiations recorded.</p>
+<?php else:?><div style="overflow:auto"><table><thead><tr>
+<th>Reference</th><th>Account ID</th><th>Category</th><th>Screen</th><th>Version</th><th>UTC</th>
+</tr></thead><tbody><?php foreach($supportEvents as $entry):?><tr>
+<?php foreach(['reference','account_id','category','screen','app_version','initiated_at'] as $field):?><td><?=h($entry[$field])?></td><?php endforeach;?>
+</tr><?php endforeach;?></tbody></table></div><?php endif;?>
+</section>
+<?php endif;?>
 <h2>Plans and promotions</h2><div class="grid"><?php foreach($plans as $p):?><section><h3><?=h($p['name'])?></h3><form method="post"><?php hiddenFields('plan');?><input type="hidden" name="plan_id" value="<?=h($p['id'])?>"><label><input type="checkbox" name="enabled" <?=$p['enabled']?'checked':''?>> Enabled</label><label>Regular price (NGN)<input name="regular_price" value="<?=h(number_format((int)$p['regular_price_minor']/100,2,'.',''))?>" required></label><label>Duration (calendar months)<input type="number" name="duration_months" min="1" max="24" value="<?=h($p['duration_months'])?>"></label><label>Display order<input type="number" name="sort_order" min="0" max="999" value="<?=h($p['sort_order'])?>"></label><label>Badge<input name="badge" value="<?=h($p['badge'])?>" maxlength="100"></label><label><input type="checkbox" name="promo_enabled" <?=$p['promo_enabled']?'checked':''?>> Promotion enabled</label><label>Promo price (NGN)<input name="promo_price" value="<?=$p['promo_price_minor']===null?'':h(number_format((int)$p['promo_price_minor']/100,2,'.',''))?>"></label><label>Promotion name<input name="promo_name" value="<?=h($p['promo_name'])?>" maxlength="100"></label><label>Promotion text<input name="promo_text" value="<?=h($p['promo_text'])?>" maxlength="250"></label><label>Starts (UTC)<input type="datetime-local" name="promo_starts_at" value="<?=h(dateValue($p['promo_starts_at']))?>"></label><label>Ends (UTC)<input type="datetime-local" name="promo_ends_at" value="<?=h(dateValue($p['promo_ends_at']))?>"></label><?php reason();?></form></section><?php endforeach;?></div>
 <section><h2>Complimentary access / payment reconciliation</h2><p>Never records a new payment or changes wallet balances. Use a verified central account ID.</p><form method="post"><?php hiddenFields('access');?><label>Central account ID<input type="number" min="1" name="account_id" required></label><label>Action<select name="mode"><option value="grant">Grant / extend complimentary access</option><option value="expire">Expire active access</option></select></label><label>Plan<select name="plan_id"><?php foreach($plans as $p):?><option value="<?=h($p['id'])?>"><?=h($p['name'])?></option><?php endforeach;?></select></label><label>Access expires (UTC)<input type="datetime-local" name="expires_at"></label><?php reason();?></form></section>
 <section id="papers">

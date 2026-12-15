@@ -6,7 +6,9 @@ final class NuAccountSettings {
     private const TEXT_SIZES=['Small','Default','Large','Extra Large'];
     private const FONTS=['Modern sans','Classic serif','Device font'];
     private const ACCENTS=['Emerald','Ocean','Plum','Terracotta'];
-    private const BOOLEAN_KEYS=['automatic','data_saver','notifications_enabled','notify_tmas','notify_exams','notify_results','notify_fees','notify_general'];
+    private const GLASS_STYLES=['classic','emerald','gold','midnight','pearl','sapphire','amethyst','obsidian','forest'];
+    private const SCHOLAR_STYLES=['classic','emerald','gold','midnight','minimalist','elite'];
+    private const BOOLEAN_KEYS=['scheduled','automatic','data_saver','notifications_enabled','notify_tmas','notify_exams','notify_results','notify_fees','notify_general'];
 
     public function __construct(private PDO $pdo) {}
 
@@ -14,6 +16,11 @@ final class NuAccountSettings {
         return [
             'automatic'=>true,
             'mode'=>'system',
+            'scheduled'=>false,
+            'dark_start'=>1140,
+            'dark_end'=>420,
+            'glass_style'=>null,
+            'scholar_style'=>null,
             'text_size'=>'Default',
             'font'=>'Modern sans',
             'accent'=>'Emerald',
@@ -55,9 +62,25 @@ final class NuAccountSettings {
         if(!is_string($next['text_size']??null)||!in_array($next['text_size'],self::TEXT_SIZES,true))throw new InvalidArgumentException('Choose a valid text size.');
         if(!is_string($next['font']??null)||!in_array($next['font'],self::FONTS,true))throw new InvalidArgumentException('Choose a valid reading font.');
         if(!is_string($next['accent']??null)||!in_array($next['accent'],self::ACCENTS,true))throw new InvalidArgumentException('Choose a valid accent colour.');
+        foreach(['glass_style'=>self::GLASS_STYLES,'scholar_style'=>self::SCHOLAR_STYLES] as $key=>$available){
+            if($next[$key]!==null&&!in_array($next[$key],$available,true))throw new InvalidArgumentException('Choose an available style.');
+        }
+        foreach(['dark_start','dark_end'] as $key){
+            if(!is_int($next[$key])||$next[$key]<0||$next[$key]>=1440)throw new InvalidArgumentException('Choose a valid dark mode time.');
+        }
+        if($next['dark_start']===$next['dark_end'])throw new InvalidArgumentException('Choose different start and end times.');
+        // Clients before 0.10.26 send the two legacy mode fields to change the display mode.
+        if(!array_key_exists('scheduled',$input)&&(array_key_exists('mode',$input)||array_key_exists('automatic',$input))){
+            $next['scheduled']=false;
+        }
         $clean=[
             'automatic'=>$next['automatic'],
             'mode'=>$next['mode'],
+            'scheduled'=>$next['scheduled'],
+            'dark_start'=>$next['dark_start'],
+            'dark_end'=>$next['dark_end'],
+            'glass_style'=>$next['glass_style'],
+            'scholar_style'=>$next['scholar_style'],
             'text_size'=>$next['text_size'],
             'font'=>$next['font'],
             'accent'=>$next['accent'],

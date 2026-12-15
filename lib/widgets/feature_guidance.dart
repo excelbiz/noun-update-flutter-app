@@ -21,6 +21,13 @@ class FeatureHelpScope extends InheritedWidget {
 }
 
 const _seenPrefix = 'nu-feature-introduction-v1.';
+
+Future<void> resetFeatureIntroductions() async {
+  final preferences = await SharedPreferences.getInstance();
+  for (final key in preferences.getKeys().where((key) => key.startsWith(_seenPrefix))) {
+    if (!await preferences.remove(key)) throw StateError('Could not reset the introductions.');
+  }
+}
 bool _introductionOpen = false;
 
 Future<bool> showFeatureIntroduction(BuildContext context, FeatureHelp guide) async {

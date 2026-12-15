@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../core/appearance.dart';
 import '../core/green_glass.dart';
 
 /// Pearl/mint surfaces with an inset glint and a forest-tinted drop shadow.
@@ -48,11 +52,16 @@ class _GlassPressState extends State<_GlassPress> {
     final reduce=MediaQuery.disableAnimationsOf(context);
     return AnimatedScale(
       scale: _pressed && !reduce ? .986 : 1,
-      duration:reduce?Duration.zero:const Duration(milliseconds:120),
+      duration:reduce?Duration.zero:const Duration(milliseconds:160),
       curve:Curves.easeOutCubic,
       child:DecoratedBox(decoration:widget.decoration,child:Material(
         type:MaterialType.transparency,borderRadius:widget.radius,
-        child:InkWell(borderRadius:widget.radius,onTap:widget.onTap,
+        child:InkWell(borderRadius:widget.radius,onTap: () {
+          if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) {
+            unawaited(HapticFeedback.selectionClick());
+          }
+          widget.onTap();
+        },
           onHighlightChanged:reduce?null:(pressed)=>setState(()=>_pressed=pressed),
           child:widget.child),
       )),
@@ -93,22 +102,22 @@ class GlassHero extends StatelessWidget {
   @override Widget build(BuildContext context){
     final radius=BorderRadius.circular(compact?12:15);
     final dark=Theme.of(context).brightness==Brightness.dark;
+    final tokens=GreenGlass.of(context);
+    final overlay=tokens?.bannerEnd??const Color(0xff00452f);
     return DecoratedBox(decoration:BoxDecoration(borderRadius:radius,boxShadow:[
       BoxShadow(color:Color(dark?0x77000605:0x2500502c),blurRadius:10,offset:const Offset(0,4)),
     ]),child:ClipRRect(borderRadius:radius,child:DecoratedBox(decoration:BoxDecoration(
-      gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:dark?
+      gradient:tokens?.banner??LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:dark?
         const [Color(0xff117941),Color(0xff074c2b),Color(0xff021f15)]:
-        GreenGlass.of(context)!=null
-         ? const [Color(0xff138352),Color(0xff075d40),Color(0xff003c2b)]
-         : const [Color(0xff10a343),Color(0xff087333),Color(0xff014328)])),
+        const [Color(0xff10a343),Color(0xff087333),Color(0xff014328)])),
       child:Stack(children:[
         if(photoAsset!=null)Positioned.fill(child:Align(alignment:Alignment.centerRight,
           child:FractionallySizedBox(widthFactor:.68,heightFactor:1,child:Image.asset(photoAsset!,
             fit:BoxFit.fitHeight,alignment:Alignment.centerRight,
             cacheWidth:640,errorBuilder:(_,__,___)=>const SizedBox.shrink())))),
-        if(photoAsset!=null)const Positioned.fill(child:DecoratedBox(decoration:BoxDecoration(
-          gradient:LinearGradient(colors:[Color(0xff00452f),Color(0xcf00452f),Color(0x0000452f)],
-            stops:[0,.46,.81])))),
+        if(photoAsset!=null)Positioned.fill(child:DecoratedBox(decoration:BoxDecoration(
+          gradient:LinearGradient(colors:[overlay,overlay.withValues(alpha:.81),overlay.withValues(alpha:0)],
+            stops:const [0,.46,.81])))),
         if(photoAsset==null&&GreenGlass.of(context)==null)const Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_GreenRibbons(gold:true)))),
         Padding(padding:compact?const EdgeInsets.fromLTRB(12,10,8,12):const EdgeInsets.fromLTRB(15,15,12,16),
           child:Row(children:[
@@ -203,7 +212,7 @@ class GlassSegments extends StatelessWidget {
         return Semantics(selected:active,button:true,child:Material(
           color:Colors.transparent,borderRadius:BorderRadius.circular(20),clipBehavior:Clip.antiAlias,
           child:Ink(decoration:BoxDecoration(borderRadius:BorderRadius.circular(20),
-            gradient:active?greenGlassButtonGradient:null),
+            gradient:active?GreenGlass.actionOf(context):null),
             child:InkWell(onTap:()=>onSelected(i),child:ConstrainedBox(
               constraints:const BoxConstraints(minHeight:44),
               child:Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:6),
@@ -243,7 +252,7 @@ class GlassAction extends StatelessWidget {
   final IconData? icon;
   @override Widget build(BuildContext context){
     final border=BorderRadius.circular(14);
-    return DecoratedBox(decoration:BoxDecoration(borderRadius:border,gradient:onPressed==null?null:greenGlassButtonGradient,
+    return DecoratedBox(decoration:BoxDecoration(borderRadius:border,gradient:onPressed==null?null:GreenGlass.actionOf(context),
       boxShadow:[if(onPressed!=null)const BoxShadow(color:Color(0x2900462d),blurRadius:7,offset:Offset(0,3))]),
       child:FilledButton(onPressed:onPressed,style:FilledButton.styleFrom(
         backgroundColor:Colors.transparent,shadowColor:Colors.transparent,foregroundColor:Colors.white,

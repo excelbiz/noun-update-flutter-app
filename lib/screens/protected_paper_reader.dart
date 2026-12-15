@@ -4,8 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_saver/file_saver.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
+import '../core/app_support.dart';
+import '../core/premium_service.dart';
+import '../widgets/whatsapp_support.dart';
 import '../widgets/native_ui.dart';
 
 class ProtectedPaperReader extends StatefulWidget {
@@ -14,6 +18,7 @@ class ProtectedPaperReader extends StatefulWidget {
     required this.api,
     required int paper,
     required this.title,
+    this.course,
   }) : _paper = paper,
        _summaryPath = null;
 
@@ -22,11 +27,13 @@ class ProtectedPaperReader extends StatefulWidget {
     required this.api,
     required String path,
     required this.title,
+    this.course,
   }) : _paper = null,
        _summaryPath = path;
 
   final ApiClient api;
   final String title;
+  final String? course;
   final int? _paper;
   final String? _summaryPath;
   String get path => _summaryPath ?? '/premium-papers/$_paper';
@@ -42,6 +49,17 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final String _lease = 'reader-${++_nextLease}';
   late final int _account;
+  late final String? _scope = PremiumService.instance.accountId;
+  SharedPreferences? _prefs;
+  bool _resuming = true;
+  int? _bookmark;
+  String get _position => 'nu-protected-position-v1.$_scope.${widget.path}';
+  SupportContext _support([Object? error]) => SupportContext(
+    category: widget._paper == null ? SupportCategory.summaries : SupportCategory.papers,
+    origin: widget._paper == null ? 'summary_reader' : 'premium_paper_reader',
+    course: widget.course ?? RegExp(r'\b[A-Z]{2,5}[0-9]{3}\b').firstMatch(widget.title.toUpperCase())?.group(0),
+    diagnostic: error is ApiException ? error.code : null,
+  );
   bool _visible = true;
   bool _downloadable = false;
   bool _exporting = false;
@@ -88,6 +106,20 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
     }
     _pages = pages;
     _revision = revision;
+    if (_resuming && _scope != null) {
+      try {
+        _prefs = await SharedPreferences.getInstance();
+        _page = _prefs?.getInt(_position) ?? 1;
+        final bookmarked = _prefs?.getInt('$_position.bookmark');
+        if (bookmarked != null && bookmarked >= 1 && bookmarked <= pages) _bookmark = bookmarked;
+      } catch (_) {
+        // Reading remains available when local progress storage is unavailable.
+      }
+    }
+    _resuming = false;
+    if (!mounted || _account != widget.api.sessionGeneration) {
+      throw const ApiException('Your account changed. Reopen your library.');
+    }
     _page = _page.clamp(1, _pages).toInt();
     _downloadable = data['downloadable'] == true;
     return widget.api.getProtectedPage(widget.path, _page, _revision);
@@ -130,12 +162,31 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
     }
   }
 
+  Future<void> _savePosition(int page) async {
+    try { await _prefs?.setInt(_position, page); } catch (_) {}
+  }
+
+  Future<void> _markPage() async {
+    final remove = _bookmark == _page;
+    final page = _page;
+    try {
+      final key = '$_position.bookmark';
+      if (remove) { await _prefs?.remove(key); } else { await _prefs?.setInt(key, page); }
+      if (mounted) setState(() => _bookmark = remove ? null : page);
+    } catch (_) {
+      if (mounted) nuMessage(context, 'Could not save your page bookmark.');
+    }
+  }
+
   void _turn(int page) {
     unawaited(_decoded?.evict() ?? Future<bool>.value(false));
     _decoded = null;
     setState(() {
       _page = page;
-      _image = widget.api.getProtectedPage(widget.path, page, _revision);
+      _image = widget.api.getProtectedPage(widget.path, page, _revision).then((bytes) {
+        if (mounted && _page == page && _account == widget.api.sessionGeneration) unawaited(_savePosition(page));
+        return bytes;
+      });
     });
   }
 
@@ -174,6 +225,7 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
   @override
   Widget build(BuildContext context) => NuPage(
     title: widget.title,
+    support: _support(),
     child: FutureBuilder<Uint8List>(
       future: _image,
       builder: (context, snapshot) {
@@ -185,10 +237,12 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: AsyncError(
-                '${snapshot.error ?? 'This page is unavailable.'}',
-                _reopen,
-              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                AsyncError(snapshot.error is ApiException
+                    ? (snapshot.error as ApiException).message
+                    : 'We could not open this document. Check your connection and try again.', _reopen),
+                WhatsAppSupport(details: _support(snapshot.error)),
+              ]),
             ),
           );
         }
@@ -211,6 +265,10 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
                 ),
               ),
             ),
+            LinearProgressIndicator(
+              value: _page / _pages, semanticsLabel: 'Reading progress',
+              minHeight: 2,
+            ),
             SafeArea(
               top: false,
               child: Row(
@@ -226,6 +284,18 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
                     tooltip: 'Next page',
                     onPressed: _page < _pages ? () => _turn(_page + 1) : null,
                     icon: const Icon(Icons.chevron_right),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Page bookmark',
+                    icon: Icon(_bookmark == _page ? Icons.bookmark : Icons.bookmark_border),
+                    onSelected: (action) {
+                      if (action == 'save') unawaited(_markPage());
+                      else if (_bookmark case final page?) _turn(page);
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: 'save', child: Text(_bookmark == _page ? 'Remove bookmark' : 'Bookmark this page')),
+                      if (_bookmark != null) PopupMenuItem(value: 'jump', child: Text('Go to page $_bookmark')),
+                    ],
                   ),
                   if (_downloadable)
                     IconButton(

@@ -75,6 +75,11 @@ try {
         catch (Throwable $e) { failure(400, 'INVALID_JSON', 'Send a valid request.'); }
         if (!is_array($body)) failure(400, 'INVALID_JSON', 'Send a valid request.');
     }
+    if ($method==='GET' && $route==='/app/support/config') {
+        require_once $root.'/nu-mobile/support/service.php';
+        header('Cache-Control: public, max-age=300');
+        response(['data'=>(new NuMobileSupport($pdo))->config()]);
+    }
     if ($method === 'POST' && $route === '/auth/login') {
         $identifier = $body['email'] ?? '';
         $password = $body['password'] ?? '';
@@ -547,6 +552,17 @@ try {
         }
         failure(405,'METHOD_NOT_ALLOWED','This saved-resource request is not supported.');
     }
+    if ($route==='/app/support/initiate') {
+        if ($method!=='POST') failure(405,'METHOD_NOT_ALLOWED','Open a mobile support request.');
+        require_once $root.'/nu-mobile/support/service.php';
+        try {
+            $result=(new NuMobileSupport($pdo))->initiate($accountId,$body);
+            if (($result['status']??null)==='rate_limited') failure(429,'SUPPORT_RATE_LIMIT','Try again later.');
+            response(['data'=>$result]);
+        } catch (InvalidArgumentException $error) {
+            failure(422,'INVALID_SUPPORT',$error->getMessage());
+        }
+    }
     if ($route==='/profile/settings') {
         require_once $root.'/nu-mobile/account-settings/service.php';
         $settings=new NuAccountSettings($pdo);
@@ -623,7 +639,8 @@ try {
         }
         response(['data'=>[
             'profile'=>['id'=>$accountId,'name'=>$account['display_name'] ?: 'Student','email'=>$account['email'],
-                'matric_number'=>$account['matric_no'] ?? null,'photo_revision'=>$photoRevision],
+                'matric_number'=>$account['matric_no'] ?? null,'photo_revision'=>$photoRevision,
+                'created_at'=>$account['created_at'] ?? null],
             'wallet'=>$walletSnapshot['wallet'],
             'wallet_warning'=>$walletWarning,
             'workspace'=>$bootstrapWorkspace,

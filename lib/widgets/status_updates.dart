@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/api_client.dart';
+import '../core/appearance.dart';
 import '../core/content_links.dart';
 import '../core/feature_help.dart';
 import 'feature_guidance.dart';
@@ -306,6 +307,13 @@ class StatusViewer extends StatefulWidget {
   State<StatusViewer> createState() => _StatusViewerState();
 }
 
+/// Give longer notices enough time to read at a steady pace.
+Duration statusReadingDuration(WebsiteStatus item) {
+  final text = item.caption.trim().isEmpty ? item.title : item.caption;
+  final words = RegExp(r'\S+').allMatches(text).length;
+  return Duration(seconds: (7 + (words / 3).ceil()).clamp(10, 90).toInt());
+}
+
 class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver {
   static const _background = Color(0xff101916);
   final _progress = ValueNotifier<double>(0);
@@ -325,6 +333,10 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
   var _seeking = false;
   int? _pointer;
   double _dragDown = 0;
+  Timer? _readingTimer;
+  int _readingMs = 0;
+  bool _playOnDemand = false;
+  bool _advancing = false;
   ImageProvider? _image;
   VideoPlayerController? _video;
 
@@ -341,9 +353,13 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
     });
   }
 
-  Future<void> _show(int index) async {
+  Future<void> _show(int index, {bool playNow = false}) async {
     final generation = ++_generation;
     _discardVideo();
+    _readingTimer?.cancel();
+    _readingTimer = null;
+    _readingMs = 0;
+    _advancing = false;
     _progress.value = 0;
     setState(() {
       _index = index;
@@ -352,7 +368,10 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
       _seeking = false;
       _ready = false;
       _failed = false;
+      _playOnDemand = !playNow && Appearance.instance.dataSaver &&
+          (_item.kind == StatusMedia.video || _item.kind == StatusMedia.audio);
     });
+    if (_playOnDemand) return;
     final item = _item;
     try {
       switch (item.kind) {
@@ -370,7 +389,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
               (MediaQuery.sizeOf(context).width *
                       MediaQuery.devicePixelRatioOf(context))
                   .round()
-                  .clamp(480, 1080);
+                  .clamp(360, Appearance.instance.dataSaver ? 480 : 1080);
           final image = ResizeImage(
             NetworkImage(item.media.toString()),
             width: width,
@@ -412,14 +431,33 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
     if (total > 0) {
       _progress.value = value.position.inMilliseconds.clamp(0, total) / total;
     }
-    if (value.isCompleted && !_paused && !_seeking) {
-      setState(() => _paused = true);
+    if (value.isCompleted && _play && !_advancing) {
+      _advancing = true;
+      final generation = _generation;
+      scheduleMicrotask(() {
+        if (mounted && generation == _generation && _play) _next();
+        else _advancing = false;
+      });
     }
   }
 
   void _syncPlayback() {
     final video = _video;
-    if (!_ready || _failed || video == null) return;
+    if (!_ready || _failed) return;
+    if (video == null) {
+      if (!_play) {
+        _readingTimer?.cancel();
+        _readingTimer = null;
+      } else {
+        _readingTimer ??= Timer.periodic(const Duration(milliseconds: 100), (_) {
+          final total = statusReadingDuration(_item).inMilliseconds;
+          _readingMs += 100;
+          _progress.value = (_readingMs / total).clamp(0.0, 1.0).toDouble();
+          if (_readingMs >= total) _next();
+        });
+      }
+      return;
+    }
     final play = _play && !video.value.isCompleted;
     if (video.value.isPlaying == play) return;
     unawaited((play ? video.play() : video.pause()).catchError((Object _) {
@@ -429,7 +467,16 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
 
   Future<void> _togglePause() async {
     final video = _video;
-    if (!_ready || video == null || _seeking) return;
+    if (_playOnDemand) {
+      await _show(_index, playNow: true);
+      return;
+    }
+    if (!_ready || _seeking) return;
+    if (video == null) {
+      setState(() => _paused = !_paused);
+      _syncPlayback();
+      return;
+    }
     if (video.value.isCompleted) {
       _seeking = true;
       try {
@@ -518,6 +565,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _discardVideo();
+    _readingTimer?.cancel();
     _progress.dispose();
     super.dispose();
   }
@@ -575,12 +623,11 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
                         onPressed: _toggleSound,
                         icon: Icon(_muted ? Icons.volume_off : Icons.volume_up),
                       ),
-                    if (mediaPlayer)
-                      IconButton(
-                        tooltip: _paused ? 'Play status' : 'Pause status',
-                        onPressed: _ready ? _togglePause : null,
-                        icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-                      ),
+                    IconButton(
+                      tooltip: _paused || _playOnDemand ? 'Play status' : 'Pause status',
+                      onPressed: _ready || _playOnDemand ? _togglePause : null,
+                      icon: Icon(_paused || _playOnDemand ? Icons.play_arrow : Icons.pause),
+                    ),
                     IconButton(
                       tooltip: 'Close status',
                       onPressed: _close,
@@ -681,12 +728,12 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 1.4),
-                child: i == _index && _video != null
+                child: i == _index && _ready
                     ? ValueListenableBuilder<double>(
                         valueListenable: _progress,
                         builder: (_, value, _) => _progressBar(value),
                       )
-                    : _progressBar(i < _index || (i == _index && _ready) ? 1 : 0),
+                    : _progressBar(i < _index ? 1 : 0),
               ),
             ),
         ],
@@ -716,6 +763,10 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
           ],
         ),
       );
+    }
+    if (_playOnDemand) {
+      return Center(child: FilledButton.icon(onPressed: _togglePause,
+        icon: const Icon(Icons.play_arrow_rounded), label: const Text('Play status')));
     }
     if (!_ready) {
       return const Center(

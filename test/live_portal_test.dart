@@ -481,14 +481,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(isSelected('Study'), isTrue);
 
-    await tester.tap(tab('Calendar'));
+    await tester.tap(tab('Updates'));
     await tester.pumpAndSettle();
-    expect(find.byType(NativeCalendar), findsOneWidget);
-    expect(isSelected('Calendar'), isTrue);
-    await tester.tap(tab('AI'));
+    expect(isSelected('Updates'), isTrue);
+    await tester.tap(tab('Connect'));
     await tester.pumpAndSettle();
-    expect(find.text('Your next study step'), findsOneWidget);
-    expect(isSelected('AI'), isTrue);
+    expect(find.text('Support Centre'), findsOneWidget);
+    expect(isSelected('Connect'), isTrue);
     await tester.tap(tab('Study'));
     await tester.pumpAndSettle();
 

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/green_glass.dart';
 import '../core/appearance.dart';
+import '../core/personal_style.dart';
+import '../core/premium_service.dart';
 import '../screens/live_portal.dart';
 import '../screens/glass_welcome.dart';
 
@@ -57,21 +59,24 @@ class _NounUpdateAppState extends State<NounUpdateApp> with WidgetsBindingObserv
   }
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Appearance.instance,
+    listenable: Listenable.merge([Appearance.instance, PremiumService.instance]),
     builder: (context, _) {
       final a = Appearance.instance;
       _lastMode = _mode;
+      final style = a.glassStyle ?? GlassStyle.fromLegacy(PremiumService.instance.effectiveSkin);
+      final reduced = a.reducedMotion || a.performanceMode ||
+          WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
       return MaterialApp(
         title: 'NOUN Update', debugShowCheckedModeBanner: false,
-        theme: buildGreenGlass(fontFamily: a.family),
-        darkTheme: buildGreenGlass(brightness: Brightness.dark, fontFamily: a.family),
+        theme: buildGreenGlass(fontFamily: a.family, style: style),
+        darkTheme: buildGreenGlass(brightness: Brightness.dark, fontFamily: a.family, style: style),
         themeMode: _mode,
-        themeAnimationDuration: WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations
-            ? Duration.zero : const Duration(milliseconds: 200),
+        themeAnimationDuration: reduced ? Duration.zero : const Duration(milliseconds: 210),
         builder: (context, child) {
           final media = MediaQuery.of(context);
           return MediaQuery(
-            data: media.copyWith(textScaler: _PreferredTextScaler(media.textScaler, a.textScale)),
+            data: media.copyWith(textScaler: _PreferredTextScaler(media.textScaler, a.textScale),
+              disableAnimations: media.disableAnimations || reduced),
             child: child!,
           );
         },
