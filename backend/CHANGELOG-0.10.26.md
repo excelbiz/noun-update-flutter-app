@@ -7,3 +7,5 @@
 - The Support Centre builds a reviewed WhatsApp draft with an app reference, installed version and available course or transaction context. Power Space can configure the contact details and view authenticated initiations.
 - Protected reading records the last page and a bookmark on the device. The article cover fits inside the reader and can be opened at full size.
 - Status notices advance at a reading pace based on their length. Data Saver requires an explicit tap before playing audio or video statuses.
+- Search covers course materials, Smart Course Summaries, eligible Premium Past Questions, tools and recent published updates. The Bookshelf links the existing purchase, saved-resource and download screens.
+- The dashboard suggests one activity for the published academic phase. The wallet balance animates when it changes.

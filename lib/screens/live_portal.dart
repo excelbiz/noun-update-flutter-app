@@ -1,3 +1,4 @@
+import 'student_search.dart';
 import '../core/app_config.dart';
 import '../core/app_support.dart';
 import '../core/personal_style.dart';
@@ -385,7 +386,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final page=switch(route){
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
    StudentRoute.studyHub=>NativeStudyHub(scope:workspace.scope,courses:List<String>.of(workspace.courses),
-    openCourse:_openStudyCourse,onMock:()=>_service({'id':'mock','label':'Mock Examination'}),onMaterials:()=>_service({'id':'courses','label':'Course Materials'}),
+    openCourse:_openStudyCourse,
+    onCourseMock:(course)=>_service({'id':'mock','label':'Mock Examination','course':course}),
+    onCoursePop:(course)=>_service({'id':'pop-practice','label':popTitle,'course':course}),onMaterials:()=>_service({'id':'courses','label':'Course Materials'}),
     onCourses:_courses,onSaved:_saved,onFocus:()=>_push(const FocusTimer()),
     onNews:()=>_push(NuPage(title:'NOUN News and Updates',child:_publishedFeed())),
     onTips:()=>_push(NuPage(title:'Study Tips',child:ListView(padding:const EdgeInsets.all(14),children:[
@@ -408,8 +411,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.tmaSolver=>_tmaSolver(),
    StudentRoute.community=>_communityPage(),
 
-   StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy,onWallet:_openWallet),
+   StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy,onWallet:_openWallet,initialCourse:s['course'] as String?),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses,
+     initialCourse:s['course'] as String?,
      onSignIn:() async => await _signInForStudy() ? workspace.scope : null),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount),
    StudentRoute.projectWriter=>ProjectWriter(api:api),
@@ -515,16 +519,24 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Widget _glassWallet()=>ListenableBuilder(listenable:_walletUpdates,builder:(context,_){
    final scheme=Theme.of(context).colorScheme;
    final history=records(wallet?['transactions']);
+   final balance=num.tryParse('${wallet?['balance_kobo']??''}');
+   Widget balanceCard(String title)=>GlassHero(title:title,
+     subtitle:profile==null?'Sign in to see your central wallet.':'Available wallet balance',
+     artwork:wallet==null?const Icon(Icons.account_balance_wallet_rounded,color:Color(0xffffd346),size:43):const SizedBox(),
+     compact:true);
    String type(Map row)=>'${row['type']??''}'.toLowerCase();
    bool payment(Map row)=>type(row)=='debit'||'${row['service']??''}'.contains('fund');
    final items=history.where((item)=>_walletFilter==0||(_walletFilter==1?type(item)=='credit':
      _walletFilter==2?type(item)=='debit':payment(item))).toList();
    return ListView(padding:const EdgeInsets.fromLTRB(14,8,14,26),children:[
     Stack(children:[
-     GlassHero(title:wallet==null?'Balance unavailable':_balanceVisible?naira(wallet!['balance_kobo']):'••••••',
-       subtitle:profile==null?'Sign in to see your central wallet.':'Available wallet balance',
-       artwork:wallet==null?const Icon(Icons.account_balance_wallet_rounded,color:Color(0xffffd346),size:43):const SizedBox(),
-       compact:true),
+     if(balance!=null&&_balanceVisible)
+       TweenAnimationBuilder<double>(
+         tween:Tween(end:balance.toDouble()),
+         duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:210),
+         builder:(context,value,_)=>balanceCard(naira(value.round())),
+       )
+     else balanceCard(wallet==null?'Balance unavailable':'••••••'),
      if(wallet!=null)Positioned(top:12,right:11,child:IconButton(
        tooltip:_balanceVisible?'Hide balance':'Show balance',
        onPressed:(){_balanceVisible=!_balanceVisible;_walletUpdates.value++;},
@@ -624,8 +636,37 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
   }
  }
- void _openPremiumPapers()=>_push(PremiumPapers(api:api,signedIn:profile!=null,
-  onSignIn:_signInForStudy,onWallet:_openWallet,onWalletChanged:_loadAccount),introduction:guideForService('premium-papers'));
+ void _openPremiumPapers({String query='',bool purchased=false})=>_push(PremiumPapers(api:api,signedIn:profile!=null,
+  initialQuery:query,showPurchases:purchased,onSignIn:_signInForStudy,onWallet:_openWallet,
+  onWalletChanged:_loadAccount),introduction:guideForService('premium-papers'));
+
+ void _openSearch()=>_push(StudentSearch(
+  api:api,scope:workspace.scope,courses:List<String>.of(workspace.courses),services:services,
+  posts:_published.posts(PostSource.values),onOpen:_service,onPost:_openStory,
+  onMaterial:(id,title)=>_push(NativePdf(api:api,path:'/materials/$id/pdf',title:title)),
+  onSummary:(code)=>_push(NativeSummary(api:api,code:code,signedIn:profile!=null,
+    userId:profile?['id']?.toString(),onSignIn:_signInForStudy)),
+  onPaper:(query)=>_openPremiumPapers(query:query),
+ ));
+ void _bookshelf()=>_push(NuPage(title:'Bookshelf', child:ListView(
+  padding:const EdgeInsets.fromLTRB(15,12,15,24),children:[
+   const GlassHero(title:'Academic bookshelf',subtitle:'Find your course reading and purchases',icon:Icons.local_library_outlined),
+   const SizedBox(height:10),
+   GlassRow(icon:Icons.description_outlined,title:'Purchased Summaries',onTap:()async{
+    if(profile!=null||await _signInForStudy()){if(mounted)await _push(OrdersPage(api:api));}
+   }),
+   GlassRow(icon:Icons.library_books_outlined,title:'Purchased Past Questions',onTap:()=>_openPremiumPapers(purchased:true)),
+   GlassRow(icon:Icons.bookmark_outline,title:'Saved Course Materials',onTap:_saved),
+   GlassRow(icon:Icons.download_outlined,title:'Downloads',onTap:()=>_push(NativeDownloads(api:api))),
+   FutureBuilder(future:StudyActivity.read(workspace.scope),builder:(context,snapshot){
+     final course=snapshot.data?.course;
+     return course!=null&&workspace.courses.contains(course)?GlassRow(
+       icon:Icons.play_circle_outline,title:'Continue reading',subtitle:course,
+       onTap:()=>_openStudyCourse(course)):const SizedBox.shrink();
+   }),
+  ],
+ )));
+
  Widget _communityPage()=>StudentCommunity(api:api,accountId:profile?['id']?.toString(),onSignIn:() async {
    if(!await _signInForStudy())return null;
    return profile?['id']?.toString();
@@ -878,8 +919,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Widget _glassProfile(double dockInset){
   final student=profile;
   final name='${student?['name']??'Your NOUN Update account'}';
+  final joined=DateTime.tryParse('${student?['created_at']??''}');
   return ListView(key:const PageStorageKey('glass-account'),padding:EdgeInsets.fromLTRB(13,8,13,25+dockInset),children:[
-   ScholarCard(
+   ListenableBuilder(
+    listenable:Listenable.merge([Appearance.instance,PremiumService.instance]),
+    builder:(context,_)=>ScholarCard(
     name:name,style:Appearance.instance.scholarStyle??switch(PremiumService.instance.effectiveProfileFrame){
      'academicGold'=>ScholarStyle.gold,'campusGreen'=>ScholarStyle.emerald,'futureGlow'=>ScholarStyle.midnight,
      'editorialInk'=>ScholarStyle.minimalist,_=>ScholarStyle.classic,
@@ -887,11 +931,14 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     details:student==null?['Sign in to sync your workspace and purchases.']:[
       if(_dashboardStudentDetails.isNotEmpty)_dashboardStudentDetails,
       if((workspace.details['Study centre']??'').isNotEmpty)workspace.details['Study centre']!,
+      if(joined!=null)'Joined ${MaterialLocalizations.of(context).formatMonthYear(joined)}',
+
     ],
     caption:student!=null&&PremiumService.instance.isPremium?'NOUN Update Premium':null,
     photo:student==null?null:AccountPhoto(photos:photos,name:name,size:55,camera:photoAvailable,onTap:_managePhoto),
     onEdit:student==null?null:_editGlassProfile,
-   ),
+   )),
+
    const SizedBox(height:10),
    if(student!=null)FutureBuilder(
     future:StudyActivity.read(workspace.scope),
@@ -916,6 +963,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    GlassRow(icon:Icons.badge_outlined,title:'Student details',compact:true,onTap:_setup),
    if(student!=null)GlassRow(icon:Icons.shopping_bag_outlined,title:'My Exam Summaries',compact:true,onTap:()=>_push(OrdersPage(api:api))),
    GlassRow(icon:Icons.account_balance_wallet_outlined,title:'Wallet & transactions',compact:true,onTap:_openWallet),
+   GlassRow(icon:Icons.local_library_outlined,title:'Bookshelf',compact:true,onTap:_bookshelf),
    GlassRow(icon:Icons.bookmark_outline,title:'Saved resources',compact:true,onTap:_saved),
    GlassRow(icon:Icons.download_outlined,title:'Downloads',compact:true,onTap:()=>_push(NativeDownloads(api:api))),
    GlassRow(icon:Icons.tune_rounded,title:'App Settings',compact:true,onTap:()=>_push(AppearanceSettings(api:api),introduction:guideForService('settings'))),
@@ -1054,7 +1102,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final premium=SkinTokens.of(context).skin.isPremium;
   final appBar=_glass?(tab==0?AppBar(
    toolbarHeight:46,titleSpacing:0,automaticallyImplyLeading:false,
-   actions:const [WhatsAppSupport(iconOnly:true)],
+   actions:[IconButton(tooltip:'Search NOUN Update',onPressed:_openSearch,icon:const Icon(Icons.search)),
+    const WhatsAppSupport(iconOnly:true)],
    title:DashboardHeader(
     onMenu:()=>_scaffoldKey.currentState?.openDrawer(),
     notifications:NotificationBell(updates:_published,onTap:_openNotifications,compactDot:true),
@@ -1064,7 +1113,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     icon:const Icon(Icons.chevron_left_rounded,size:28),color:Theme.of(context).colorScheme.primary),
    title:Text(switch(tab){1=>'Study',2=>'Tools',3=>_updatesSource?.label??'News & posts',8=>'Connect',6=>'Scholar AI',7=>'Academic Calendar',_=>'My Account'}),
    actions:[
-    if(tab==1)IconButton(tooltip:'Search tools',onPressed:()=>_dashboardAction('search'),icon:const Icon(Icons.search)),
+    if(tab==1||tab==3)IconButton(tooltip:'Search NOUN Update',onPressed:_openSearch,icon:const Icon(Icons.search)),
     IconButton(tooltip:'App guide',onPressed:_openAppGuide,icon:const Icon(Icons.help_outline_rounded)),
     NotificationBell(updates:_published,onTap:_openNotifications),
    ],

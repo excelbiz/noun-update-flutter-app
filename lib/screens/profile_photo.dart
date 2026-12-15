@@ -7,6 +7,8 @@ import 'package:image/image.dart' as im;
 import 'package:image_picker/image_picker.dart';
 
 import '../core/api_client.dart';
+import '../core/appearance.dart';
+import '../core/green_glass.dart';
 import '../core/profile_photo.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
@@ -27,7 +29,7 @@ class AccountPhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: photos,
+      listenable: Listenable.merge([photos,Appearance.instance]),
       builder: (context, _) {
         final scheme = Theme.of(context).colorScheme;
         final initials = name
@@ -38,6 +40,8 @@ class AccountPhoto extends StatelessWidget {
             .map((s) => String.fromCharCode(s.runes.first).toUpperCase())
             .join();
         final bytes = photos.bytes;
+        final style=Appearance.instance.scholarStyle;
+        final frame=style!=null?Color(style.frame):GreenGlass.of(context)?.jewel;
         final fallback = CircleAvatar(
             radius: size / 2,
             backgroundColor: scheme.primaryContainer,
@@ -54,7 +58,7 @@ class AccountPhoto extends StatelessWidget {
             decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: scheme.surface,
-                border: Border.all(color: scheme.outlineVariant),
+                border: Border.all(color: frame??scheme.outlineVariant,width:frame==null?1:2),
                 boxShadow: [
                   BoxShadow(
                       color: scheme.primary.withValues(alpha: .13),

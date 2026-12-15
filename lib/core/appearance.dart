@@ -139,7 +139,9 @@ class Appearance extends ChangeNotifier {
     try {
       await _persist();
     } catch (_) {
-      (reducedMotion, hapticFeedback, performanceMode) = previous;
+      reducedMotion = previous.$1;
+      hapticFeedback = previous.$2;
+      performanceMode = previous.$3;
       notifyListeners();
       rethrow;
     }

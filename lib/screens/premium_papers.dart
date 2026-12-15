@@ -16,6 +16,8 @@ class PremiumPapers extends StatefulWidget {
     required this.onSignIn,
     required this.onWallet,
     required this.onWalletChanged,
+    this.initialQuery='',
+    this.showPurchases=false,
   });
 
   final ApiClient api;
@@ -23,6 +25,8 @@ class PremiumPapers extends StatefulWidget {
   final Future<bool> Function() onSignIn;
   final VoidCallback onWallet;
   final Future<void> Function() onWalletChanged;
+  final String initialQuery;
+  final bool showPurchases;
 
   @override
   State<PremiumPapers> createState() => _PremiumPapersState();
@@ -31,13 +35,13 @@ class PremiumPapers extends StatefulWidget {
 class _PremiumPapersState extends State<PremiumPapers> {
   bool get _supportsReader => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   late bool _signedIn = widget.signedIn;
-  bool _purchases = false;
+  late bool _purchases = widget.showPurchases;
   bool _busy = false;
   bool _signingIn = false;
   bool _more = false;
   bool _enabled = true;
   bool _acting = false;
-  String _query = '';
+  late String _query = widget.initialQuery.trim();
   String? _semester, _error;
   int _page = 1;
   List<String> _semesters = [];

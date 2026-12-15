@@ -75,10 +75,11 @@ class _NativeInformationState extends State<NativeInformation> {
 class NativeStudyHub extends StatefulWidget {
   const NativeStudyHub({super.key, required this.scope, required this.onMaterials,
     required this.onCourses, required this.onSaved, required this.onFocus, this.onPop,this.onNews,this.onTips,
-    this.courses=const [],this.openCourse,this.onMock});
+    this.courses=const [],this.openCourse,this.onCourseMock,this.onCoursePop});
   final String scope;
   final VoidCallback onMaterials,onCourses,onSaved,onFocus;
-  final VoidCallback? onPop,onNews,onTips,onMock;
+  final VoidCallback? onPop,onNews,onTips;
+  final ValueChanged<String>? onCourseMock,onCoursePop;
   final List<String> courses;
   final Future<void> Function(String)? openCourse;
   @override State<NativeStudyHub> createState()=>_NativeStudyHubState();
@@ -121,7 +122,7 @@ class _NativeStudyHubState extends State<NativeStudyHub> {
     return NuPage(title:'Study Hub',child:ListView(padding:const EdgeInsets.fromLTRB(13,8,13,24),children:[
       if(GreenGlass.of(context)!=null)...[
         StudyPath(scope:widget.scope,courses:widget.courses,onCourses:widget.onCourses,
-          openCourse:widget.openCourse??((_)async{widget.onMaterials();}),onPop:widget.onPop,onMock:widget.onMock),
+          openCourse:widget.openCourse??((_)async{widget.onMaterials();}),onPop:widget.onCoursePop,onMock:widget.onCourseMock),
         const SizedBox(height:11),
         GlassRow(icon:Icons.event_note_outlined,title:'Daily Study Plan',compact:true,
           onTap:(){final target=_plan.currentContext;if(target!=null)Scrollable.ensureVisible(target,

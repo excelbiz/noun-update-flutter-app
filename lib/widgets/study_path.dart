@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../core/appearance.dart';
 import '../core/green_glass.dart';
+import '../core/study_activity.dart';
 import 'glass_components.dart';
 import 'native_ui.dart';
 
@@ -28,7 +29,7 @@ class StudyPath extends StatefulWidget {
   final List<String> courses;
   final VoidCallback onCourses;
   final Future<void> Function(String course) openCourse;
-  final VoidCallback? onMock, onPop;
+  final ValueChanged<String>? onMock, onPop;
 
   @override
   State<StudyPath> createState() => _StudyPathState();
@@ -44,6 +45,7 @@ class _StudyPathState extends State<StudyPath> {
   Timer? _releaseCue;
   int _cueRequest = 0;
   int _loadRequest = 0;
+  int _streak = 0;
   String? _error;
 
   String get _root => 'nu-study-path-v1.${widget.scope}.';
@@ -73,12 +75,15 @@ class _StudyPathState extends State<StudyPath> {
     final request = ++_loadRequest;
     try {
       final preferences = await _prefs;
+      final activity=await StudyActivity.read(widget.scope);
       if (!mounted || request != _loadRequest) return;
       final previous = preferences.getString('${_root}course');
       if (_loading && widget.courses.contains(previous)) _course = previous;
       setState(() {
         _sounds = preferences.getBool('${_root}sounds') ?? true;
-        _done = (preferences.getStringList(_path) ?? []).toSet();
+        final saved = preferences.getStringList(_path) ?? [];
+        _done = _Lesson.values.map((lesson) => lesson.name).where(saved.contains).toSet();
+        _streak=activity.streak(DateTime.now());
         _recall = preferences.getString(_note) ?? '';
         _loading = false;
         _error = null;
@@ -131,9 +136,9 @@ class _StudyPathState extends State<StudyPath> {
 
   Future<void> _playCue(bool goal) async {
     if (!_sounds) return;
+    final request=_cueRequest+1;
     await _stopCue();
-    if (!mounted || !_sounds) return;
-    final request = _cueRequest;
+    if (!mounted || !_sounds || request!=_cueRequest) return;
     final player = VideoPlayerController.asset(
       goal ? 'assets/sounds/study-goal.wav' : 'assets/sounds/study-step.wav',
       videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
@@ -168,6 +173,12 @@ class _StudyPathState extends State<StudyPath> {
         if (lesson == _Lesson.recall) _recall = note.trim();
       });
       final goal = next.length == _Lesson.values.length;
+      if (goal) {
+        await StudyActivity.completed(widget.scope, DateTime.now());
+        final activity=await StudyActivity.read(widget.scope);
+        if (!mounted) return;
+        setState(()=>_streak=activity.streak(DateTime.now()));
+      }
       if (Appearance.instance.hapticFeedback && !Appearance.instance.performanceMode) {
         unawaited(HapticFeedback.selectionClick());
       }
@@ -206,9 +217,9 @@ class _StudyPathState extends State<StudyPath> {
               OutlinedButton.icon(onPressed:()=>widget.openCourse(course),
                 icon:const Icon(Icons.menu_book_outlined),label:const Text('Open course materials')),
             if (lesson == _Lesson.practise)...[
-              if(widget.onMock!=null)OutlinedButton.icon(onPressed:widget.onMock,
+              if(widget.onMock!=null)OutlinedButton.icon(onPressed:()=>widget.onMock!(course),
                 icon:const Icon(Icons.quiz_outlined),label:const Text('Open Mock Examination')),
-              if(widget.onPop!=null)OutlinedButton.icon(onPressed:widget.onPop,
+              if(widget.onPop!=null)OutlinedButton.icon(onPressed:()=>widget.onPop!(course),
                 icon:const Icon(Icons.edit_note_outlined),label:const Text('Open POP Exam Practice')),
             ],
             if (!finished)
@@ -240,11 +251,17 @@ class _StudyPathState extends State<StudyPath> {
         icon:goalComplete?Icons.emoji_events_outlined:Icons.explore_outlined,
       ),
       const SizedBox(height:10),
-      Align(alignment:AlignmentDirectional.centerEnd,child:TextButton.icon(
-        onPressed:_loading?null:_toggleSounds,
-        icon:Icon(_sounds?Icons.volume_up_outlined:Icons.volume_off_outlined),
-        label:Text('Study sounds ${_sounds?'on':'off'}'),
-      )),
+      Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,
+        spacing:10,runSpacing:4,children:[
+          if(_streak>0)Chip(avatar:const Icon(Icons.local_fire_department_outlined,size:17),
+            label:Text('$_streak-day study streak')),
+          TextButton.icon(
+            onPressed:_loading?null:_toggleSounds,
+            icon:Icon(_sounds?Icons.volume_up_outlined:Icons.volume_off_outlined),
+            label:Text('Study sounds ${_sounds?'on':'off'}'),
+          ),
+        ]),
+
       if (_loading) const LinearProgressIndicator()
       else if (_error != null) AsyncError(_error!,_load)
       else if (_course == null) GlassRow(icon:Icons.add_circle_outline,title:'Add a course',
@@ -265,31 +282,88 @@ class _StudyPathState extends State<StudyPath> {
         ),
         const SizedBox(height:16),
         for(final lesson in _Lesson.values) ...[
-          Row(
-            crossAxisAlignment:CrossAxisAlignment.center,
-            children:[
-              AnimatedContainer(
-                duration:animation,width:48,height:48,
-                decoration:BoxDecoration(
-                  shape:BoxShape.circle,
-                  gradient:_done.contains(lesson.name)?GreenGlass.of(context)?.banner:null,
-                  color:_done.contains(lesson.name)?colors.primary:colors.primaryContainer,
-                ),
-                child:Icon(_done.contains(lesson.name)?Icons.check_rounded:lesson.icon,
-                  color:_done.contains(lesson.name)?Colors.white:colors.onPrimaryContainer),
-              ),
-              const SizedBox(width:9),
-              Expanded(child:GlassRow(icon:lesson.icon,title:lesson.title,subtitle:_done.contains(lesson.name)?'Complete':lesson.instruction,
-                compact:true,onTap:()=>_lesson(lesson))),
-            ],
+          _Station(
+            lesson:lesson, complete:_done.contains(lesson.name),
+            current:_Lesson.values.where((step)=>!_done.contains(step.name)).firstOrNull==lesson,
+            alternate:lesson==_Lesson.recall,
+            onTap:()=>_lesson(lesson),
           ),
-          if(lesson!=_Lesson.values.last)Padding(
-            padding:const EdgeInsetsDirectional.only(start:23),
-            child:Align(alignment:AlignmentDirectional.centerStart,
-              child:Container(width:2,height:14,color:colors.outlineVariant)),
-          ),
+          if(lesson!=_Lesson.values.last)
+            SizedBox(height:20,child:CustomPaint(painter:_PathConnector(
+              color:colors.outlineVariant,reverse:lesson==_Lesson.recall,
+              rightToLeft:Directionality.of(context)==TextDirection.rtl,
+            ))),
         ],
       ],
     ]);
   }
+}
+
+
+class _Station extends StatelessWidget {
+  const _Station({required this.lesson,required this.complete,required this.current,
+    required this.alternate,required this.onTap});
+
+  final _Lesson lesson;
+  final bool complete,current,alternate;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme=Theme.of(context);
+    final colors=theme.colorScheme;
+    final tokens=GreenGlass.of(context);
+    final motion=MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:210);
+    return GlassSurface(
+      radius:19,highlight:current,onTap:onTap,
+      padding:const EdgeInsets.fromLTRB(11,11,11,11),
+      child:Row(children:[
+        if(!alternate)...[_node(colors,tokens,motion),const SizedBox(width:12)],
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(lesson.title,style:theme.textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w800)),
+          const SizedBox(height:4),
+          Text(lesson.instruction,style:theme.textTheme.bodySmall?.copyWith(height:1.3,color:colors.onSurfaceVariant)),
+          if(complete)Padding(padding:const EdgeInsets.only(top:4),
+            child:Text('Complete',style:theme.textTheme.labelMedium?.copyWith(color:colors.primary))),
+        ])),
+        if(alternate)...[const SizedBox(width:12),_node(colors,tokens,motion)],
+        if(!alternate)const Icon(Icons.chevron_right_rounded,size:18),
+      ]),
+    );
+  }
+
+  Widget _node(ColorScheme colors,GreenGlass? tokens,Duration motion)=>AnimatedContainer(
+    duration:motion,width:52,height:52,
+    decoration:BoxDecoration(
+      borderRadius:BorderRadius.circular(18),
+      gradient:current||complete?tokens?.banner:null,
+      color:current||complete?colors.primary:colors.primaryContainer,
+    ),
+    child:Icon(complete?Icons.check_rounded:lesson.icon,
+      color:current||complete?(tokens==null?colors.onPrimary:Colors.white):colors.onPrimaryContainer),
+  );
+}
+
+class _PathConnector extends CustomPainter {
+  const _PathConnector({required this.color,required this.reverse,required this.rightToLeft});
+  final Color color;
+  final bool reverse,rightToLeft;
+
+  @override
+  void paint(Canvas canvas,Size size) {
+    final start=reverse==rightToLeft?32.0:size.width-32;
+    final end=size.width-start;
+    final path=Path()..moveTo(start,0)
+      ..cubicTo(start,size.height*.85,end,size.height*.15,end,size.height);
+    final paint=Paint()..color=color..strokeWidth=2..style=PaintingStyle.stroke;
+    for(final metric in path.computeMetrics()){
+      for(double start=0;start<metric.length;start+=9){
+        canvas.drawPath(metric.extractPath(start,(start+4).clamp(0.0,metric.length).toDouble()),paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PathConnector oldDelegate)=>
+      color!=oldDelegate.color||reverse!=oldDelegate.reverse||rightToLeft!=oldDelegate.rightToLeft;
 }

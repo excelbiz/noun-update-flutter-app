@@ -25,6 +25,7 @@ class _StyleCustomizerState extends State<StyleCustomizer> {
   late ScholarStyle profile = appearance.scholarStyle ?? ScholarStyle.classic;
   late bool dark = Theme.of(context).brightness == Brightness.dark;
   bool saving = false;
+  int _previewSection = 0;
 
   Future<void> _apply() async {
     setState(() => saving = true);
@@ -74,19 +75,23 @@ class _StyleCustomizerState extends State<StyleCustomizer> {
                 padding: const EdgeInsets.all(10),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (!widget.profileOnly) ...[
-                    GlassHero(title: 'Good evening', subtitle: 'Your study dashboard', icon: Icons.waving_hand_outlined),
-                    const SizedBox(height: 8),
-                    const GlassRow(icon: Icons.account_balance_wallet_outlined,
-                      title: 'Central Wallet', subtitle: 'Balance preview', compact: true),
-                    LinearProgressIndicator(value: .6, borderRadius: BorderRadius.circular(8)),
+                    GlassSegments(labels: const ['Home','Profile','Wallet'], selected: _previewSection,
+                      onSelected: (value) => setState(() => _previewSection=value)),
                     const SizedBox(height: 10),
                   ],
-                  ScholarCard(name: widget.name ?? 'Your student profile', style: profile, caption: profile.label),
-                  if (!widget.profileOnly) ...[
-                    const SizedBox(height: 10),
-                    GlassSegments(labels: const ['Home','Study','Profile'], selected: 0, onSelected: (_) {}),
+                  if(widget.profileOnly || _previewSection==1)
+                    ScholarCard(name: widget.name ?? 'Your student profile', style: profile, caption: profile.label),
+                  if(!widget.profileOnly && _previewSection==0)...[
+                    const GlassHero(title: 'Good evening', subtitle: 'Your study dashboard', icon: Icons.waving_hand_outlined),
                     const SizedBox(height: 8),
-                    const Text('Style preview', textAlign: TextAlign.center),
+                    LinearProgressIndicator(value: .6, borderRadius: BorderRadius.circular(8)),
+                    const SizedBox(height: 10),
+                    GlassAction(label:'Preview profile',onPressed:()=>setState(()=>_previewSection=1),icon:Icons.person_outline),
+                  ],
+                  if(!widget.profileOnly && _previewSection==2)...[
+                    const GlassHero(title:'Central Wallet',subtitle:'Balance card preview',icon:Icons.account_balance_wallet_outlined),
+                    const SizedBox(height:8),
+                    GlassRow(icon:Icons.receipt_long_outlined,title:'Transaction list preview',compact:true),
                   ],
                 ]),
               ),

@@ -94,8 +94,16 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
             onChanged:(value)async{try{await a.setTransparentDock(value);}catch(_){if(mounted)nuMessage(this.context,'The navigation preference could not be saved.');}}),
           SwitchListTile(title:const Text('Reduced motion'),value:a.reducedMotion,onChanged:(value)=>_effects(motion:value)),
           SwitchListTile(title:const Text('Haptic feedback'),value:a.hapticFeedback,onChanged:(value)=>_effects(haptic:value)),
+          TextButton(onPressed:()async{
+            try{
+              await a.change(display:DisplayPreference.automatic,style:GlassStyle.classic,
+                profileStyle:ScholarStyle.classic,textSize:'Default',font:'Modern sans',
+                startMinute:1140,endMinute:420,api:widget.api);
+              if(context.mounted)nuMessage(context,'Default appearance restored.');
+            }catch(_){if(context.mounted)nuMessage(context,'Appearance could not be reset.');}
+          },child:const Text('Restore default appearance')),
           const NuTitle('Performance and storage'),
-          SwitchListTile(title:const Text('Data Saver'),subtitle:const Text('Reduce status image quality and play status videos on demand.'),
+          SwitchListTile(title:const Text('Data Saver'),subtitle:const Text('Load smaller status previews and play status videos on demand.'),
             value:a.dataSaver,onChanged:saving?null:(value)=>save(dataSaver:value)),
           SwitchListTile(title:const Text('Performance Mode'),subtitle:const Text('Reduce motion and background blur.'),
             value:a.performanceMode,onChanged:(value)=>_effects(performance:value)),
