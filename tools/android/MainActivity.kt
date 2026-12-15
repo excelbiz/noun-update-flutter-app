@@ -48,8 +48,8 @@ class MainActivity : FlutterActivity() {
                 "microphonePermission" -> requestMicrophone(result)
                 "startVoice" -> startVoiceRecording(result)
                 "stopVoice" -> result.success(finishVoiceRecording(keep = true))
-                "pauseVoice" -> changeRecordingPause(paused = true, result)
-                "resumeVoice" -> changeRecordingPause(paused = false, result)
+                "pauseVoice" -> changeRecordingPause(paused = true, result = result)
+                "resumeVoice" -> changeRecordingPause(paused = false, result = result)
                 "voiceLevel" -> result.success(runCatching { recorder?.maxAmplitude }.getOrNull())
                 "cancelVoice" -> {
                     finishVoiceRecording(keep = false)

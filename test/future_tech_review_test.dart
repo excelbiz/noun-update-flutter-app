@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
+import 'package:noun_update_student_app/core/appearance.dart';
 import 'package:noun_update_student_app/core/premium_service.dart';
 import 'package:noun_update_student_app/core/skin_theme.dart';
 import 'package:noun_update_student_app/screens/live_portal.dart';
@@ -28,6 +29,8 @@ class TechReviewApi extends ApiClient {
  @override Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey})async{writes.add(path);throw const ApiException('Read-only style review.');}
 }
 void main(){
+ // Layout captures use a returning student without walkthrough overlays.
+ setUp(() => Appearance.instance.guidedHelp = false);
  TestWidgetsFlutterBinding.ensureInitialized();
  setUpAll(()async{
   await rootBundle.loadString('assets/data/services.json');
@@ -40,7 +43,7 @@ void main(){
  });
  for(final scenario in [(390.0,844.0,1.0,true),(390.0,1040.0,1.0,true),(390.0,844.0,1.0,false),(320.0,844.0,1.5,true),(320.0,844.0,1.5,false)]){
  testWidgets('Future Tech reference ${scenario.$1}x${scenario.$2} scale ${scenario.$3} dark ${scenario.$4}',(tester)async{
-  SharedPreferences.setMockInitialValues({});PremiumService.instance.clear();addTearDown(PremiumService.instance.clear);
+  SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});PremiumService.instance.clear();addTearDown(PremiumService.instance.clear);
   tester.view.physicalSize=Size(scenario.$1,scenario.$2);tester.view.devicePixelRatio=1;addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
   final api=TechReviewApi(),key=GlobalKey(),suffix='${scenario.$2.toInt()}-${scenario.$4?'dark':'light'}';final screenshots=scenario.$1==390;
   Widget wrap(Widget child)=>RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:buildSkinTheme(AppSkin.futureTech,brightness:scenario.$4?Brightness.dark:Brightness.light),builder:(c,child)=>MediaQuery(data:MediaQuery.of(c).copyWith(textScaler:TextScaler.linear(scenario.$3)),child:child!),home:child));
@@ -65,7 +68,7 @@ void main(){
   if(screenshots)await capture(tester,key,'future-signin-$suffix');expect(api.writes,isEmpty);expect(PremiumService.instance.isPremium,isFalse);
  });}
  for(final skin in AppSkin.values){for(final brightness in Brightness.values){testWidgets('Routes retain ${skin.label} ${brightness.name} and its form/dialog theme',(tester)async{
-  SharedPreferences.setMockInitialValues({});tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);final key=GlobalKey(),api=TechReviewApi();
+  SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);final key=GlobalKey(),api=TechReviewApi();
   final preview=Theme(data:buildSkinTheme(skin,brightness:brightness),child:Builder(builder:(c)=>Scaffold(body:Center(child:FilledButton(onPressed:()=>pushNu(c,NativeFees(api)),child:const Text('Open fee form'))))));
   await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:buildSkinTheme(AppSkin.defaultNoun),home:preview)));
   await tester.tap(find.text('Open fee form'));await tester.pumpAndSettle();

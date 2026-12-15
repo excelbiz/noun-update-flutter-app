@@ -574,9 +574,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final guide=guideForService(id);
   return guide==null||await showFeatureIntroduction(context,guide);
  }
- Future<void> _openTab(int value,{String? feature}) async {
+ Future<void> _openTab(int value) async {
   if(value==tab)return;
-  final id=feature??switch(value){1=>'study-hub',2=>'search',3=>'news',6=>'study-hub',7=>'calendar',_=>null};
+  final id=switch(value){3=>'news',6=>'study-hub',7=>'calendar',_=>null};
   if(id!=null&&!await _firstUse(id))return;
   if(mounted)setState(()=>tab=value);
  }

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
+import 'package:noun_update_student_app/core/appearance.dart';
 import 'package:noun_update_student_app/core/premium_service.dart';
 import 'package:noun_update_student_app/core/skin_theme.dart';
 import 'package:noun_update_student_app/screens/live_portal.dart';
@@ -26,6 +27,8 @@ class EditorialReviewApi extends ApiClient {
 }
 
 void main(){
+ // Layout captures use a returning student without walkthrough overlays.
+ setUp(() => Appearance.instance.guidedHelp = false);
  TestWidgetsFlutterBinding.ensureInitialized();
  setUpAll(()async{
    await rootBundle.loadString('assets/data/services.json');
@@ -35,7 +38,7 @@ void main(){
  });
  for(final scenario in [(390.0,844.0,1.0,false),(390.0,1040.0,1.0,false),(390.0,844.0,1.0,true),(320.0,844.0,1.0,false),(390.0,844.0,1.25,false),(320.0,844.0,1.5,false),(320.0,844.0,1.5,true)]){
   testWidgets('Elegant Editorial real layouts ${scenario.$1}x${scenario.$2} scale ${scenario.$3} dark ${scenario.$4}',(tester)async{
-   SharedPreferences.setMockInitialValues({});PremiumService.instance.clear();addTearDown(PremiumService.instance.clear);
+   SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});PremiumService.instance.clear();addTearDown(PremiumService.instance.clear);
    tester.view.physicalSize=Size(scenario.$1,scenario.$2);tester.view.devicePixelRatio=1;
    addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
    final api=EditorialReviewApi(),key=GlobalKey();

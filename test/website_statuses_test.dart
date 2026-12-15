@@ -129,6 +129,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Registration is open'));
+      await tester.pumpAndSettle();
+      expect(find.byType(StatusViewer), findsNothing);
+      await tester.tap(find.text('Open this tool'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(seconds: 90));

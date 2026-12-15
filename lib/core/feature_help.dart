@@ -312,7 +312,7 @@ const featureHelp = [
     'Send a message, reply to a student or manage this chat on your device.',
     [
       'Write a message and tap Send, or choose Attach media for photos, video or audio.',
-      'Tap Reply below a message to answer it with context.',
+      'Swipe right on a message to reply. Hold the microphone to record or tap it for hands-free.',
       'Open Chat options to pin this conversation or clear your local history.',
     ],
     openTool: false,

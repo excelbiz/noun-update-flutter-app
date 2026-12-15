@@ -95,7 +95,8 @@ void main() {
     for (final request in requests.skip(1)) {
       expect(request.url.queryParameters['revision'],revision);
       expect(request.url.queryParameters['format'],'json');
-      expect(request.headers['Accept'],'application/json, image/jpeg');
+      expect(request.headers.entries.any((header) =>
+          header.key.toLowerCase() == 'accept' && header.value == 'application/json, image/jpeg'), isTrue);
     }
     for (final request in requests) {
       expect(request.url.path,'/api/central/index.php');

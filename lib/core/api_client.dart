@@ -380,7 +380,9 @@ class ApiClient {
         throw const ApiException('Your account changed. Reopen your library.', code: 'SESSION_CHANGED');
       }
       if (response.statusCode != 200) _decode(response);
-      final mime = response.headers['content-type']?.split(';').first.trim().toLowerCase();
+      final mime = response.headers.entries
+          .where((header) => header.key.toLowerCase() == 'content-type')
+          .firstOrNull?.value.split(';').first.trim().toLowerCase();
       var image = response.bodyBytes;
       if (mime == 'application/json') {
         final envelope = _decode(response)['data'];
