@@ -37,7 +37,7 @@ def stamp_page(page, reference: str) -> None:
                          color=(0.03, 0.32, 0.19), fill_opacity=0.5, rotate=page.rotation)
 
 
-def encode_jpeg(pixmap) -> bytes:
+def encode_jpeg(pixmap) -> bytes | None:
     for quality in (84, 68, 52):
         try:
             result = pixmap.tobytes("jpeg", jpg_quality=quality)
@@ -47,9 +47,10 @@ def encode_jpeg(pixmap) -> bytes:
                 result = pixmap.pil_tobytes(format="JPEG", quality=quality)
             except (ImportError, AttributeError) as error:
                 raise ReaderIssue("NU_READER_DEPENDENCY") from error
-        if result.startswith(b"\xff\xd8\xff") and len(result) < 1_500_000:
+        if (result.startswith(b"\xff\xd8\xff") and result.endswith(b"\xff\xd9")
+                and len(result) < 1_500_000):
             return result
-    raise ReaderIssue("NU_READER_DOCUMENT")
+    return None
 
 
 def render_page(path: Path, number: int, reference: str, max_pages: int, max_bytes: int,
@@ -81,10 +82,16 @@ def render_page(path: Path, number: int, reference: str, max_pages: int, max_byt
             )
         page = document[max(0, number - 1)]
         stamp_page(page, reference)
-        scale = min(3, 1500 / max(page.rect.width, page.rect.height))
-        pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
-        jpeg = encode_jpeg(pixmap)
-        return str(len(document)).encode("ascii") if number == -1 else jpeg
+        long_edge = max(page.rect.width, page.rect.height)
+        if long_edge <= 0:
+            raise ReaderIssue("NU_READER_DOCUMENT")
+        for target in (1500, 1100, 760):
+            scale = min(3, target / long_edge)
+            pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
+            jpeg = encode_jpeg(pixmap)
+            if jpeg is not None:
+                return str(len(document)).encode("ascii") if number == -1 else jpeg
+        raise ReaderIssue("NU_READER_DOCUMENT")
 
 
 if __name__ == "__main__":

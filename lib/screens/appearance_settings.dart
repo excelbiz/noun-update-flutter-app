@@ -42,12 +42,12 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
       })),
     NuPanel(child:SwitchListTile(
       contentPadding:EdgeInsets.zero,
-      title:const Text('Guided tips',style:TextStyle(fontWeight:FontWeight.w700)),
-      subtitle:const Text('Show a short explanation at the top of supported screens.'),
+      title:const Text('First-use introductions',style:TextStyle(fontWeight:FontWeight.w700)),
+      subtitle:const Text('Show a brief walkthrough the first time you open each feature.'),
       value:a.guidedHelp,onChanged:saving?null:(value)async{
         setState(()=>saving=true);
         try{await a.setGuidedHelp(value);}
-        catch(_){if(mounted)nuMessage(context,'The guided tips preference could not be saved.');}
+        catch(_){if(mounted)nuMessage(context,'Your introduction preference could not be saved.');}
         finally{if(mounted)setState(()=>saving=false);}
       })),
     NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Text size',style:TextStyle(fontWeight:FontWeight.w700)),const SizedBox(height:8),Wrap(spacing:8,children:[for(final size in Appearance.textSizes.keys)ChoiceChip(label:Text(size),selected:a.textSize==size,onSelected:saving?null:(_)=>save(textSize:size))])])),

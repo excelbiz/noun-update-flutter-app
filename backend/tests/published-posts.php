@@ -31,3 +31,21 @@ check($blocks[4]['url']===$site.'/latestnews_images/students.jpg'&&$blocks[4]['h
     'Linked images keep the approved image URL and destination');
 check($blocks[6]['runs']===[['text'=>'Plain label also plain']],
     'Unsafe protocols and executable markup are excluded from article runs');
+
+$blocks=nu_post_blocks(<<<'HTML'
+    <p>Fees for this semester</p>
+    <table><caption>Undergraduate fees</caption>
+    <thead><tr><th rowspan="2">Programme</th><th colspan="2">Amount</th></tr>
+    <tr><th>New</th><th>Returning</th></tr></thead>
+    <tbody><tr><td>Science</td><td><a href="/fees">₦30,000</a></td><td>₦20,000<br>Per semester</td></tr></tbody></table>
+    <p>Check your study centre for more information.</p>
+    HTML,$site);
+$table=$blocks[1];
+check(array_column($blocks,'type')===['paragraph','table','paragraph']
+    &&$table['caption']['text']==='Undergraduate fees'
+    &&$table['rows'][0][0]['rowspan']===2&&$table['rows'][0][1]['colspan']===2,
+    'Tables stay between the surrounding paragraphs with cell spans, headers and captions');
+check($table['rows'][2][1]['runs']===[['text'=>'₦30,000','href'=>'/fees']]
+    &&$table['rows'][2][2]['text']==="₦20,000\nPer semester"
+    &&str_contains($table['text'],'Science | ₦30,000 | ₦20,000'),
+    'Table cells preserve formatted links and readable text for older clients');

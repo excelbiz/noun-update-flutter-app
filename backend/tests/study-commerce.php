@@ -376,6 +376,8 @@ try{
     check($status===200&&$json['data']['pages']===1,'The purchased private summary opens in the in-app reader');
     [$status,$bytes]=request($reader.'/page/1',null,'a',['revision'=>$revision]);
     check($status===200&&str_starts_with($bytes,"\xff\xd8\xff"),'The buyer receives a rendered page from the private master');
+    [$status,$packet]=request($reader.'/page/1',null,'a',['revision'=>$revision,'format'=>'json']);
+    check($status===200&&base64_decode($packet['data']['jpeg'],true)===$bytes,'Protected exam summaries also open over JSON');
     [$status,$secureCopy]=request($reader.'/export',['matric_number'=>'NOU233316694']);
     check($status===200&&str_starts_with($secureCopy,'%PDF-')&&str_contains($secureCopy,'/Encrypt')
         &&$debits()===5,'An existing summary purchase can save a password-protected PDF without a second debit');
@@ -436,6 +438,14 @@ try{
     check($status===200&&$entries===['Licensed website summary'=>$licenceReader,'Website wallet summary'=>$walletReader]
         &&!str_contains(json_encode($json),$licence)&&!str_contains(json_encode($json),$anotherMaster),
         'Website Purchases includes fulfilled wallet receipts and licensed items without exposing the licence or master');
+    [$status,$json]=request('/exam-summaries/ownership',query:['ids'=>'7,9,10,11']);
+    check($status===200&&array_column($json['data']['items'],'reader_path','file_id')===[7=>$reader,11=>$licenceReader,10=>$walletReader],
+        'Purchase checks match app, website wallet and licensed summaries by file ID and exclude refunds');
+    [$status,$json]=request('/exam-summaries/ownership',token:'b',query:['ids'=>'7,10,11']);
+    check($status===200&&$json['data']['items']===[],'Purchase checks are isolated to the signed-in account');
+    [$status,$json]=request('/orders');
+    check($status===200&&in_array('Private Exam Summary',array_column($json['data']['files'],'name'),true),
+        'The app bookshelf lists the purchased file names');
     foreach ([$walletReader,$licenceReader] as $websiteReader) {
         [$status,$json]=request($websiteReader.'/read');
         check($status===200&&$json['data']['pages']===1,'A paid website item opens in the private reader');

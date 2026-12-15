@@ -14,7 +14,7 @@ final class NuCommunity
     private const MAX_ROOM_MESSAGES = 600;
     private const STATUS_TTL = 86400;
     private const POST_TTL = 14 * 86400;
-    private const REACTIONS = ['like','love','support','celebrate'];
+    private const REACTIONS = ['like','love','support','celebrate','laugh','wow'];
     private ?string $quoteKey = null;
     private const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
     private const MEDIA = [

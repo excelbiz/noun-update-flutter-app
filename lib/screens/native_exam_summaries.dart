@@ -25,6 +25,8 @@ class ExamShop extends StatefulWidget {
 class _ExamShopState extends State<ExamShop> {
   final controller = TextEditingController();
   final selected = <int>{};
+  final _owned = <int, Map<String, dynamic>>{};
+  final _checked = <int>{};
   List<Map<String, dynamic>> rows = [];
   Map<String, dynamic>? quote;
   Object? error, paymentError;
@@ -64,17 +66,53 @@ class _ExamShopState extends State<ExamShop> {
         '/exam-summaries?q=${Uri.encodeQueryComponent(query)}&page=$requested',
       ));
       if (!mounted || revision != token) return;
+      final items = records(data['items']);
       setState(() {
-        rows = next
-            ? [...rows, ...records(data['items'])]
-            : records(data['items']);
+        rows = next ? [...rows, ...items] : items;
         page = requested;
         more = data['has_more'] == true;
       });
+      if (signedIn) await _checkOwnership(items.map((row) => row['id']).whereType<int>(), token);
     } catch (e) {
       if (mounted && revision == token) setState(() => error = e);
     } finally {
       if (mounted && revision == token) setState(() => loading = false);
+    }
+  }
+
+  Future<void> _checkOwnership(Iterable<int> input, int token) async {
+    final ids = input.toSet();
+    if (ids.isEmpty) return;
+    final session = widget.api.sessionGeneration;
+    final data = unpack(await widget.api.getJson('/exam-summaries/ownership?ids=${ids.join(',')}'));
+    if (!mounted || revision != token || session != widget.api.sessionGeneration) return;
+    setState(() {
+      _checked.addAll(ids);
+      _owned.removeWhere((id, _) => ids.contains(id));
+      for (final item in records(data['items'])) {
+        if (item['file_id'] case final int id when ids.contains(id)) {
+          _owned[id] = item;
+          if (selected.remove(id)) quote = null;
+        }
+      }
+    });
+  }
+
+  Future<void> _alreadyPurchased(Map<String, dynamic> item, String title) async {
+    final session = widget.api.sessionGeneration;
+    final read = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Already purchased'),
+        content: Text('You already purchased $title. It is in My Exam Summaries.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Read now')),
+        ],
+      ),
+    );
+    if (mounted && read == true && session == widget.api.sessionGeneration) {
+      await _openSummary(context, widget.api, item);
     }
   }
 
@@ -95,10 +133,21 @@ class _ExamShopState extends State<ExamShop> {
       paying = true;
       paymentError = null;
     });
+    var reload = false;
     try {
-      if (!signedIn && !await signIn()) return;
+      if (!signedIn) {
+        if (!await signIn()) return;
+        reload = true;
+      }
       if (!mounted) return;
       final session = widget.api.sessionGeneration;
+      await _checkOwnership(selected, revision);
+      if (!mounted || session != widget.api.sessionGeneration) return;
+      if (selected.isEmpty) {
+        nuMessage(context, 'The selected summaries are already in your PDF bookshelf.');
+        reload = true;
+        return;
+      }
       setState(() => confirming = true);
       final approved = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
@@ -132,11 +181,16 @@ class _ExamShopState extends State<ExamShop> {
       setState(() {
         quote = null;
         selected.clear();
+        for (final item in records(order['items'])) {
+          if (item['file_id'] case final int id) _owned[id] = item;
+        }
       });
+      reload = true;
       await pushNu(context, OrderPage(api: widget.api, id: '${order['id']}'));
     } catch (e) {
       if (mounted) {
         nuMessage(context, e is ApiException ? e.message : 'Check My Exam Summaries before retrying the payment.');
+        reload = reload || e is ApiException && e.code == 'ALREADY_OWNED';
         setState(() {
           paymentError = e;
           if (e is ApiException &&
@@ -154,11 +208,13 @@ class _ExamShopState extends State<ExamShop> {
         });
       }
     } finally {
-      if (mounted)
+      if (mounted) {
         setState(() {
           paying = false;
           confirming = false;
         });
+        if (reload) await load();
+      }
     }
   }
 
@@ -168,12 +224,14 @@ class _ExamShopState extends State<ExamShop> {
         actions: [
           IconButton(
               tooltip: 'My Exam Summaries',
-              icon: const Icon(Icons.shopping_bag_outlined),
+              icon: const Icon(Icons.shopping_cart_outlined),
               onPressed: paying
                   ? null
                   : () async {
-                      if (signedIn || await signIn()) if (context.mounted)
+                      if ((signedIn || await signIn()) && context.mounted) {
                         await pushNu(context, OrdersPage(api: widget.api));
+                        if (mounted) await load();
+                      }
                     }),
         ],
         child: Column(children: [
@@ -235,6 +293,28 @@ class _ExamShopState extends State<ExamShop> {
                                   id = int.tryParse('${rows[index]['id']}');
                               final chosen =
                                   id != null && selected.contains(id);
+                              final purchased = _owned[id];
+                              final name = '${row['name']}';
+                              if (purchased != null) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 7),
+                                  child: StudyFileRow(
+                                    icon: const PdfFileBadge(),
+                                    title: name,
+                                    subtitle: 'Already purchased · Read in app',
+                                    onTap: () => _alreadyPurchased(purchased, name),
+                                  ),
+                                );
+                              }
+                              if (signedIn && !_checked.contains(id)) {
+                                return GlassSurface(
+                                  child: ListTile(
+                                    leading: const PdfFileBadge(),
+                                    title: Text(name),
+                                    subtitle: Text(loading ? 'Checking your purchases…' : 'Refresh to check your purchases'),
+                                  ),
+                                );
+                              }
                               return Padding(
                                   padding: const EdgeInsets.only(bottom: 7),
                                   child: GlassSurface(
@@ -247,7 +327,12 @@ class _ExamShopState extends State<ExamShop> {
                                       value: chosen,
                                       onChanged: paying || id == null
                                           ? null
-                                          : (value) => setState(() {
+                                          : (value) {
+                                            if (value == true && selected.length >= 30) {
+                                              nuMessage(context, 'Choose up to 30 summaries per order.');
+                                              return;
+                                            }
+                                            setState(() {
                                                 if (value == true) {
                                                   selected.add(id);
                                                 } else {
@@ -255,7 +340,8 @@ class _ExamShopState extends State<ExamShop> {
                                                 }
                                                 quote = null;
                                                 paymentError = null;
-                                              }),
+                                            });
+                                          },
                                       secondary: const PdfFileBadge(),
                                       title: Text('${row['name']}',
                                           style: const TextStyle(
@@ -420,16 +506,11 @@ class _OrderReaderState extends State<_OrderReader> {
   void retry() => setState(() => order = load());
 
   void openItem(Map<String, dynamic> row) {
-    if (widget.id == null && !website) {
+    if (widget.id == null && !website && row['name'] == null) {
       pushNu(context, OrderPage(api: widget.api, id: '${row['id']}'));
       return;
     }
-    final title = '${row['name']}';
-    final readerPath = row['reader_path'];
-    pushNu(context, readerPath is String
-        ? ProtectedPaperReader.summary(api: widget.api, path: readerPath, title: title)
-        : NativePdf(api: widget.api,
-            path: website ? '${row['pdf_path']}' : '/downloads/${row['id']}/pdf', title: title));
+    _openSummary(context, widget.api, row);
   }
 
   @override
@@ -440,8 +521,9 @@ class _OrderReaderState extends State<_OrderReader> {
         child: FutureBuilder(
           future: order,
           builder: (context, snapshot) {
-            final rows = snapshot.connectionState == ConnectionState.done && snapshot.hasData
-                ? records(snapshot.data!['items'])
+            final data = snapshot.data;
+            final rows = snapshot.connectionState == ConnectionState.done && data != null
+                ? records(id == null && !website ? data['files'] ?? data['items'] : data['items'])
                 : <Map<String, dynamic>>[];
             return ListView(
                 padding: const EdgeInsets.fromLTRB(13, 12, 13, 22),
@@ -479,14 +561,12 @@ class _OrderReaderState extends State<_OrderReader> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 7),
                       child: StudyFileRow(
-                        icon: id == null && !website
+                        icon: row['name'] == null
                             ? const GlassLineIcon(Icons.receipt_long_outlined)
                             : const PdfFileBadge(),
-                        title: id == null && !website
-                            ? 'Order #${row['id']}'
-                            : '${row['name']}',
-                        subtitle: id == null && !website
-                            ? '${naira(row['total_kobo'])}  ·  ${row['created_at']}'
+                        title: '${row['name'] ?? 'Exam Summary purchase'}',
+                        subtitle: row['name'] == null
+                            ? 'Order #${row['id']} · ${naira(row['total_kobo'])}'
                             : row['reader_path'] is String
                                 ? 'Protected summary  ·  Read in app'
                                 : 'PDF  ·  Open in reader',
@@ -496,5 +576,18 @@ class _OrderReaderState extends State<_OrderReader> {
                 ]);
           },
         ));
+  }
+}
+
+Future<void> _openSummary(BuildContext context, ApiClient api, Map<String, dynamic> row) async {
+  final title = '${row['name'] ?? 'Exam Summary'}';
+  final readerPath = row['reader_path'];
+  final pdfPath = row['pdf_path'] ?? (row['id'] is int ? '/downloads/${row['id']}/pdf' : null);
+  if (readerPath is String) {
+    await pushNu(context, ProtectedPaperReader.summary(api: api, path: readerPath, title: title));
+  } else if (pdfPath is String) {
+    await pushNu(context, NativePdf(api: api, path: pdfPath, title: title));
+  } else {
+    nuMessage(context, 'This purchase has no reader link. Check My Exam Summaries or contact support.');
   }
 }

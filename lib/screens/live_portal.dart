@@ -91,7 +91,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(workspace.scope!=next.scope){timetable=null;timetableError=null;timetableLoading=false;}
   workspace=next;
  });await _refreshTimetable();}}
- void _courses()=>pushNu(context,MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label}))).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
+ void _courses()=>pushNu(context,MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label})),introduction:guideForService('my-courses')).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
  void _setup()=>pushNu(context,StudentSetup(workspace:workspace)).then((_) {if(mounted)setState((){});});
  void _saved()=>pushNu(context,NativeSavedResourcesPage(api:api,userId:profile?['id']?.toString(),onOpen:(item){
   final code='${item['course_code']??''}'.replaceAll(' ','').toUpperCase();
@@ -488,7 +488,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     (Icons.campaign_outlined,'NOUN News and Updates',()=>_service({'id':'news','label':'News'})),
     (Icons.groups_outlined,'Student Community',()=>_dashboardAction('community')),
     (Icons.upcoming_outlined,'Coming Soon',()=>_dashboardAction('coming-soon')),
-    (Icons.tune_rounded,'App Settings',()=>pushNu(context,AppearanceSettings(api:api))),
+    (Icons.tune_rounded,'App Settings',()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'))),
    ])GlassRow(icon:row.$1,title:row.$2,compact:true,onTap:(){Navigator.pop(context);row.$3();}),
    if(profile==null)GlassAction(label:'Sign in',onPressed:(){Navigator.pop(context);_login();}),
   ])));
@@ -496,7 +496,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  bool get _bold=>SkinTokens.of(context).skin==AppSkin.boldPremium;
  int get _visibleTab=>tab==5&&!_bold?4:tab;
  bool get _glass=>GreenGlass.of(context)!=null;
- void _openWallet(){if(_glass){pushNu(context,NuPage(title:'Wallet & Transactions',child:_glassWallet()));}else{setState(()=>tab=_bold?5:4);}}
+ Future<void> _openWallet() async {
+  if(!await _firstUse('wallet')||!mounted)return;
+  if(_glass){await pushNu(context,NuPage(title:'Wallet & Transactions',child:_glassWallet()));}
+  else{setState(()=>tab=_bold?5:4);}
+ }
  String get _walletLabel=>wallet==null?'—':(_bold||_tech)?editorialMoney(wallet!['balance_kobo']):naira(wallet!['balance_kobo']);
  List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','exam-summary']:_bold?['fees','past-questions','mock','exam-summary']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
  List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','tma-archive','mock','study-hub','pop-practice','exam-practice.html'].contains(s['id'])).toList();
@@ -566,6 +570,16 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final level=RegExp(r'^([1-9]00)(?:\s*(?:l|level))?$',caseSensitive:false).firstMatch(rawLevel);
   return [programme,level==null?rawLevel:'${level[1]} Level'].where((value)=>value.trim().isNotEmpty).join('  •  ');
  }
+ Future<bool> _firstUse(String id) async {
+  final guide=guideForService(id);
+  return guide==null||await showFeatureIntroduction(context,guide);
+ }
+ Future<void> _openTab(int value,{String? feature}) async {
+  if(value==tab)return;
+  final id=feature??switch(value){1=>'study-hub',2=>'search',3=>'news',6=>'study-hub',7=>'calendar',_=>null};
+  if(id!=null&&!await _firstUse(id))return;
+  if(mounted)setState(()=>tab=value);
+ }
  void _openAppGuide()=>pushNu(context,AppGuide(onOpen:_openGuideTool));
  Widget _guideButton()=>Align(
   alignment:AlignmentDirectional.centerStart,
@@ -574,7 +588,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  void _openGuideTool(String id){
   if(!mounted)return;
   switch(id){
-   case 'settings':pushNu(context,AppearanceSettings(api:api));return;
+   case 'settings':pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'));return;
    case 'reminders':_openReminders();return;
    case 'saved-items':_saved();return;
    case 'statuses':pushNu(context,StatusFeedPage(api:api,initial:widget.preview?_statusFeed:null));return;
@@ -590,17 +604,17 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  void _dashboardAction(String id){
   switch(id){
    case 'app-guide':_openAppGuide();
-   case 'scholar-ai':setState(()=>tab=6);
-   case 'academic-calendar-tab':setState(()=>tab=7);
+   case 'scholar-ai':_openTab(6);
+   case 'academic-calendar-tab':_openTab(7);
    case 'premium-papers':_openPremiumPapers();
    case 'study-rewards':pushNu(context,StudyRewards(activity:StudyActivity.read(workspace.scope)));
-   case 'community':pushNu(context,_communityPage());
+   case 'community':pushNu(context,_communityPage(),introduction:guideForService(id));
    case 'coming-soon':pushNu(context,const StudyRoadmap());
    default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
   }
  }
  void _openPremiumPapers()=>pushNu(context,PremiumPapers(api:api,signedIn:profile!=null,
-  onSignIn:_signInForStudy,onWallet:_openWallet,onWalletChanged:_loadAccount));
+  onSignIn:_signInForStudy,onWallet:_openWallet,onWalletChanged:_loadAccount),introduction:guideForService('premium-papers'));
  Widget _communityPage()=>StudentCommunity(api:api,accountId:profile?['id']?.toString(),onSignIn:() async {
    if(!await _signInForStudy())return null;
    return profile?['id']?.toString();
@@ -627,7 +641,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   loadCalendar:_loadDashboardCalendar,
   onCalendar:()=>_service({'id':'calendar','label':'Academic Calendar'}),
   onTimetable:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
- ));
+ ),introduction:guideForService('reminders'));
  Future<void> _refreshDashboard() async {
   final calendar=_loadDashboardCalendar();
   setState((){_dashboardCalendar=calendar;_dashboardQuoteRefresh++;_studyRevision++;});
@@ -673,7 +687,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   _openArticle(post.data);
  }
  void _openArticle(Map<String,dynamic> item)=>pushNu(context,ArticlePage(api:api,item:item));
- void _showUpdates([PostSource? source]){
+ Future<void> _showUpdates([PostSource? source]) async {
+  if(tab!=3&&!await _firstUse('news'))return;
+  if(!mounted)return;
   setState((){tab=3;_updatesSource=source;});
   _refreshNotifications();
  }
@@ -724,17 +740,17 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    services:services,api:api,courses:List<String>.from(workspace.courses),feed:feed,examSummary:_nextExamSubtitle,
    exam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,centre:workspace.details['Study centre'],userId:profile?['id']?.toString(),preview:widget.preview,
    onOpen:_service,onCourses:_courses,onSearch:()=>setState(()=>tab=2),onPremiumPapers:_openPremiumPapers,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
-   onArticle:(r)=>pushNu(context,ArticlePage(api:api,item:r)),extra:[_statusUpdates(),_guideButton(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),if(workspace.details.isEmpty)NuPanel(child:TextButton(onPressed:_setup,child:const Text('Set up your student details'))),MotivationCard(api:api,preview:widget.preview)]));
+   onArticle:(r)=>pushNu(context,ArticlePage(api:api,item:r)),extra:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),if(workspace.details.isEmpty)NuPanel(child:TextButton(onPressed:_setup,child:const Text('Set up your student details'))),MotivationCard(api:api,preview:widget.preview)]));
   if(SkinTokens.of(context).skin.isPremium){
     return RefreshIndicator(onRefresh:_refreshHome,child:PremiumHomeLayout(
-      greeting:_greeting,meta:_meta,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>pushNu(context,ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:()=>setState(()=>tab=2),nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),_guideButton(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
+      greeting:_greeting,meta:_meta,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>pushNu(context,ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:()=>setState(()=>tab=2),nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
       birthday:BirthdayBanner(name:'${profile?['name']??'Student'}'),motivation:MotivationCard(api:api,preview:widget.preview),latestUpdates:_news(compact:true),
       onSetup:_setup,onCourses:_courses,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),onStudy:()=>setState(()=>tab=1),onPremiumPapers:_openPremiumPapers,onOpen:_service,
     ));
   }
   return RefreshIndicator(onRefresh:_refreshHome,child:ListView(key:const PageStorageKey('home'),padding:const EdgeInsets.fromLTRB(20,20,20,28),children:[
    Text('YOUR STUDENT DASHBOARD',style:TextStyle(fontSize:11,letterSpacing:1.5,fontWeight:FontWeight.w700,color:Theme.of(context).colorScheme.primary)),
-   NuTitle(_greeting,subtitle:_meta),_guideButton(),_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),MotivationCard(api:api,preview:widget.preview),
+   NuTitle(_greeting,subtitle:_meta),_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),MotivationCard(api:api,preview:widget.preview),
    if(workspace.details.isEmpty)NuPanel(padding:0,child:_row('Make it your semester','Set up your student details',Icons.person_outline,_setup)),
    NuPanel(color:nuDeep,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('YOUR NEXT STEP',style:TextStyle(color:nuGold,fontSize:11,fontWeight:FontWeight.w800,letterSpacing:1.4)),const SizedBox(height:14),Text(workspace.courses.isEmpty?'Bring your courses together.':'Build a little progress today.',style:const TextStyle(color:Colors.white,fontSize:26,fontWeight:FontWeight.w800)),const SizedBox(height:10),Text(workspace.courses.isEmpty?'Add your registered courses to organise your study resources.':'${workspace.courses.length} courses saved. Choose a course and open its study resources.',style:const TextStyle(color:Colors.white70,height:1.5)),const SizedBox(height:18),FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:nuGold,foregroundColor:nuDeep),onPressed:_courses,icon:const Icon(Icons.arrow_forward),label:Text(workspace.courses.isEmpty?'Add My Courses':'Open My Courses'))])),
    NuPanel(padding:0,child:_row('Next examination',_nextExamSubtitle,Icons.event_outlined,()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}))),
@@ -828,7 +844,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    if(pendingReference!=null)NuPanel(child:Column(children:[const Text('A payment is awaiting confirmation.'),SelectableText(pendingReference!,style:const TextStyle(fontSize:11)),TextButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Recheck payment'))])),
    NuTitle('My account'),NuPanel(padding:0,child:Column(children:[ListTile(leading:Icon(Icons.description_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('My Exam Summaries'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,OrdersPage(api:api))),ListTile(leading:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary),title:const Text('Profile details'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount())),if(PremiumService.instance.isPremium)ListTile(leading:Icon(Icons.auto_awesome_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('Profile style'),subtitle:const Text('Premium frame and profile appearance'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,ProfileCosmeticsPage(api:api,name:'${profile!['name']}')).then((_)=>setState((){})))])),
    OutlinedButton(onPressed:busy?null:()=>_run(_glassSignOut),child:const Text('Sign out')),
-  ],const NuTitle('Library & membership'),NuPanel(padding:0,child:Column(children:[_row('Saved items','Your reading list',Icons.bookmark_border,_saved),_row('Downloads','Manage offline resources',Icons.download_outlined,()=>pushNu(context,NativeDownloads(api:api))),_row('Premium','Membership and benefits',Icons.workspace_premium_outlined,()=>pushNu(context,PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount)))])),if(profile!=null)NuPanel(padding:0,child:_row('Birthday','Let NOUN Update celebrate with you',Icons.cake_outlined,()=>pushNu(context,BirthdaySettings(api:api)).then((_){if(mounted)setState((){});}))),NuPanel(padding:0,child:_row('Saved Motivation','Your favourite quotes',Icons.favorite_border,()=>pushNu(context,SavedMotivation(api:api)))),const NuTitle('Preferences'),NuPanel(padding:0,child:ListTile(leading:const Icon(Icons.tune_rounded),title:const Text('Appearance & settings'),subtitle:const Text('Reading font, display mode and connection'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,AppearanceSettings(api:api)))),NuPanel(padding:0,child:Column(children:[_row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),_row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Website passwords and payment keys are never stored in the app. Sign out from Profile to end your session.'))))))])),const NuTitle('Help & support'),_guideButton(),const WhatsAppSupport(),const NuPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
+  ],const NuTitle('Library & membership'),NuPanel(padding:0,child:Column(children:[_row('Saved items','Your reading list',Icons.bookmark_border,_saved),_row('Downloads','Manage offline resources',Icons.download_outlined,()=>pushNu(context,NativeDownloads(api:api))),_row('Premium','Membership and benefits',Icons.workspace_premium_outlined,()=>pushNu(context,PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount)))])),if(profile!=null)NuPanel(padding:0,child:_row('Birthday','Let NOUN Update celebrate with you',Icons.cake_outlined,()=>pushNu(context,BirthdaySettings(api:api)).then((_){if(mounted)setState((){});}))),NuPanel(padding:0,child:_row('Saved Motivation','Your favourite quotes',Icons.favorite_border,()=>pushNu(context,SavedMotivation(api:api)))),const NuTitle('Preferences'),NuPanel(padding:0,child:ListTile(leading:const Icon(Icons.tune_rounded),title:const Text('Appearance & settings'),subtitle:const Text('Reading font, display mode and connection'),trailing:const Icon(Icons.chevron_right),onTap:()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings')))),NuPanel(padding:0,child:Column(children:[_row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),_row('Security','Account and session information',Icons.lock_outline,()=>pushNu(context,const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Website passwords and payment keys are never stored in the app. Sign out from Profile to end your session.'))))))])),const NuTitle('Help & support'),_guideButton(),const WhatsAppSupport(),const NuPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
   if(_glass)NuPanel(padding:0,child:Column(children:[
    _row('About NOUN Update','Who we are',Icons.info_outline,()=>_service({'id':'about','label':'About NOUN Update'})),
    _row('Privacy Policy','How your data is handled',Icons.privacy_tip_outlined,()=>_service({'id':'privacy-policy','label':'Privacy Policy'})),
@@ -873,7 +889,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    GlassRow(icon:Icons.account_balance_wallet_outlined,title:'Wallet & transactions',compact:true,onTap:_openWallet),
    GlassRow(icon:Icons.bookmark_outline,title:'Saved resources',compact:true,onTap:_saved),
    GlassRow(icon:Icons.download_outlined,title:'Downloads',compact:true,onTap:()=>pushNu(context,NativeDownloads(api:api))),
-   GlassRow(icon:Icons.tune_rounded,title:'App Settings',compact:true,onTap:()=>pushNu(context,AppearanceSettings(api:api))),
+   GlassRow(icon:Icons.tune_rounded,title:'App Settings',compact:true,onTap:()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'))),
    GlassRow(icon:Icons.notifications_none_rounded,title:'Notifications',compact:true,onTap:_openNotifications),
    GlassRow(icon:Icons.workspace_premium_outlined,title:'Premium',compact:true,onTap:()=>pushNu(context,PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount))),
    if(student!=null)GlassRow(icon:Icons.cake_outlined,title:'Birthday preferences',compact:true,onTap:()=>pushNu(context,BirthdaySettings(api:api)).then((_){if(mounted)setState((){});})),
@@ -896,7 +912,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Widget _profile({double dockInset=0}){
   if(_glass)return _glassProfile(dockInset);
   if(SkinTokens.of(context).skin!=AppSkin.elegantEditorial)return _standardProfile();
-  void settings()=>pushNu(context,AppearanceSettings(api:api));
+  void settings()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'));
   void edit()=>profile==null?_setup():pushNu(context,NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount());
   void history()=>pushNu(context,NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(18),children:[for(final t in records(wallet?['transactions']))NuPanel(child:ListTile(title:Text('${t['title']}'),subtitle:Text('${t['created_at']}'),trailing:Text(naira(t['amount_kobo'])))),if(records(wallet?['transactions']).isEmpty)const Text('No wallet transactions yet.')])));
   return ListView(key:const PageStorageKey('profile'),padding:const EdgeInsets.fromLTRB(16,14,16,28),children:[
@@ -997,7 +1013,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     IconButton(tooltip:'App guide',onPressed:_openAppGuide,icon:const Icon(Icons.help_outline_rounded)),
     NotificationBell(updates:_published,onTap:_openNotifications),
    ],
-  )):_tech?TechTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',scale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):_bold?BoldTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',textScale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialTopBar(page:tab,textScale:MediaQuery.textScalerOf(context).scale(14)/14,greeting:_editorialGreeting,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api))):premium?PremiumTopBar(onTools:()=>setState(()=>tab=2),onRefresh:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),onNotifications:_openNotifications):AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:38),const SizedBox(width:10),Expanded(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('Your academic companion',style:TextStyle(fontSize:9,color:const Color(0xffc9e9dc)))])))]),actions:[IconButton(tooltip:'Search tools',onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.search)),IconButton(tooltip:'Refresh',onPressed:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),icon:const Icon(Icons.refresh,size:21)),IconButton(tooltip:'Notifications',onPressed:_openNotifications,icon:const Icon(Icons.notifications_none_rounded))]);
+  )):_tech?TechTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',scale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'))):_bold?BoldTopBar(page:tab,name:'${workspace.details['Name']??profile?['name']??'NOUN Student'}',textScale:MediaQuery.textScalerOf(context).scale(14)/14,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'))):SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialTopBar(page:tab,textScale:MediaQuery.textScalerOf(context).scale(14)/14,greeting:_editorialGreeting,onNotifications:_openNotifications,onSettings:()=>pushNu(context,AppearanceSettings(api:api),introduction:guideForService('settings'))):premium?PremiumTopBar(onTools:()=>setState(()=>tab=2),onRefresh:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),onNotifications:_openNotifications):AppBar(backgroundColor:nuDeep,foregroundColor:Colors.white,title:Row(children:[const BrandLogo(size:38),const SizedBox(width:10),Expanded(child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('NOUN Update',style:TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('Your academic companion',style:TextStyle(fontSize:9,color:const Color(0xffc9e9dc)))])))]),actions:[IconButton(tooltip:'Search tools',onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.search)),IconButton(tooltip:'Refresh',onPressed:()=>_run(()async{await Future.wait([_loadAccount(),_refreshStatusUpdates()]);await _refreshTimetable();if(mounted)setState(()=>feed=_feed());}),icon:const Icon(Icons.refresh,size:21)),IconButton(tooltip:'Notifications',onPressed:_openNotifications,icon:const Icon(Icons.notifications_none_rounded))]);
   if(_glass){
    return ListenableBuilder(listenable:Appearance.instance,builder:(context,_){
    // Collapse the overlay while the keyboard is present, and leave enough
@@ -1022,7 +1038,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      0=>GlassDockTab.home,1=>GlassDockTab.study,4=>GlassDockTab.account,
      6=>GlassDockTab.ai,7=>GlassDockTab.calendar,_=>null,
     },
-    onSelected:(destination)=>setState(()=>tab=switch(destination){
+    onSelected:(destination)=>_openTab(switch(destination){
      GlassDockTab.home=>0,GlassDockTab.study=>1,GlassDockTab.account=>4,
      GlassDockTab.ai=>6,GlassDockTab.calendar=>7,
     }),
@@ -1031,7 +1047,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
   return Scaffold(backgroundColor:SkinTokens.of(context).skin==AppSkin.elegantEditorial?const Color(0xff003c29):premium?SkinTokens.of(context).background:nuDeep,appBar:appBar,
    body:ClipRRect(borderRadius:BorderRadius.vertical(top:Radius.circular((_bold||_tech)?0:premium?SkinTokens.of(context).radius:25)),child:SkinBackdrop(child:Column(children:[if(busy)const LinearProgressIndicator(minHeight:2),Expanded(child:SafeArea(top:false,child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),5=>_bold?_boldWallet():_profile(),_=>_profile()}))]))),
-   bottomNavigationBar:_tech?TechNavigation(index:_visibleTab,onChanged:(v)=>setState(()=>tab=v),onCourses:_courses):premium?PremiumBottomNavigation(index:_visibleTab,onChanged:(v)=>setState(()=>tab=v)):NavigationBar(height:64,selectedIndex:_visibleTab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:[NavigationDestination(icon:const Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded,color:Theme.of(context).colorScheme.primary),label:'Home'),const NavigationDestination(icon:Icon(Icons.menu_book_outlined),label:'Study'),const NavigationDestination(icon:Icon(Icons.grid_view_rounded),label:'Tools'),const NavigationDestination(icon:Icon(Icons.newspaper_outlined),label:'Updates'),const NavigationDestination(icon:Icon(Icons.person_outline_rounded),label:'Profile')]),
+   bottomNavigationBar:_tech?TechNavigation(index:_visibleTab,onChanged:_openTab,onCourses:_courses):premium?PremiumBottomNavigation(index:_visibleTab,onChanged:_openTab):NavigationBar(height:64,selectedIndex:_visibleTab,onDestinationSelected:_openTab,destinations:[NavigationDestination(icon:const Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded,color:Theme.of(context).colorScheme.primary),label:'Home'),const NavigationDestination(icon:Icon(Icons.menu_book_outlined),label:'Study'),const NavigationDestination(icon:Icon(Icons.grid_view_rounded),label:'Tools'),const NavigationDestination(icon:Icon(Icons.newspaper_outlined),label:'Updates'),const NavigationDestination(icon:Icon(Icons.person_outline_rounded),label:'Profile')]),
   );
  }
 }

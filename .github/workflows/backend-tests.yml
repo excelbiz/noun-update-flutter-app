@@ -103,8 +103,8 @@ jobs:
             public_html/nu-mobile/mobile-admin.local.example.php
             public_html/power-space/mobile-app-management.php
           )
-          zip -q -r ../NOUN-Update-0.10.24-cPanel-Update.zip \
-            INSTALL-MOBILE-0.10.24.md INSTALL-MOBILE-0.10.23.md INSTALL-MOBILE-0.10.21.md INSTALL-EXAM-SUMMARY-REPAIR.md \
+          zip -q -r ../NOUN-Update-0.10.25-cPanel-Update.zip \
+            INSTALL-MOBILE-0.10.25.md INSTALL-MOBILE-0.10.24.md INSTALL-MOBILE-0.10.23.md INSTALL-MOBILE-0.10.21.md INSTALL-EXAM-SUMMARY-REPAIR.md \
             public_html/api/{central,v1,generate-exam.php,mock/wallet-purchase.php,premium-tma/mobile.php} \
             public_html/{activate_course_process.php,exam-practice.html,nu-mobile} \
             public_html/power-space/mobile-{study-setup,exam-summary-files,community}.php \
@@ -116,7 +116,7 @@ jobs:
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.24-cPanel-Update.zip
+            NOUN-Update-0.10.25-cPanel-Update.zip
             NOUN-Update-Mobile-Power-Space-Admin.zip
           if-no-files-found: error
           retention-days: 14

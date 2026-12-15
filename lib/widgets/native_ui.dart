@@ -15,7 +15,10 @@ Color nuTint(BuildContext context)=>Theme.of(context).colorScheme.primaryContain
 String naira(dynamic kobo)=>'₦${((num.tryParse('$kobo')??0)/100).toStringAsFixed(2)}';
 Map<String,dynamic> unpack(Map<String,dynamic> r)=>Map<String,dynamic>.from(r['data'] as Map);
 List<Map<String,dynamic>> records(dynamic x)=>(x as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
-Future<T?> pushNu<T>(BuildContext context,Widget page){
+Future<T?> pushNu<T>(BuildContext context,Widget page,{FeatureHelp? introduction}) async {
+ final guide=introduction??(page is FeatureHelpScope?page.guide:null);
+ if(guide!=null&&!await showFeatureIntroduction(context,guide))return null;
+ if(!context.mounted)return null;
  final navigator=Navigator.of(context);
  if(GreenGlass.of(context)!=null){
   final reduced=MediaQuery.disableAnimationsOf(context);
@@ -145,7 +148,7 @@ class NuPage extends StatelessWidget {const NuPage({super.key,required this.titl
    icon:const Icon(Icons.help_outline_rounded),
   ),
  ];
- final body=GuidedBody(guide:guide,child:child);
+ final body=child;
  if(GreenGlass.of(context)!=null)return Scaffold(
   appBar:AppBar(
    title:Text(title,maxLines:2,overflow:TextOverflow.ellipsis),actions:appBarActions,

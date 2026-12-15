@@ -87,7 +87,7 @@ final class NuSummaryReader
     {
         $path=$this->master($source);
         $revision=substr(hash('sha256',$source.':'.filemtime($path).':'.filesize($path)),0,16);
-        if ($page===null) return ['revision'=>$revision,'pages'=>$this->renderer->count($path,self::MAX_PAGES,self::MAX_BYTES),'downloadable'=>true];
+        if ($page===null) return ['revision'=>$revision,'pages'=>$this->renderer->checkFirstPage($path,self::MAX_PAGES,self::MAX_BYTES),'downloadable'=>true];
         if ($expected!==$revision) throw new NuFailure(409,'SUMMARY_UPDATED','Reopen the summary to read its current version.');
         $watermark=strtoupper(substr(hash('sha256','noun-summary:'.$account.':'.$source),0,12));
         return $this->renderer->page($path,$page,$watermark,self::MAX_PAGES,self::MAX_BYTES);

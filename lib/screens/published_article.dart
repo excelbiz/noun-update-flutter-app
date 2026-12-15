@@ -155,6 +155,9 @@ class _ArticlePageState extends State<ArticlePage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final type = block['type'];
+    if (type == 'table') {
+      return _ArticleTable(block: block, base: base, style: bodyStyle, onLink: _open);
+    }
     if (type == 'image') {
       final image = publishedImageUrl(block['url']);
       final link = contentLink(block['href'], relativeTo: base);
@@ -232,6 +235,164 @@ class _ArticlePageState extends State<ArticlePage> {
       child: paragraph,
     );
   }
+}
+
+class _ArticleTable extends StatefulWidget {
+  const _ArticleTable({
+    required this.block,
+    required this.base,
+    required this.style,
+    required this.onLink,
+  });
+
+  final Map<String, dynamic> block;
+  final Uri base;
+  final TextStyle style;
+  final Future<void> Function(Uri) onLink;
+
+  @override
+  State<_ArticleTable> createState() => _ArticleTableState();
+}
+
+class _ArticleTableState extends State<_ArticleTable> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rawRows = (widget.block['rows'] as List? ?? []).whereType<List>();
+    final caption = widget.block['caption'];
+    final rows = <List<_TableCellData>>[];
+    var columns = 0;
+    for (final rawRow in rawRows) {
+      final row = <_TableCellData>[
+        if (rows.isNotEmpty)
+          for (final cell in rows.last)
+            if (cell.rowsLeft > 1) cell.continueInNextRow(),
+      ];
+      var start = 0;
+      for (final cell in rawRow.whereType<Map<String, dynamic>>()) {
+        final span = ((cell['colspan'] as int?) ?? 1).clamp(1, 30).toInt();
+        for (final occupied in [...row]..sort((a, b) => a.start.compareTo(b.start))) {
+          if (start < occupied.end && start + span > occupied.start) start = occupied.end;
+        }
+        row.add(_TableCellData(start, span, (cell['rowspan'] as int?) ?? 1, cell));
+        start += span;
+      }
+      if (row.isEmpty) continue;
+      row.sort((a, b) => a.start.compareTo(b.start));
+      if (row.last.end > columns) columns = row.last.end;
+      rows.add(row);
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 19),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (caption is Map<String, dynamic> && '${caption['text'] ?? ''}'.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _ArticleParagraph(
+                runs: articleRuns(caption, widget.base),
+                style: widget.style.copyWith(fontWeight: FontWeight.w700),
+                onLink: widget.onLink,
+              ),
+            ),
+          LayoutBuilder(builder: (context, constraints) {
+            final width = (columns * 124.0).clamp(constraints.maxWidth, double.infinity).toDouble();
+            final scrollable = width > constraints.maxWidth;
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: DecoratedBox(
+                decoration: BoxDecoration(border: Border.all(color: colors.outlineVariant)),
+                child: Scrollbar(
+                  controller: _scroll,
+                  thumbVisibility: scrollable,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.only(bottom: scrollable ? 9 : 0),
+                    child: SizedBox(
+                      width: width,
+                      child: Column(
+                        children: [
+                          for (final row in rows)
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (var index = 0; index < row.length; index++) ...[
+                                    if (row[index].start > (index == 0 ? 0 : row[index - 1].end))
+                                      Spacer(flex: row[index].start - (index == 0 ? 0 : row[index - 1].end)),
+                                    Expanded(flex: row[index].span, child: _cell(row[index], row == rows.last)),
+                                  ],
+                                  if (row.last.end < columns) Spacer(flex: columns - row.last.end),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(_TableCellData cell, bool lastRow) {
+    final colors = Theme.of(context).colorScheme;
+    final header = cell.data['header'] == true;
+    final rule = BorderSide(color: colors.outlineVariant);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: header ? colors.secondaryContainer : colors.surfaceContainerLow,
+        border: BorderDirectional(
+          end: rule,
+          bottom: cell.rowsLeft == 1 || lastRow ? rule : BorderSide.none,
+        ),
+      ),
+      child: cell.continued
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              child: Semantics(
+                header: header,
+                child: _ArticleParagraph(
+                  runs: articleRuns(cell.data, widget.base),
+                  style: widget.style.copyWith(
+                    fontSize: 15,
+                    height: 1.4,
+                    color: header ? colors.onSecondaryContainer : colors.onSurface,
+                    fontWeight: header ? FontWeight.w700 : null,
+                  ),
+                  onLink: widget.onLink,
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _TableCellData {
+  const _TableCellData(this.start, this.span, this.rowsLeft, this.data, {this.continued = false});
+  final int start, span, rowsLeft;
+  final Map<String, dynamic> data;
+  final bool continued;
+  int get end => start + span;
+
+  _TableCellData continueInNextRow() =>
+      _TableCellData(start, span, rowsLeft - 1, data, continued: true);
 }
 
 class _ArticleParagraph extends StatefulWidget {

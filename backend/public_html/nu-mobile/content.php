@@ -31,7 +31,8 @@ function nu_content_map(): array {
 }
 function nu_text(string $html): string {
     $html=preg_replace('#<(script|style)\b[^>]*>.*?</\1>#is','',$html)??'';
-    $html=preg_replace('#</(?:p|div|h[1-6]|li)>|<br\s*/?>#i',"\n\n",$html)??'';
+    $html=preg_replace('#</t[dh]>#i',' ',$html)??'';
+    $html=preg_replace('#</(?:p|div|h[1-6]|li|tr|caption)>|<br\s*/?>#i',"\n\n",$html)??'';
     return trim(html_entity_decode(strip_tags($html),ENT_QUOTES|ENT_HTML5,'UTF-8'));
 }
 function nu_post_image(string $source,string $site): ?string {
@@ -79,27 +80,47 @@ function nu_post_blocks(string $html,string $site): array {
             $runs[]=['text'=>$text]+$format;
         }
     };
-    $flush=static function(string $type='paragraph')use(&$blocks,&$runs):void{
+    $takeRuns=static function()use(&$runs):array{
         while($runs&&trim($runs[0]['text'])==='')array_shift($runs);
         while($runs&&trim($runs[array_key_last($runs)]['text'])==='')array_pop($runs);
-        if($runs&&count($blocks)<120){
+        if($runs){
             $runs[0]['text']=ltrim($runs[0]['text']);
             $last=array_key_last($runs);
             $runs[$last]['text']=rtrim($runs[$last]['text']);
+        }
+        $result=$runs;
+        $runs=[];
+        return $result;
+    };
+    $flush=static function(string $type='paragraph')use(&$blocks,$takeRuns):void{
+        $runs=$takeRuns();
+        if($runs&&count($blocks)<120){
             $legacyText=($type==='bullet'?'• ':'').implode('',array_column($runs,'text'));
             $blocks[]=['type'=>$type,'text'=>$legacyText,'runs'=>$runs];
         }
-        $runs=[];
     };
-    $walk=static function(DOMNode $node,array $format=[],string $block='paragraph')
-        use(&$walk,&$blocks,&$runs,$site,$append,$flush):void{
-        if(count($blocks)>=120)return;
+    $walk=static function(DOMNode $node,array $format=[],string $block='paragraph',bool $inCell=false)
+        use(&$walk,&$blocks,&$runs,$site,$append,$flush,$takeRuns):void{
+        if(!$inCell&&count($blocks)>=120)return;
         if($node instanceof DOMText){$append($node->nodeValue??'',$format);return;}
         if(!$node instanceof DOMElement)return;
         $tag=strtolower($node->tagName);
         if(in_array($tag,['script','style','iframe','object','noscript','template'],true))return;
         if($tag==='br'){$runs[]=['text'=>"\n"]+$format;return;}
+        if($tag==='table'&&!$inCell){
+            $flush($block);
+            if(count($blocks)<120){
+                $table=nu_post_table($node,static function(DOMElement $cell)use(&$walk,$takeRuns,$format):array{
+                    foreach($cell->childNodes as $child)$walk($child,$format,'paragraph',true);
+                    $runs=$takeRuns();
+                    return ['text'=>implode('',array_column($runs,'text')),'runs'=>$runs];
+                });
+                if($table!==null)$blocks[]=$table;
+            }
+            return;
+        }
         if($tag==='img'){
+            if($inCell){$append($node->getAttribute('alt'),$format);return;}
             $image=nu_post_image($node->getAttribute('src')?:$node->getAttribute('data-src'),$site);
             if($image!==null){
                 $flush($block);
@@ -117,6 +138,12 @@ function nu_post_blocks(string $html,string $site): array {
             'p','div','article','section','figure','ol','ul'=>$block,
             default=>null,
         };
+        if($inCell){
+            if($type!==null&&$runs)$runs[]=['text'=>"\n"]+$format;
+            foreach($node->childNodes as $child)$walk($child,$format,$block,true);
+            if($type!==null||in_array($tag,['td','th','tr'],true))$runs[]=['text'=>"\n"]+$format;
+            return;
+        }
         if($type!==null)$flush($block);
         foreach($node->childNodes as $child)$walk($child,$format,$type??$block);
         if($type!==null)$flush($type);
@@ -124,6 +151,38 @@ function nu_post_blocks(string $html,string $site): array {
     foreach($root->childNodes as $child)$walk($child);
     $flush();
     return $blocks;
+}
+
+function nu_post_table(DOMElement $table,Closure $content): ?array {
+    $caption=[];
+    foreach($table->childNodes as $child){
+        if($child instanceof DOMElement&&$child->tagName==='caption'){
+            $caption=$content($child);
+            break;
+        }
+    }
+
+    $rows=[];
+    foreach($table->getElementsByTagName('tr') as $row){
+        $parent=$row->parentNode;
+        $inHeader=$parent instanceof DOMElement&&$parent->tagName==='thead';
+        if($parent instanceof DOMElement&&in_array($parent->tagName,['thead','tbody','tfoot'],true))$parent=$parent->parentNode;
+        if(!$parent?->isSameNode($table))continue;
+        $cells=[];
+        foreach($row->childNodes as $cell){
+            if(!$cell instanceof DOMElement||!in_array($cell->tagName,['th','td'],true))continue;
+            $cells[]=$content($cell)+[
+                'header'=>$inHeader||$cell->tagName==='th',
+                'colspan'=>max(1,min(30,(int)$cell->getAttribute('colspan'))),
+                'rowspan'=>max(1,min(400,(int)$cell->getAttribute('rowspan'))),
+            ];
+        }
+        if($cells)$rows[]=$cells;
+    }
+    if(!$rows)return null;
+    $lines=array_map(static fn(array $row):string=>implode(' | ',array_column($row,'text')),$rows);
+    return ['type'=>'table','caption'=>$caption,'rows'=>$rows,
+        'text'=>trim(($caption['text']??'')."\n".implode("\n",$lines))];
 }
 
 function nu_posts(PDO $db,array $config,string $category,int $page=1,?int $id=null): array {

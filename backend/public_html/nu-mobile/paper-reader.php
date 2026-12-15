@@ -248,7 +248,12 @@ function nu_mobile_send_encrypted_pdf(array $file): never
 
 function nu_mobile_reader_image(string $image): never
 {
-    header('Cache-Control: private, no-store');
+    header('Cache-Control: private, no-store, no-transform');
+    if (($_GET['format']??null)==='json') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['data'=>['jpeg'=>base64_encode($image)]],JSON_THROW_ON_ERROR);
+        exit;
+    }
     header('Content-Type: image/jpeg');
     header('Content-Length: '.strlen($image));
     echo $image;

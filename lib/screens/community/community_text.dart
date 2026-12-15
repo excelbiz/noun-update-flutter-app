@@ -16,6 +16,8 @@ const communityReactions = {
   'love': ('❤️', 'Love'),
   'support': ('🙌', 'Support'),
   'celebrate': ('🎉', 'Celebrate'),
+  'laugh': ('😂', 'Laugh'),
+  'wow': ('😮', 'Wow'),
 };
 
 Future<String?> askCommunityReport(BuildContext context) => showDialog<String>(

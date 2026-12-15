@@ -63,25 +63,46 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
 
   Future<void> _react(Map<String, dynamic> item) async {
     if (_reacting.contains(item['id'])) return;
-    final reaction = await showDialog<String>(
+    final reaction = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('React to this update'),
-        children: [
-          for (final entry in communityReactions.entries)
-            SimpleDialogOption(
-              child: Padding(
-                padding: const EdgeInsets.all(5),
-                child: Text('${entry.value.$1} ${entry.value.$2}'),
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(duration: Duration(milliseconds: 180)),
+      builder: (context) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('React to this update', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 5,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final entry in communityReactions.entries)
+                    IconButton.filledTonal(
+                      tooltip: entry.value.$2,
+                      isSelected: item['my_reaction'] == entry.key,
+                      onPressed: () => Navigator.pop(context,
+                          item['my_reaction'] == entry.key ? '' : entry.key),
+                      icon: Text(entry.value.$1, style: const TextStyle(fontSize: 26)),
+                    ),
+                ],
               ),
-              onPressed: () => Navigator.pop(context, entry.key),
-            ),
-          if (item['my_reaction'] != null)
-            SimpleDialogOption(
-              child: const Text('Remove my reaction'),
-              onPressed: () => Navigator.pop(context, ''),
-            ),
-        ],
+              if (item['my_reaction'] != null)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, ''),
+                  child: const Text('Remove my reaction'),
+                ),
+            ],
+          ),
+        ),
       ),
     );
     if (!mounted ||
@@ -152,7 +173,13 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
     );
     final date = MaterialLocalizations.of(context).formatShortDate(time);
     return NuPanel(
-      child: Column(
+      padding: 0,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onLongPress: _reacting.contains(item['id']) ? null : () => _react(item),
+        child: Padding(
+          padding: const EdgeInsets.all(13),
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -225,6 +252,8 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
             ],
           ),
         ],
+          ),
+        ),
       ),
     );
   }

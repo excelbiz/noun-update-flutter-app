@@ -73,7 +73,11 @@ void main() {
     final api=ApiClient(client:MockClient((request) async {
       requests.add(request);
       if(request.url.queryParameters['route']?.endsWith('/page/1')==true){
-        return http.Response.bytes(page,200,headers:{'Content-Type':'image/jpeg'});
+        if(request.url.queryParameters['route']!.startsWith('/premium-papers/')){
+          return http.Response.bytes(page,200,headers:{'Content-Type':'image/jpeg'});
+        }
+        return http.Response(jsonEncode({'data':{'jpeg':base64Encode(page)}}),200,
+            headers:{'Content-Type':'application/json; charset=utf-8'});
       }
       return http.Response(jsonEncode({'data':{'enabled':true,'items':[]}}),200);
     }));
@@ -90,7 +94,8 @@ void main() {
     expect(await api.getProtectedPage('/exam-summaries/website/5/1',1,revision),page);
     for (final request in requests.skip(1)) {
       expect(request.url.queryParameters['revision'],revision);
-      expect(request.headers.entries.any((header) => header.key.toLowerCase()=='accept' && header.value=='image/jpeg'),isTrue);
+      expect(request.url.queryParameters['format'],'json');
+      expect(request.headers['Accept'],'application/json, image/jpeg');
     }
     for (final request in requests) {
       expect(request.url.path,'/api/central/index.php');

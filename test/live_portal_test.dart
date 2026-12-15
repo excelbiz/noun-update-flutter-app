@@ -181,7 +181,13 @@ class IllustratedFeedApi extends DirectoryApi {
       ]}};
     }
     if (path == '/posts/news/32') {
-      return {'data': {...news, 'content_text': 'Make a short revision plan and check your timetable.'}};
+      return {'data': {...news, 'body_blocks': [
+        {'type':'paragraph','text':'Make a short revision plan and check your timetable.'},
+        {'type':'table','caption':{'text':'Revision schedule'},'rows':[
+          [{'text':'Course','header':true},{'text':'Day','header':true}],
+          [{'text':'GST101'},{'text':'Monday'}],
+        ]},
+      ]}};
     }
     return super.getJson(path);
   }
@@ -257,6 +263,9 @@ class StudyReviewApi extends DirectoryApi {
       {'id':37,'name':'GST101 Exam Summary','price_kobo':120000},
       {'id':38,'name':'CIT411 Exam Summary','price_kobo':150000},
     ]}};
+    if(path.startsWith('/exam-summaries/ownership'))return {'data':{'items':[
+      {'id':6,'file_id':38,'name':'CIT411 Exam Summary','reader_path':'/downloads/6'},
+    ]}};
     if(path=='/orders/8')return {'data':{'items':[
       {'id':5,'name':'GST101 Exam Summary','price_kobo':120000},
     ]}};
@@ -282,6 +291,7 @@ class StudyReviewApi extends DirectoryApi {
 }
 
 void main() {
+  setUp(() => Appearance.instance.guidedHelp = false);
   TestWidgetsFlutterBinding.ensureInitialized();
   late List<dynamic> services;
   setUpAll(() async {
@@ -299,7 +309,7 @@ void main() {
     final width=scenario.$1,scale=scenario.$2;final dark=scenario.$3;
     testWidgets('Native navigation and summaries fit a $width phone at text scale $scale dark=$dark', (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
       tester.view.physicalSize = Size(width, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -354,7 +364,7 @@ void main() {
     });
   }
   testWidgets('My Courses persists and opens a course hub',(tester)async{
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     final workspace=StudentWorkspace('test-student');await workspace.load();
     tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
@@ -370,7 +380,7 @@ void main() {
     workspace.dispose();restored.dispose();
   });
   testWidgets('Green Glass renders native Home, Study Hub and a live-theme service route',(tester)async{
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     FlutterSecureStorage.setMockInitialValues({});
     await Appearance.instance.load();
     await Appearance.instance.change(mode:ThemeMode.light);
@@ -411,7 +421,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('Green Glass dock navigates and respects reduced motion', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -517,6 +527,7 @@ void main() {
   });
   testWidgets('Academic Home connects status, editorial posts, reminders and the daily quote', (tester) async {
     SharedPreferences.setMockInitialValues({
+      Appearance.storageKey: jsonEncode({'featureIntroductions': false}),
       'nu-read-notices-12': ['news:31', 'announcements:451', 'exams:452'],
     });
     FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
@@ -639,6 +650,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ArticlePage), findsOneWidget);
       expect(find.text('Make a short revision plan and check your timetable.'), findsOneWidget);
+      expect(find.text('Revision schedule'), findsOneWidget);
+      expect(find.text('Monday'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await closeFeed();
@@ -719,7 +732,7 @@ void main() {
     }
   });
   testWidgets('Green Glass welcome completes once and persists on relaunch',(tester)async{
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
     final key=GlobalKey();
@@ -769,7 +782,7 @@ void main() {
   }
   for(final (width,scaling) in [(320.0,1.5),(360.0,1.0),(375.0,1.0),(390.0,1.0),(412.0,1.0),(430.0,1.0)]){
     testWidgets('Green Glass inner routes fit at $width with $scaling text',(tester)async{
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
       FlutterSecureStorage.setMockInitialValues({});
       tester.view.physicalSize=Size(width,844);tester.view.devicePixelRatio=1;
       addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
@@ -822,7 +835,7 @@ void main() {
     });
   }
   testWidgets('Green Glass account opens the native wallet in both appearances',(tester)async{
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     FlutterSecureStorage.setMockInitialValues({});
     await Appearance.instance.load();
     await Appearance.instance.change(mode:ThemeMode.light);
@@ -858,7 +871,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('Appearance applies immediately and survives a reload',(tester)async{
-    SharedPreferences.setMockInitialValues({});await Appearance.instance.load();
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});await Appearance.instance.load();
     tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
     final key=GlobalKey();
@@ -879,7 +892,7 @@ void main() {
   });
   testWidgets('Course layout and signed-in wallet render with fixture data',(tester)async{
     FlutterSecureStorage.setMockInitialValues({'noun_central_access_token':'fixture-token'});
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     tester.view.physicalSize=const Size(390,844);tester.view.devicePixelRatio=1;
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
     final key=GlobalKey(),api=DirectoryApi(services,signedIn:true);
@@ -894,7 +907,7 @@ void main() {
   });
 
   testWidgets('Green Glass study pages show the source catalogues and confirm wallet actions', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
     FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize=const Size(390,844);
     tester.view.devicePixelRatio=1;
@@ -945,6 +958,12 @@ void main() {
     await capture(tester,key,'inside-course-summary');
 
     await show(ExamShop(api:api,signedIn:true,onSignIn:()async=>true,onWallet:(){}),'inside-exam-summary',dark:true);
+    expect(find.byType(CheckboxListTile), findsOneWidget);
+    await tester.tap(find.text('CIT411 Exam Summary'));
+    await tester.pumpAndSettle();
+    expect(find.text('Already purchased'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('GST101 Exam Summary'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Review 1 selected'));

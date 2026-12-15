@@ -158,33 +158,54 @@ final class NuWebsiteExamOrders
         $current = $this->catalogue->purchasedRows($ids);
         $files = [];
         foreach ($entries as [$order,$slot,$file]) {
-            $base = '/exam-summaries/website/'.(int)$order.'/'.$slot;
-            $protected = NuSummaryReader::protectedRecord($file)
-                || NuSummaryReader::protectedRecord($current[$file['file_id']] ?? [])
-                || $this->licenceLink($file['file_path']) !== null;
-            $access = $protected ? ['reader_path'=>$base] : ['pdf_path'=>$base.'/pdf'];
-            $files[] = ['name'=>$file['name'],'order_id'=>(int)$order]+$access;
+            $files[] = $this->entry((int)$order,$slot,$file,$current[$file['file_id']] ?? []);
         }
         return $files;
     }
 
-    public function ownsAny(array $cart): bool
+    private function entry(int $order, int $slot, array $file, array $current): array
     {
-        $ids = array_column($cart,'file_id');
-        $paths = array_filter(array_column($cart,'file_path'));
-        foreach ($this->purchases() as [,,$file]) {
-            if (($file['file_id']>0 && in_array($file['file_id'],$ids,true))
-                || in_array($file['file_path'],$paths,true)) return true;
+        $base = '/exam-summaries/website/'.$order.'/'.$slot;
+        $protected = NuSummaryReader::protectedRecord($file) || NuSummaryReader::protectedRecord($current)
+            || $this->licenceLink($file['file_path']) !== null;
+        return ['name'=>$file['name'],'order_id'=>$order,'file_id'=>$file['file_id'],
+            'reader_path'=>$protected?$base:null,'pdf_path'=>$protected?null:$base.'/pdf'];
+    }
+
+    /** Match only paid files already accessible through this buyer's website shelf. */
+    public function matchingFiles(array $cart, bool $firstOnly=false): array
+    {
+        if (!$cart) return [];
+        $ids = array_column($cart,null,'file_id');
+        $paths = [];
+        foreach ($cart as $item) {
+            if ($item['file_path']!=='') $paths[$item['file_path']][]=$item['file_id'];
+        }
+        $matches = [];
+        foreach ($this->purchases() as [$order,$slot,$file]) {
             $link = $file['file_id']<1 ? $this->licenceLink($file['file_path']) : null;
+            $matched = $paths[$file['file_path']] ?? [];
+            $actualId = $file['file_id'];
             if ($link!==null) {
                 try {
-                    if (in_array($this->licence($file,$link)['file_id'],$ids,true)) return true;
+                    $actualId = $this->licence($file,$link)['file_id'];
                 } catch (NuFailure $error) {
                     if ($error->reason!=='ORDER_FILE_MISSING') throw $error;
                 }
             }
+            if (isset($ids[$actualId])) $matched[]=$actualId;
+            foreach ($matched as $id) {
+                $matches[$id]??=array_replace($this->entry((int)$order,$slot,$file,$ids[$id]),['file_id'=>$id]);
+                if ($firstOnly) return $matches;
+            }
+            if (count($matches)===count($ids)) break;
         }
-        return false;
+        return $matches;
+    }
+
+    public function ownsAny(array $cart): bool
+    {
+        return (bool)$this->matchingFiles($cart,true);
     }
 
     private function ownedFile(int $order, int $slot): array

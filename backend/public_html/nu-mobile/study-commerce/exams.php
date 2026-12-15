@@ -167,14 +167,58 @@ final class NuCentralExamSummaries
         }
     }
 
+    public function ownership(mixed $raw): array
+    {
+        if (!is_string($raw)||!preg_match('/\A[1-9][0-9]{0,17}(?:,[1-9][0-9]{0,17}){0,29}\z/',$raw)) {
+            throw new NuFailure(422,'INVALID_CART','Choose up to 30 listed Exam Summaries.');
+        }
+        $ids=array_values(array_unique(array_map('intval',explode(',',$raw))));
+        $current=$this->catalogue->purchasedRows($ids);
+        $rows=$this->buyer->run("SELECT i.* FROM nu_mobile_exam_items i JOIN nu_cwallet_orders o ON o.id=i.order_id
+            WHERE i.account_id=? AND o.service_code='mobile_exam_summary' AND o.status='fulfilled' AND i.file_id IN ("
+            .implode(',',array_fill(0,count($ids),'?')).') ORDER BY i.id DESC',[$this->buyer->account,...$ids])->fetchAll(PDO::FETCH_ASSOC);
+        $owned=[];
+        foreach ($rows as $row) $owned[(int)$row['file_id']]??=self::publicFile($row,$current);
+        $cart=[];
+        foreach ($ids as $id) {
+            if (isset($owned[$id])) continue;
+            $row=$current[$id]??[];
+            $path=(string)($row['file_path']??'');
+            $cart[]=['file_id'=>$id,'file_path'=>NuSummaryReader::reference($path)??$path]+$row;
+        }
+        return ['items'=>array_values($owned+($this->websiteOrders?->matchingFiles($cart)??[]))];
+    }
+
     public function listOrders(): array
     {
         $rows=$this->buyer->run("SELECT o.id,o.order_reference AS reference,o.amount_minor AS total_kobo,o.created_at
             FROM nu_cwallet_orders o WHERE o.service_code='mobile_exam_summary' AND o.status='fulfilled'
             AND EXISTS(SELECT 1 FROM nu_mobile_exam_items i WHERE i.order_id=o.id AND i.account_id=?)
             ORDER BY o.id DESC LIMIT 100",[$this->buyer->account])->fetchAll(PDO::FETCH_ASSOC);
-        return ['items'=>array_map(static fn(array $r)=>['id'=>(int)$r['id'],'reference'=>$r['reference'],
-            'total_kobo'=>(int)$r['total_kobo'],'created_at'=>$r['created_at']],$rows)];
+        $orders=[];
+        foreach ($rows as $row) {
+            $id=(int)$row['id'];
+            $orders[$id]=['id'=>$id,'reference'=>$row['reference'],'total_kobo'=>(int)$row['total_kobo'],'created_at'=>$row['created_at']];
+        }
+        $files=[];
+        if ($orders) {
+            $items=$this->buyer->run('SELECT * FROM nu_mobile_exam_items WHERE account_id=? AND order_id IN ('
+                .implode(',',array_fill(0,count($orders),'?')).') ORDER BY id DESC',
+                [$this->buyer->account,...array_keys($orders)])->fetchAll(PDO::FETCH_ASSOC);
+            $current=$this->catalogue->purchasedRows(array_map('intval',array_column($items,'file_id')));
+            foreach ($items as $item) $files[]=self::publicFile($item,$current)+['created_at'=>$orders[(int)$item['order_id']]['created_at']];
+        }
+        return ['items'=>array_values($orders),'files'=>$files];
+    }
+
+    private static function publicFile(array $row,array $current): array
+    {
+        $id=(int)$row['id'];
+        $file=(int)$row['file_id'];
+        $protected=NuSummaryReader::protectedRecord($row)||NuSummaryReader::protectedRecord($current[$file]??[]);
+        return ['id'=>$id,'file_id'=>$file,'order_id'=>(int)$row['order_id'],
+            'name'=>$row['name'],'price_kobo'=>(int)$row['price_minor'],
+            'reader_path'=>$protected?'/downloads/'.$id:null,'pdf_path'=>$protected?null:'/downloads/'.$id.'/pdf'];
     }
 
     public function order(int $id): array
@@ -184,15 +228,12 @@ final class NuCentralExamSummaries
             AND EXISTS(SELECT 1 FROM nu_mobile_exam_items i WHERE i.order_id=o.id AND i.account_id=?)",
             [$id,$this->buyer->account]);
         if(!$order)throw new NuFailure(404,'ORDER_NOT_FOUND','This order is not in your account.');
-        $items=$this->buyer->run('SELECT id,file_id,name,file_path,price_minor AS price_kobo FROM nu_mobile_exam_items
+        $items=$this->buyer->run('SELECT id,order_id,file_id,name,file_path,price_minor FROM nu_mobile_exam_items
             WHERE order_id=? AND account_id=? ORDER BY id',[$id,$this->buyer->account])->fetchAll(PDO::FETCH_ASSOC);
         $current=$this->catalogue->purchasedRows(array_map('intval',array_column($items,'file_id')));
         $order['id']=(int)$order['id'];
         $order['total_kobo']=(int)$order['total_kobo'];
-        $order['items']=array_map(static fn(array $r)=>['id'=>(int)$r['id'],'file_id'=>(int)$r['file_id'],
-            'name'=>$r['name'],'price_kobo'=>(int)$r['price_kobo'],
-            'reader_path'=>(NuSummaryReader::protectedRecord($r)||NuSummaryReader::protectedRecord($current[(int)$r['file_id']]??[]))
-                ?'/downloads/'.$r['id']:null],$items);
+        $order['items']=array_map(static fn(array $row)=>self::publicFile($row,$current),$items);
         return $order;
     }
 

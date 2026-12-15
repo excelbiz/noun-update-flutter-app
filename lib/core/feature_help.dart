@@ -324,7 +324,7 @@ const featureHelp = [
     [
       'Choose Write a post or Share a status.',
       'Select your audience when posting, then add text, a photo or a video.',
-      'Use React to like or respond to an update.',
+      'Press and hold an update, then tap an emoji. You can also tap React.',
     ],
     aliases: ['write a student post', 'share a status'],
     openTool: false,
@@ -336,7 +336,7 @@ const featureHelp = [
     [
       'Sign in using your NOUN Update account.',
       'Add your study centre, programme and courses to personalise the app.',
-      'Open Settings for text size, display and guided tips.',
+      'Open Settings for text size and display. Open App guide whenever you need help.',
     ],
     aliases: ['profile', 'student details', 'account and progress', 'security'],
   ),
@@ -346,7 +346,7 @@ const featureHelp = [
     'Choose a comfortable text size and display style.',
     [
       'Open Text size and choose Large or Extra Large if you prefer.',
-      'Use Guided tips to show short instructions on supported screens.',
+      'Use first-use introductions to show a short walkthrough when you first open a feature.',
       'Change display mode whenever you need to.',
     ],
     aliases: ['appearance', 'app settings', 'study connections'],

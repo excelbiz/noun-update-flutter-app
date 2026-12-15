@@ -480,7 +480,10 @@ PHP);
     check($status===200&&$result['data']['pages']===2,'The reader opens an owned paper with no document password');
     [$status,$jpeg]=request('/premium-papers/13/page/1',query:['revision'=>$revision]);
     check($status===200&&str_starts_with($jpeg,"\xff\xd8\xff"),'Reading reuses the website interpreter when both app paths fail');
-    [$status]=request('/premium-papers/13/page/1',identity:'b',query:['revision'=>$revision]);
+    [$status,$packet]=request('/premium-papers/13/page/1',query:['revision'=>$revision,'format'=>'json']);
+    check($status===200&&base64_decode($packet['data']['jpeg'],true)===$jpeg,
+        'Paper pages have the same watermarked content over the authenticated JSON reader transport');
+    [$status]=request('/premium-papers/13/page/1',identity:'b',query:['revision'=>$revision,'format'=>'json']);
     check($status===403,'Another account cannot read or fetch the buyer’s pages');
     [$status]=request('/premium-papers/13/pdf');
     check($status===410,'Reading access is served as protected pages only');

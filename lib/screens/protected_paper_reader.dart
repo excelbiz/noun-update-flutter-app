@@ -80,8 +80,14 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
     if (!mounted || _account != widget.api.sessionGeneration) {
       throw const ApiException('Your account changed. Reopen your library.');
     }
-    _pages = data['pages'] as int;
-    _revision = data['revision'] as String;
+    final pages = data['pages'];
+    final revision = data['revision'];
+    if (pages is! int || pages < 1 || pages > 1200 || revision is! String ||
+        !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
+      throw const ApiException('The reader could not confirm this document. Reopen it from your library.');
+    }
+    _pages = pages;
+    _revision = revision;
     _page = _page.clamp(1, _pages).toInt();
     _downloadable = data['downloadable'] == true;
     return widget.api.getProtectedPage(widget.path, _page, _revision);
@@ -133,6 +139,15 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
     });
   }
 
+  void _reopen() {
+    final image = _decoded;
+    if (image != null) unawaited(image.evict());
+    setState(() {
+      _decoded = null;
+      _image = _open();
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (mounted) setState(() => _visible = state == AppLifecycleState.resumed);
@@ -172,7 +187,7 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
               padding: const EdgeInsets.all(16),
               child: AsyncError(
                 '${snapshot.error ?? 'This page is unavailable.'}',
-                () => setState(() => _image = _open()),
+                _reopen,
               ),
             ),
           );
@@ -188,6 +203,10 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
                   child: Image(
                     image: image,
                     semanticLabel: 'Page $_page of $_pages',
+                    errorBuilder: (_, _, _) => AsyncError(
+                      'This protected page could not be displayed.',
+                      _reopen,
+                    ),
                   ),
                 ),
               ),

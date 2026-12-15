@@ -29,7 +29,7 @@ class _AppGuideState extends State<AppGuide> {
       await Appearance.instance.setGuidedHelp(value);
     } catch (_) {
       if (mounted)
-        nuMessage(context, 'The guided tips preference could not be saved.');
+        nuMessage(context, 'Your introduction preference could not be saved.');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -50,9 +50,9 @@ class _AppGuideState extends State<AppGuide> {
           child: Column(
             children: [
               SwitchListTile(
-                title: const Text('Show guided tips'),
+                title: const Text('Show first-use introductions'),
                 subtitle: const Text(
-                  'Show a short explanation at the top of supported screens.',
+                  'Show a brief walkthrough the first time you open each feature.',
                 ),
                 value: Appearance.instance.guidedHelp,
                 onChanged: _saving ? null : _guided,

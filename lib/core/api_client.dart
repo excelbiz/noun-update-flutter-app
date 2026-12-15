@@ -129,7 +129,7 @@ class ApiClient {
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
       ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(read|buy|export|page/[1-9][0-9]?))$').hasMatch(route)
-      ||route=='/exam-summaries/website'||_websiteSummaryFile.hasMatch(route)
+      ||route=='/exam-summaries/ownership'||route=='/exam-summaries/website'||_websiteSummaryFile.hasMatch(route)
       ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
       ||RegExp(r'^/downloads/[1-9][0-9]{0,17}(?:/export|/pdf|/read|/page/[1-9][0-9]{0,3})?$').hasMatch(route);
@@ -173,6 +173,7 @@ class ApiClient {
     final route = Uri.parse(path).path;
     final popRequest = route == '/pop-bank' || route.startsWith('/pop-bank/');
     final popPaper = popRequest && route != '/pop-bank/status';
+    final protectedRead = route.endsWith('/read') && _validReader(route.substring(0, route.length - 5));
     Future<http.Response> request(Duration limit) async {
       final uri = _uri(path);
       final headers = await _headers(path);
@@ -196,7 +197,7 @@ class ApiClient {
     }
 
     final generation=_sessionGeneration;
-    var response = await request(Duration(seconds: popPaper ? 25 : 12));
+    var response = await request(Duration(seconds: popPaper ? 25 : protectedRead ? 20 : 12));
     if (response.statusCode == 401 && _central(path) && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       response = await request(Duration(seconds: popPaper ? 25 : 20));
@@ -348,30 +349,61 @@ class ApiClient {
       throw const ApiException('Invalid document page.');
     }
     final session=_sessionGeneration;
-    final path='$readerPath/page/$page?revision=$revision';
-    final request=http.Request('GET',_uri(path))..followRedirects=false;
-    request.headers.addAll(await _headers(path));
-    request.headers['Accept']='image/jpeg';
-    if (!request.headers.containsKey('Authorization') || session!=_sessionGeneration) {
-      throw const ApiException('Sign in to read this document.',statusCode:401);
+    final path = '$readerPath/page/$page?revision=$revision&format=json';
+    const invalid = ApiException(
+      'The server sent an unreadable protected page. Try again or contact NOUN Update support.',
+      code: 'READER_PAGE_RESPONSE',
+    );
+    Future<http.Response> fetch() async {
+      final request = http.Request('GET', _uri(path))..followRedirects = false;
+      request.headers.addAll(await _headers(path));
+      request.headers['Accept'] = 'application/json, image/jpeg';
+      if (!request.headers.containsKey('Authorization') || session != _sessionGeneration) {
+        throw const ApiException('Sign in to read this document.', statusCode: 401);
+      }
+      final response = await _client.send(request);
+      final bytes = BytesBuilder(copy: false);
+      final limit = response.statusCode == 200 ? 2150000 : 16000;
+      await for (final chunk in response.stream.timeout(const Duration(seconds: 8))) {
+        if (bytes.length + chunk.length > limit) throw invalid;
+        bytes.add(chunk);
+      }
+      return http.Response.bytes(bytes.takeBytes(), response.statusCode, headers: response.headers);
     }
-    final response=await _client.send(request).timeout(const Duration(seconds:18));
-    final bytes=BytesBuilder(copy:false);
-    final limit=response.statusCode==200?1600000:16000;
-    await for (final chunk in response.stream.timeout(const Duration(seconds:8))) {
-      if (bytes.length+chunk.length>limit) throw const ApiException('This page could not be opened.');
-      bytes.add(chunk);
+
+    try {
+      var response = await fetch().timeout(const Duration(seconds: 24));
+      if (response.statusCode == 401 && session == _sessionGeneration && await _refreshOnce()) {
+        response = await fetch().timeout(const Duration(seconds: 24));
+      }
+      if (session != _sessionGeneration) {
+        throw const ApiException('Your account changed. Reopen your library.', code: 'SESSION_CHANGED');
+      }
+      if (response.statusCode != 200) _decode(response);
+      final mime = response.headers['content-type']?.split(';').first.trim().toLowerCase();
+      var image = response.bodyBytes;
+      if (mime == 'application/json') {
+        final envelope = _decode(response)['data'];
+        final jpeg = envelope is Map ? envelope['jpeg'] : null;
+        if (jpeg is! String) throw invalid;
+        try {
+          image = base64Decode(jpeg);
+        } on FormatException {
+          throw invalid;
+        }
+      } else if (mime != 'image/jpeg') {
+        throw invalid;
+      }
+      if (image.length < 5 || image.length > 1600000 || image[0] != 255 || image[1] != 216 || image[2] != 255
+          || image[image.length - 2] != 255 || image.last != 217) {
+        throw invalid;
+      }
+      return image;
+    } on TimeoutException {
+      throw const ApiException('This protected page took too long to load. Try again.', code: 'READER_TIMEOUT');
+    } on http.ClientException {
+      throw const ApiException('Could not reach the protected reader. Check your connection and try again.', code: 'READER_CONNECTION');
     }
-    if (session!=_sessionGeneration) throw const ApiException('Your account changed. Reopen your library.',code:'SESSION_CHANGED');
-    final data=bytes.takeBytes();
-    if (response.statusCode!=200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
-    final contentType = response.headers.entries.where((header) => header.key.toLowerCase() == 'content-type')
-        .firstOrNull?.value.split(';').first.trim().toLowerCase();
-    if (contentType != 'image/jpeg' || data.length < 4 || data[0] != 255 || data[1] != 216
-        || data[data.length - 2] != 255 || data.last != 217) {
-      throw const ApiException('This page could not be opened.');
-    }
-    return data;
   }
 
   Future<Uint8List> exportProtectedPdf(String readerPath, String matric) async {
@@ -561,7 +593,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
-      'X-App-Version': '0.10.24',
+      'X-App-Version': '0.10.25',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

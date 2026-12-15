@@ -452,6 +452,7 @@ try {
                 $websiteOrders=new NuWebsiteExamOrders($pdo,$email,$nuConfig,$accountId,$walletDb,$walletUser);
             }
             $exams=new NuCentralExamSummaries($buyer,$nuConfig,websiteOrders:$websiteOrders);
+            if($method==='GET'&&$route==='/exam-summaries/ownership')response(['data'=>$exams->ownership($_GET['ids']??null)]);
             if($method==='POST'&&$route==='/exam-summaries/quote')response(['data'=>$exams->quote($body['file_ids']??null,$walletUser)]);
             if($method==='POST'&&$route==='/exam-summaries/purchase')response(['data'=>$exams->purchase(
                 $body['quote_id']??null,$walletUser,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);

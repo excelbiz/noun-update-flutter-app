@@ -45,8 +45,12 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "storagePath" -> result.success(noBackupFilesDir.absolutePath)
                 "pickAudio" -> pickAudio(result)
-                "startVoice" -> requestVoiceRecording(result)
+                "microphonePermission" -> requestMicrophone(result)
+                "startVoice" -> startVoiceRecording(result)
                 "stopVoice" -> result.success(finishVoiceRecording(keep = true))
+                "pauseVoice" -> changeRecordingPause(paused = true, result)
+                "resumeVoice" -> changeRecordingPause(paused = false, result)
+                "voiceLevel" -> result.success(runCatching { recorder?.maxAmplitude }.getOrNull())
                 "cancelVoice" -> {
                     finishVoiceRecording(keep = false)
                     result.success(null)
@@ -56,11 +60,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun requestVoiceRecording(result: MethodChannel.Result) {
-        if (microphoneResult != null || recorder != null) {
-            result.error("RECORDING_BUSY", "A recording is already in progress.", null)
+    private fun requestMicrophone(result: MethodChannel.Result) {
+        if (microphoneResult != null) {
+            result.error("RECORDING_BUSY", "The microphone permission request is open.", null)
         } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startVoiceRecording(result)
+            result.success(true)
         } else {
             microphoneResult = result
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), microphoneRequest)
@@ -69,6 +73,14 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     private fun startVoiceRecording(result: MethodChannel.Result) {
+        if (recorder != null) {
+            result.error("RECORDING_BUSY", "A recording is already in progress.", null)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            result.success(false)
+            return
+        }
         try {
             val file = File.createTempFile("noun-voice-", ".m4a", cacheDir)
             recordingFile = file
@@ -77,7 +89,6 @@ class MainActivity : FlutterActivity() {
             media.setAudioSource(MediaRecorder.AudioSource.MIC)
             media.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             media.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            media.setAudioSamplingRate(22050)
             media.setAudioEncodingBitRate(64000)
             media.setMaxDuration(125000)
             media.setMaxFileSize(2L * 1024 * 1024)
@@ -89,6 +100,16 @@ class MainActivity : FlutterActivity() {
             finishVoiceRecording(keep = false)
             result.error("RECORDING_UNAVAILABLE", "Could not start the microphone.", null)
         }
+    }
+
+    private fun changeRecordingPause(paused: Boolean, result: MethodChannel.Result) {
+        val media = recorder
+        if (media == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            result.success(false)
+            return
+        }
+        val changed = runCatching { if (paused) media.pause() else media.resume() }.isSuccess
+        result.success(changed)
     }
 
     private fun finishVoiceRecording(keep: Boolean): String? {
@@ -136,8 +157,7 @@ class MainActivity : FlutterActivity() {
         if (requestCode != microphoneRequest) return
         val result = microphoneResult ?: return
         microphoneResult = null
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startVoiceRecording(result)
-        else result.success(false)
+        result.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
     @Deprecated("Uses the platform activity result to open an audio document.")

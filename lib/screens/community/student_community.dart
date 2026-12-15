@@ -1,3 +1,4 @@
+import '../../core/feature_help.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -359,6 +360,7 @@ class _StudentCommunityState extends State<StudentCommunity>
       await pushNu(
         context,
         GroupConversation(api: widget.api, vault: vault, room: room),
+        introduction: guideForService('community-chat'),
       );
       if (mounted) setState(() => _search.clear());
     } finally {
@@ -576,6 +578,7 @@ class _StudentCommunityState extends State<StudentCommunity>
                     onPressed: () => pushNu(
                       context,
                       CommunityUpdates(api: widget.api, rooms: groups),
+                      introduction: guideForService('community-updates'),
                     ),
                     icon: const Icon(Icons.campaign_outlined),
                     label: const Text('Posts and statuses'),

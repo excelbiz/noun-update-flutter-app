@@ -12,6 +12,11 @@ import '../../widgets/native_ui.dart';
 import 'community_vault.dart';
 import 'community_text.dart';
 
+enum _VoiceFinish { discard, send, preview }
+
+String _voiceTime(Duration duration) =>
+    '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}';
+
 class GroupConversation extends StatefulWidget {
   const GroupConversation({
     super.key,
@@ -40,7 +45,19 @@ class _GroupConversationState extends State<GroupConversation>
   List<Map<String, dynamic>> _messages = [];
   Set<String> _blocked = {};
   Timer? _poll;
-  Timer? _voiceLimit;
+  Timer? _voiceTick;
+  final _voiceWatch = Stopwatch();
+  final _voiceMeter = ValueNotifier((Duration.zero, 0));
+  final _activeVoice = ValueNotifier<String?>(null);
+  bool _voicePreparing = false;
+  bool _voiceFinishing = false;
+  bool _voicePaused = false;
+  bool _voiceLocked = false;
+  bool _stopBeforeStart = false;
+  bool _changingPause = false;
+  bool get _voiceBusy => _voicePreparing || _recording || _voiceFinishing;
+  bool get _canRecord => _canWrite && !_clearing && !_picking && _sending.isEmpty &&
+      (!_direct || _roomDetails['state'] == 'accepted');
   late final int _session;
   String? _stagedVoice;
   int _cursor = 0;
@@ -342,7 +359,7 @@ class _GroupConversationState extends State<GroupConversation>
   }
 
   Future<void> _pick() async {
-    if (_picking || _recording || _sending.isNotEmpty) return;
+    if (_picking || _voiceBusy || _stagedVoice != null || _sending.isNotEmpty) return;
     final kind = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -393,47 +410,146 @@ class _GroupConversationState extends State<GroupConversation>
     }
   }
 
-  Future<void> _startVoice() async {
-    if (!_current || _picking || _recording || _sending.isNotEmpty) return;
+  Future<void> _startVoice({required bool handsFree}) async {
+    if (!_current || !_canRecord || _voiceBusy || _stagedVoice != null) return;
+    _input.unfocus();
+    _activeVoice.value = null;
+    setState(() {
+      _voicePreparing = true;
+      _voiceLocked = handsFree;
+      _stopBeforeStart = false;
+    });
     try {
-      final started =
-          await communityMedia.invokeMethod<bool>('startVoice') == true;
-      if (!_current) {
-        await communityMedia.invokeMethod<void>('cancelVoice');
+      final allowed = await communityMedia.invokeMethod<bool>('microphonePermission') == true;
+      if (!_current) return;
+      if (_stopBeforeStart) {
+        if (allowed && _active) nuMessage(context, 'Hold the microphone again to record.');
         return;
       }
-      if (!started) {
+      if (!allowed) {
         nuMessage(context, 'Allow microphone access to record a voice note.');
         return;
       }
-      setState(() => _recording = true);
-      _voiceLimit = Timer(
-        const Duration(minutes: 2),
-        () => unawaited(_finishVoice(keep: true)),
-      );
-    } catch (error) {
-      if (_current) nuMessage(context, error);
+      final started = await communityMedia.invokeMethod<bool>('startVoice') == true;
+      if (!_current || _stopBeforeStart || !_active) {
+        if (started) await communityMedia.invokeMethod<void>('cancelVoice');
+        return;
+      }
+      if (!started) {
+        nuMessage(context, 'Could not start the microphone. Try again.');
+        return;
+      }
+      _voiceWatch..reset()..start();
+      _voiceMeter.value = (Duration.zero, 0);
+      setState(() {
+        _recording = true;
+        _voicePaused = false;
+      });
+      unawaited(HapticFeedback.lightImpact());
+      _voiceTick = Timer.periodic(const Duration(milliseconds: 200), _updateVoiceMeter);
+    } catch (_) {
+      if (_current && !_stopBeforeStart) {
+        nuMessage(context, 'Could not start recording. Check microphone access and try again.');
+      }
+    } finally {
+      if (_current) setState(() => _voicePreparing = false);
     }
   }
 
-  Future<void> _finishVoice({required bool keep}) async {
-    _voiceLimit?.cancel();
-    if (_current) setState(() => _recording = false);
+  Future<void> _updateVoiceMeter(Timer timer) async {
+    if (!_current || !_recording || _voicePaused) return;
+    final elapsed = _voiceWatch.elapsed;
+    if (elapsed >= const Duration(minutes: 2)) {
+      await _finishVoice(_VoiceFinish.preview);
+      return;
+    }
     try {
-      if (!keep) {
+      final amplitude = await communityMedia.invokeMethod<int>('voiceLevel');
+      if (_current && timer.isActive && !_voicePaused) _voiceMeter.value = (elapsed, amplitude ?? 0);
+    } catch (_) {
+      if (_current && timer.isActive) _voiceMeter.value = (elapsed, 0);
+    }
+  }
+
+  void _moveVoiceHold(LongPressMoveUpdateDetails details) {
+    if (_voiceLocked || !(_recording || _voicePreparing) || _stopBeforeStart) return;
+    final offset = details.offsetFromOrigin;
+    if (offset.dx <= -70 && -offset.dx >= -offset.dy) {
+      unawaited(_finishVoice(_VoiceFinish.discard));
+      unawaited(HapticFeedback.selectionClick());
+    } else if (offset.dy <= -62) {
+      setState(() => _voiceLocked = true);
+      unawaited(HapticFeedback.selectionClick());
+    }
+  }
+
+  Future<void> _pauseVoice() async {
+    if (!_recording || !_voiceLocked || _changingPause) return;
+    _changingPause = true;
+    try {
+      final pause = !_voicePaused;
+      final ok = await communityMedia.invokeMethod<bool>(pause ? 'pauseVoice' : 'resumeVoice');
+      if (!_current || !_recording) return;
+      if (ok != true) {
+        nuMessage(context, 'Pause is unavailable on this device. You can stop and preview the note.');
+        return;
+      }
+      if (pause) {
+        _voiceWatch.stop();
+      } else {
+        _voiceWatch.start();
+      }
+      setState(() => _voicePaused = pause);
+    } catch (_) {
+      if (_current) nuMessage(context, 'The recording control is unavailable. Try stopping the note.');
+    } finally {
+      _changingPause = false;
+    }
+  }
+
+  Future<void> _finishVoice(_VoiceFinish finish, {bool silent = false}) async {
+    if (_voicePreparing && !_recording) {
+      _stopBeforeStart = true;
+      return;
+    }
+    if (!_recording || _voiceFinishing) return;
+    _voiceTick?.cancel();
+    _voiceWatch.stop();
+    setState(() {
+      _recording = false;
+      _voiceFinishing = true;
+    });
+    try {
+      if (finish == _VoiceFinish.discard) {
         await communityMedia.invokeMethod<void>('cancelVoice');
         return;
       }
       final path = await communityMedia.invokeMethod<String>('stopVoice');
-      if (!_current) {
-        if (path != null) await _discardFile(path);
-      } else if (path == null) {
-        nuMessage(context, 'Record a little longer to send a voice note.');
+      if (path == null) {
+        if (_current && !silent) nuMessage(context, 'Hold a little longer to record a voice note.');
+      } else if (!_current || !_active || !_canWrite) {
+        await _discardFile(path);
+      } else if (finish == _VoiceFinish.send) {
+        try {
+          await _sendNew(kind: 'voice', path: path);
+        } finally {
+          await _discardFile(path);
+        }
       } else {
         setState(() => _stagedVoice = path);
       }
-    } catch (error) {
-      if (_current) nuMessage(context, error);
+    } catch (_) {
+      if (_current && !silent) nuMessage(context, 'Could not save that voice note. Try recording again.');
+    } finally {
+      if (_current) setState(() => _voiceFinishing = false);
+    }
+  }
+
+  void _tapMicrophone() {
+    if (_recording && _voiceLocked) {
+      unawaited(_finishVoice(_VoiceFinish.preview));
+    } else if (!_voiceBusy) {
+      unawaited(_startVoice(handsFree: true));
     }
   }
 
@@ -707,6 +823,9 @@ class _GroupConversationState extends State<GroupConversation>
     final id = _attachmentId(row);
     final file = widget.vault.attachment(_room, id);
     final exists = file.existsSync();
+    if (exists && (kind == 'voice' || kind == 'audio')) {
+      return _InlineAudio(key: ValueKey(id), file: file, active: _activeVoice);
+    }
     final label = switch (kind) {
       'image' => 'Photo',
       'video' => 'Video',
@@ -769,7 +888,7 @@ class _GroupConversationState extends State<GroupConversation>
     final time = MaterialLocalizations.of(context)
         .formatTimeOfDay(TimeOfDay.fromDateTime(now));
     final id = row['client_id'] as String;
-    return Align(
+    final bubble = Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -869,6 +988,22 @@ class _GroupConversationState extends State<GroupConversation>
         ),
       ),
     );
+    if (!_canWrite || row['pending'] == true) return bubble;
+    return Dismissible(
+      key: ValueKey('reply-$id'),
+      direction: DismissDirection.startToEnd,
+      dismissThresholds: const {DismissDirection.startToEnd: .22},
+      confirmDismiss: (_) async {
+        unawaited(HapticFeedback.selectionClick());
+        _startReply(row);
+        return false;
+      },
+      background: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Icon(Icons.reply_rounded, color: scheme.primary),
+      ),
+      child: bubble,
+    );
   }
 
   Widget _quoted(Map<String, dynamic> quote) => Container(
@@ -894,110 +1029,194 @@ class _GroupConversationState extends State<GroupConversation>
     ),
   );
 
-  Widget _buildComposer() => SafeArea(
-    top: false,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 5, 12, 6),
-      child: _recording
-          ? Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text('Recording voice note'),
-                FilledButton(
-                  onPressed: () => _finishVoice(keep: true),
-                  child: const Text('Stop recording'),
-                ),
-                TextButton(
-                  onPressed: () => _finishVoice(keep: false),
-                  child: const Text('Discard recording'),
-                ),
-              ],
-            )
-          : _stagedVoice != null
-          ? Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                TextButton.icon(
-                  onPressed: () => pushNu(
-                    context,
-                    CommunityMediaViewer(
-                      file: File(_stagedVoice!),
-                      kind: 'voice',
-                    ),
+  Widget _buildComposer() {
+    final colors = Theme.of(context).colorScheme;
+    final mediaAllowed = !_direct || _roomDetails['state'] == 'accepted';
+    final voiceAvailable = _canRecord && _stagedVoice == null;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 5, 12, 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_reply case final quote?)
+              Row(
+                children: [
+                  Expanded(child: _quoted(quote)),
+                  IconButton(
+                    tooltip: 'Cancel reply',
+                    onPressed: () => setState(() => _reply = null),
+                    icon: const Icon(Icons.close),
                   ),
-                  icon: const Icon(Icons.play_circle_outline),
-                  label: const Text('Preview voice note'),
-                ),
-                FilledButton(
-                  onPressed: () => _confirmVoice(send: true),
-                  child: const Text('Send voice note'),
-                ),
-                TextButton(
-                  onPressed: () => _confirmVoice(send: false),
-                  child: const Text('Discard'),
-                ),
-              ],
-            )
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_reply case final quote?)
-                  Row(
-                    children: [
-                      Expanded(child: _quoted(quote)),
-                      IconButton(
-                        tooltip: 'Cancel reply',
-                        onPressed: () => setState(() => _reply = null),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                TextField(
-                  controller: _composer,
-                  focusNode: _input,
-                  textCapitalization: TextCapitalization.sentences,
-                  minLines: 1,
-                  maxLines: 3,
-                  maxLength: 1500,
-                  decoration: const InputDecoration(
-                    labelText: 'Write a message',
-                    counterText: '',
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 2,
-                  alignment: WrapAlignment.end,
+                ],
+              ),
+            if (_voiceBusy)
+              _recordingPanel()
+            else if (_stagedVoice case final path?)
+              Card(
+                elevation: 0,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!_direct || _roomDetails['state'] == 'accepted') ...[
-                      TextButton(
-                        onPressed: _picking || _clearing ? null : _pick,
-                        child: const Text('Attach media'),
-                      ),
-                      if (Platform.isAndroid)
-                        TextButton(
-                          onPressed: _startVoice,
-                          child: const Text('Voice note'),
-                        ),
-                    ],
-                    FilledButton.icon(
-                      onPressed: _sending.isEmpty && !_clearing
-                          ? _sendNew
-                          : null,
-                      icon: const Icon(Icons.send_outlined),
-                      label: const Text('Send'),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      child: Text('Preview voice note', style: Theme.of(context).textTheme.titleSmall),
                     ),
+                    _InlineAudio(key: ValueKey(path), file: File(path), active: _activeVoice),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        IconButton(
+                          tooltip: 'Discard voice note',
+                          onPressed: () => _confirmVoice(send: false),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                        ),
+                        IconButton.filled(
+                          tooltip: 'Send voice note',
+                          onPressed: _canRecord ? () => _confirmVoice(send: true) : null,
+                          icon: const Icon(Icons.send_rounded),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
                   ],
+                ),
+              )
+            else
+              TextField(
+                controller: _composer,
+                focusNode: _input,
+                textCapitalization: TextCapitalization.sentences,
+                minLines: 1,
+                maxLines: 3,
+                maxLength: 1500,
+                decoration: const InputDecoration(labelText: 'Write a message', counterText: ''),
+              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (mediaAllowed)
+                  IconButton(
+                    tooltip: 'Attach media',
+                    onPressed: _picking || _clearing || _voiceBusy || _stagedVoice != null ? null : _pick,
+                    icon: const Icon(Icons.attach_file_rounded),
+                  ),
+                if (mediaAllowed && Platform.isAndroid)
+                  Tooltip(
+                    key: const ValueKey('community-microphone'),
+                    message: 'Hold to record or tap for hands-free',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: Semantics(
+                      label: _recording && _voiceLocked ? 'Stop and preview voice note' : 'Record voice note',
+                      button: true,
+                      enabled: voiceAvailable,
+                      onTap: voiceAvailable ? _tapMicrophone : null,
+                      child: GestureDetector(
+                        excludeFromSemantics: true,
+                        behavior: HitTestBehavior.opaque,
+                        onTap: voiceAvailable ? _tapMicrophone : null,
+                        onLongPressStart: voiceAvailable ? (_) => unawaited(_startVoice(handsFree: false)) : null,
+                        onLongPressMoveUpdate: voiceAvailable ? _moveVoiceHold : null,
+                        onLongPressEnd: voiceAvailable ? (_) {
+                          if (!_voiceLocked) unawaited(_finishVoice(_VoiceFinish.send));
+                        } : null,
+                        onLongPressCancel: voiceAvailable ? () {
+                          if (!_voiceLocked) unawaited(_finishVoice(_VoiceFinish.discard));
+                        } : null,
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Center(
+                            child: Icon(
+                              _recording && _voiceLocked ? Icons.stop_circle_outlined : Icons.mic_none_rounded,
+                              color: _recording ? colors.error : voiceAvailable ? colors.primary : colors.outline,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                IconButton.filled(
+                  tooltip: 'Send message',
+                  onPressed: !_voiceBusy && _stagedVoice == null && _sending.isEmpty && !_clearing
+                      ? _sendNew
+                      : null,
+                  icon: const Icon(Icons.send_rounded),
                 ),
               ],
             ),
-    ),
-  );
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _recordingPanel() {
+    if (!_recording) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Text(_voicePreparing ? 'Starting microphone…' : 'Preparing voice note…'),
+      );
+    }
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Icon(_voiceLocked ? Icons.lock_outline_rounded : Icons.mic_rounded, size: 19, color: colors.error),
+            ValueListenableBuilder(
+              valueListenable: _voiceMeter,
+              builder: (context, meter, _) => Text(
+                '${_voicePaused ? 'Paused' : 'Recording'} ${_voiceTime(meter.$1)}',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            ValueListenableBuilder(
+              valueListenable: _voiceMeter,
+              builder: (context, meter, _) => SizedBox(
+                width: 46,
+                height: 18,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FractionallySizedBox(
+                    widthFactor: (meter.$2 / 14000).clamp(.05, 1.0).toDouble(),
+                    child: Container(height: 4, decoration: BoxDecoration(color: colors.error, borderRadius: BorderRadius.circular(4))),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (_voiceLocked)
+          Wrap(
+            children: [
+              IconButton(
+                tooltip: _voicePaused ? 'Resume recording' : 'Pause recording',
+                onPressed: _pauseVoice,
+                icon: Icon(_voicePaused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+              ),
+              IconButton(
+                tooltip: 'Stop and preview',
+                onPressed: () => _finishVoice(_VoiceFinish.preview),
+                icon: const Icon(Icons.stop_circle_outlined),
+              ),
+              IconButton(
+                tooltip: 'Discard recording',
+                onPressed: () => _finishVoice(_VoiceFinish.discard),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ],
+          )
+        else
+          const Text('Release to send · Slide left to cancel · Slide up to lock'),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1021,6 +1240,7 @@ class _GroupConversationState extends State<GroupConversation>
       actions: [
         PopupMenuButton<String>(
           tooltip: 'Chat options',
+          enabled: !_voiceBusy && _stagedVoice == null,
           itemBuilder: (_) => [
             PopupMenuItem(
               value: 'pin',
@@ -1117,8 +1337,10 @@ class _GroupConversationState extends State<GroupConversation>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
-      if (_recording && mounted) setState(() => _recording = false);
       unawaited(_refresh());
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _activeVoice.value = null;
+      if (_voiceBusy) unawaited(_finishVoice(_VoiceFinish.discard, silent: true));
     }
   }
 
@@ -1126,7 +1348,9 @@ class _GroupConversationState extends State<GroupConversation>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
-    _voiceLimit?.cancel();
+    _voiceTick?.cancel();
+    _voiceMeter.dispose();
+    _activeVoice.dispose();
     _composer.dispose();
     _input.dispose();
     _search.dispose();
@@ -1138,6 +1362,142 @@ class _GroupConversationState extends State<GroupConversation>
             .catchError((Object _) {}),
       );
     super.dispose();
+  }
+}
+
+class _InlineAudio extends StatefulWidget {
+  const _InlineAudio({super.key, required this.file, required this.active});
+  final File file;
+  final ValueNotifier<String?> active;
+
+  @override
+  State<_InlineAudio> createState() => _InlineAudioState();
+}
+
+class _InlineAudioState extends State<_InlineAudio> {
+  VideoPlayerController? _player;
+  bool _starting = false;
+  bool _failed = false;
+  double _speed = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.active.addListener(_handleActive);
+  }
+
+  void _handleActive() {
+    final player = _player;
+    if (widget.active.value != widget.file.path && player?.value.isPlaying == true) {
+      unawaited(player!.pause().catchError((Object _) {}));
+    }
+  }
+
+  Future<void> _togglePlayback() async {
+    if (_starting) return;
+    var player = _player;
+    if (player?.value.isPlaying == true) {
+      await player!.pause();
+      return;
+    }
+    widget.active.value = widget.file.path;
+    setState(() {
+      _starting = true;
+      _failed = false;
+    });
+    try {
+      if (player == null) {
+        player = VideoPlayerController.file(widget.file);
+        _player = player;
+        await player.initialize();
+      }
+      if (!mounted || widget.active.value != widget.file.path) return;
+      if (player.value.position >= player.value.duration) await player.seekTo(Duration.zero);
+      if (!mounted || widget.active.value != widget.file.path) return;
+      await player.play();
+    } catch (_) {
+      if (mounted) {
+        _player = null;
+        setState(() => _failed = true);
+        await player?.dispose();
+      }
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  Future<void> _changeSpeed(VideoPlayerController player) async {
+    final speed = _speed == 1 ? 1.5 : _speed == 1.5 ? 2.0 : 1.0;
+    try {
+      await player.setPlaybackSpeed(speed);
+      if (mounted) setState(() => _speed = speed);
+    } catch (_) {
+      if (mounted) nuMessage(context, 'This device could not change the playback speed.');
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.active.removeListener(_handleActive);
+    final player = _player;
+    if (player != null) unawaited(player.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = _player;
+    if (player == null || _starting) {
+      return TextButton.icon(
+        onPressed: _starting ? null : _togglePlayback,
+        icon: const Icon(Icons.play_circle_outline_rounded),
+        label: Text(_starting ? 'Opening audio…' : _failed ? 'Retry audio' : 'Play audio'),
+      );
+    }
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: player,
+      builder: (context, value, _) {
+        final duration = value.duration.inMilliseconds.toDouble();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  tooltip: value.isPlaying ? 'Pause audio' : 'Play audio',
+                  onPressed: _togglePlayback,
+                  icon: Icon(value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: value.position.inMilliseconds.toDouble().clamp(0.0, duration).toDouble(),
+                    max: duration > 0 ? duration : 1.0,
+                    onChanged: duration > 0 ? (ms) => player.seekTo(Duration(milliseconds: ms.round())) : null,
+                    semanticFormatterCallback: (ms) => _voiceTime(Duration(milliseconds: ms.round())),
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 10),
+                  child: Text('${_voiceTime(value.position)} / ${_voiceTime(value.duration)}',
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
+                TextButton(
+                  onPressed: () => _changeSpeed(player),
+                  child: Text('${_speed == 1.5 ? '1.5' : _speed.round()}×'),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 

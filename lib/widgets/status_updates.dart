@@ -6,6 +6,8 @@ import 'package:video_player/video_player.dart';
 
 import '../core/api_client.dart';
 import '../core/content_links.dart';
+import '../core/feature_help.dart';
+import 'feature_guidance.dart';
 import '../core/website_statuses.dart';
 import 'native_ui.dart';
 
@@ -113,7 +115,8 @@ class _StatusUpdatesState extends State<StatusUpdates> {
     }
   }
 
-  void _open(BuildContext context, List<WebsiteStatus> items, int index) {
+  Future<void> _open(BuildContext context, List<WebsiteStatus> items, int index) async {
+    if (!await showFeatureIntroduction(context, guideForService('statuses')!) || !context.mounted) return;
     final selected = items[index];
     final now = DateTime.now();
     final active = items.where((status) => status.activeAt(now)).toList();
