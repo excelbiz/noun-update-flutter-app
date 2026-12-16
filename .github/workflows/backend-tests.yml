@@ -82,6 +82,9 @@ jobs:
       - name: Test published POP papers
         run: php backend/tests/pop-practice.php
 
+      - name: Test Study Hub access, referral credits and account requests
+        run: php backend/tests/mobile-memberships.php
+
       - name: Test native mock and document catalogue
         run: |
           php backend/tests/native-mock.php
