@@ -14,7 +14,7 @@ The cPanel package upgrades the 0.10.26 backend. Use **CHANGES.csv** for the exa
 
 ## Device checks before going live
 
-- Sign into a test account on web and Android. Finish a Study Hub lesson and its knowledge check on Android, then confirm the same completion and XP appear on the website. Try a purchased website membership and a direct-install wallet payment using a designated test account. Repeat the confirmation to verify the balance is debited once.
+- Sign into a test account on web and Android. Finish a Study Hub lesson and its knowledge check on Android, then confirm the same completion and XP appear on the website. Rate a due flashcard and retry a saved mistake to verify that both sites reflect the revised review schedule. Try a purchased website membership and a direct-install wallet payment using a designated test account. Repeat the confirmation to verify the balance is debited once.
 - Use an owned protected Exam Summary and a full-download Premium Past Question. Check the watermark, tap an original contents link, search for a printed word, and save both encrypted PDFs. Open them with the uppercase matric number. Verify that an account without ownership is denied and that a reading-only paper retains its reading entitlement.
 - Open News and a course catalogue, turn off data, and reopen the app. Cached public content should be available within its retention window. Check a screen with no cached data for a friendly retry message. With Data Saver on, test that an article image and a video wait for a tap.
 - Enable notifications, send a test alert, create a short personal reminder, then leave the app in the background. Tap the reminder to reopen the app. Do a separate push delivery check after configuring OneSignal and Android FCM.

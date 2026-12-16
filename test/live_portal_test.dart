@@ -408,6 +408,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Study Hub').hitTestable().first);
     await tester.pumpAndSettle();
+    expect(find.text('Your learning path'),findsOneWidget);
+    await tester.ensureVisible(find.text('Daily Study Tools'));
+    await tester.tap(find.text('Daily Study Tools'));
+    await tester.pumpAndSettle();
     expect(find.text('Daily Study Plan'),findsOneWidget);
     await tester.runAsync(()=>precacheImage(
       const ResizeImage(AssetImage('assets/images/skins/glass-student.webp'),width:640),

@@ -12,6 +12,7 @@ import '../core/appearance.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
+import 'study_review.dart';
 
 const _studyAudio = MethodChannel('nounupdate/study_audio');
 bool get _supportsAudio => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -190,6 +191,10 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                   ),
                 GlassRow(icon: Icons.insights_outlined, title: 'Study Hub analytics', onTap: () =>
                   pushNu(context, _StudyHubAnalytics(api: widget.api))),
+                GlassRow(icon: Icons.style_outlined, title: 'Flashcards and spaced review',
+                  onTap: () => pushNu(context, WebsiteFlashcards(api: widget.api))),
+                GlassRow(icon: Icons.replay_rounded, title: 'Mistake Notebook',
+                  onTap: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api))),
               ],
               const SizedBox(height: 10),
               GlassRow(icon: Icons.checklist_rounded, title: 'Daily Study Tools',
@@ -264,6 +269,8 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
   @override
   Widget build(BuildContext context) => NuPage(
     title: '${widget.course} Learning Path',
+    actions: [IconButton(tooltip: 'Review course flashcards', icon: const Icon(Icons.style_outlined),
+      onPressed: () => pushNu(context, WebsiteFlashcards(api: widget.api, course: widget.course)))],
     child: FutureBuilder<Map<String, dynamic>>(
       future: _path,
       builder: (context, snapshot) {

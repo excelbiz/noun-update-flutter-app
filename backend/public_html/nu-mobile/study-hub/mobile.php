@@ -123,12 +123,23 @@ final class NuStudyHubMobile
 
     public function courses(int $id): array
     {
-        return $this->run('SELECT lm.course_code,MAX(et.title) title,COUNT(DISTINCT lm.id) total,
+        $learned=$this->run('SELECT lm.course_code,MAX(et.title) title,COUNT(DISTINCT lm.id) total,
             COUNT(DISTINCT p.module_id) completed FROM learning_modules lm
             LEFT JOIN extracted_texts et ON et.course_code=lm.course_code
             LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=lm.id
             GROUP BY lm.course_code HAVING completed>0 ORDER BY lm.course_code LIMIT 80',
             [$id])->fetchAll(PDO::FETCH_ASSOC);
+        if (!study_v29_table_exists($this->hub,'study_hub_semester_courses')) return $learned;
+        $registered=$this->run("SELECT c.course_code,MAX(et.title) title,COUNT(DISTINCT m.id) total,
+            COUNT(DISTINCT p.module_id) completed FROM study_hub_semester_courses c
+            LEFT JOIN learning_modules m ON m.course_code=c.course_code
+            LEFT JOIN extracted_texts et ON et.course_code=c.course_code
+            LEFT JOIN user_progress p ON p.user_id=c.user_id AND p.module_id=m.id
+            WHERE c.user_id=? AND c.semester_key=? AND c.active=1
+            GROUP BY c.course_code ORDER BY c.course_code LIMIT 80",[$id,study_current_semester_key()])->fetchAll(PDO::FETCH_ASSOC);
+        $courses=[];
+        foreach (array_merge($registered,$learned) as $row) $courses[$row['course_code']]=$row;
+        return array_values($courses);
     }
 
     public function path(int $id,mixed $course): array
@@ -336,8 +347,18 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
     try {
         $operation=$_GET['mobile_action']??'';
         $method=$_SERVER['REQUEST_METHOD']??'GET';
-        if (!is_string($operation) || !in_array($operation,['status','connect','courses','path','module','complete','generate','subscribe','analytics'],true)
-            || $method!==(in_array($operation,['connect','complete','generate','subscribe'],true)?'POST':'GET')) {
+        $websiteActions=[
+            'generate'=>['POST','generateNextModules','handle_generate_next_modules'],
+            'analytics'=>['GET','getAnalyticsData','handle_get_analytics_data'],
+            'flashcard-start'=>['POST','startFlashcardSession','handle_start_flashcard_session'],
+            'flashcard-rate'=>['POST','rateFlashcard','handle_rate_flashcard'],
+            'flashcard-save'=>['POST','saveFlashcard','handle_save_flashcard'],
+            'mistakes'=>['GET','getMistakeNotebook','handle_get_mistake_notebook'],
+            'mistake-retry'=>['POST','retryMistake','handle_retry_mistake'],
+            'mistake-rate'=>['POST','rateLegacyMistake','handle_rate_legacy_mistake'],
+        ];
+        $directActions=['status'=>'GET','connect'=>'POST','courses'=>'GET','path'=>'GET','module'=>'GET','complete'=>'POST','subscribe'=>'POST'];
+        if (!is_string($operation) || $method!==($directActions[$operation]??$websiteActions[$operation][0]??null)) {
             throw new NuFailure(405,'HUB_ACTION','This action is unavailable in Study Hub.');
         }
         $isPlay=($_SERVER['HTTP_X_NOUN_DISTRIBUTION']??'')==='play';
@@ -369,9 +390,8 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
         }
         if ($operation==='status') json_response(['data'=>$hub->status($wallet)]);
         $id=$hub->id();
-        $hub->checkOperational($id,match($operation) {
-            'generate'=>'generateNextModules','complete'=>'recordQuizAttempt','analytics'=>'getAnalyticsData',
-            'subscribe'=>'initializePremiumPayment',default=>'getCourseData',
+        $hub->checkOperational($id,$websiteActions[$operation][1]??match($operation) {
+            'complete'=>'recordQuizAttempt','subscribe'=>'initializePremiumPayment',default=>'getCourseData',
         });
         if ($operation==='subscribe') {
             if ($wallet===null) throw new NuFailure(409,'WALLET_LINK_REQUIRED','Link your Central Wallet before continuing.');
@@ -381,15 +401,18 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
         if (empty(get_premium_status($studyDb,$id)['is_premium'])) {
             throw new NuFailure(403,'HUB_MEMBERSHIP','An active Study Hub membership is required for this learning path.');
         }
-        if ($operation==='generate' || $operation==='analytics') {
+        if (isset($websiteActions[$operation])) {
+            $handler=$websiteActions[$operation][2];
+            if (!function_exists($handler)) throw new NuFailure(503,'HUB_FEATURE','This Study Hub feature is temporarily unavailable.');
             if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
             $_SESSION=['user_id'=>$id];
             if ($operation==='generate') {
                 nu_mobile_limit_identity_action($authDb,'study-hub-generate',$accountId,4);
                 $_GET['code']=NuStudyHubMobile::courseCode($_GET['code']??null);
-                handle_generate_next_modules($studyDb,$geminiKeys);
+                $handler($studyDb,$geminiKeys);
             } else {
-                handle_get_analytics_data($studyDb);
+                if ($method==='POST') nu_mobile_limit_identity_action($authDb,'study-hub-revision',$accountId,90);
+                $handler($studyDb);
             }
             exit;
         }

@@ -860,7 +860,7 @@ class ApiClient {
       final error = payload['error'];
       final errorMap = error is Map<String, dynamic> ? error : null;
       throw ApiException(
-        studentMessage(errorMap?['message']),
+        studentMessage(errorMap?['message'] ?? error),
         statusCode: response.statusCode,
         code: errorMap?['code'] is String && RegExp(r'^[A-Z0-9_]{1,48}$').hasMatch(errorMap!['code'] as String)
             ? errorMap['code'] as String : null,

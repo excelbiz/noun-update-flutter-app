@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -108,7 +109,7 @@ class _BasicRemindersState extends State<BasicReminders> {
       );
       if (!saved) throw StateError('Reminder could not be saved.');
       if (mounted) setState(() => _reminders = next);
-      await NotificationService.activateReminders(widget.scope);
+      unawaited(NotificationService.activateReminders(widget.scope));
     } catch (_) {
       if (mounted)
         nuMessage(context, 'The reminder could not be saved. Try again.');
@@ -123,8 +124,7 @@ class _BasicRemindersState extends State<BasicReminders> {
       builder: (_) => const _ReminderEditor(),
     );
     if (draft == null || !mounted) return;
-    if (NotificationService.deviceAvailable) await NotificationService.requestPermission();
-    if (!mounted) return;
+
     await _save([
       ..._reminders,
       _Reminder(
@@ -133,6 +133,9 @@ class _BasicRemindersState extends State<BasicReminders> {
         draft.dueAt,
       ),
     ]);
+    if (mounted && NotificationService.deviceAvailable) {
+      unawaited(NotificationService.requestPermission());
+    }
   }
 
   Future<void> _remove(_Reminder reminder) async {
