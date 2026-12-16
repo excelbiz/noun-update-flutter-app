@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_config.dart';
 import 'archive_catalogue.dart';
 import 'mobile_content.dart';
+import 'protected_document.dart';
+import 'public_content_cache.dart';
 import 'website_statuses.dart';
 
 class ApiException implements Exception {
@@ -21,12 +26,36 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+const offlineApiError = ApiException(
+  'You are offline or the connection was interrupted. Check your internet and try again.',
+  code: 'NETWORK_UNAVAILABLE',
+);
+
+String studentMessage(Object? error, {
+  String fallback = 'This service is temporarily unavailable. Please try again shortly.',
+}) {
+  final text = switch (error) {
+    ApiException() => error.message,
+    String() => error,
+    TimeoutException() || SocketException() || http.ClientException() => offlineApiError.message,
+    _ => '',
+  };
+  if (text.isEmpty || text.length > 380 || RegExp(
+    r'https?://|(?:^|[\s:])/[a-zA-Z0-9_.-]+/|[A-Za-z]:[\\/]|SQLSTATE|PDOException|mysqli_|'
+    r'Stack trace|FileSystemException|ClientException|SocketException|Unhandled Exception|'
+    r'\b(?:GET|POST) /|\.php(?:\b|:)|[A-Fa-f0-9]{48,}',
+    caseSensitive: false,
+  ).hasMatch(text)) return fallback;
+  return text;
+}
+
 class SessionStore {
   const SessionStore();
 
   static const _storage = FlutterSecureStorage();
   static const _accessTokenKey = 'noun_central_access_token';
   static const _refreshTokenKey = 'noun_central_refresh_token';
+  static const _cachedAccount = 'noun_central_offline_account';
 
   Future<String?> readAccessToken() => _storage.read(key: _accessTokenKey);
   Future<String?> readRefreshToken() => _storage.read(key: _refreshTokenKey);
@@ -41,6 +70,10 @@ class SessionStore {
     ]);
   }
 
+  Future<String?> readCachedAccount() => _storage.read(key: _cachedAccount);
+  Future<void> cacheAccount(String json) => _storage.write(key: _cachedAccount, value: json);
+  Future<void> clearCachedAccount() => _storage.delete(key: _cachedAccount);
+
   Future<void> clear() => _storage.deleteAll();
 }
 
@@ -48,10 +81,71 @@ class ApiClient {
   ApiClient({
     http.Client? client,
     SessionStore? sessionStore,
+    PublicContentCache? cache,
+    bool Function()? saveData,
+    Future<bool> Function()? offline,
   })  : _client = client ?? http.Client(),
+        _cache = cache ?? (client == null && !kIsWeb ? PublicContentCache() : null),
+        _saveData = saveData ?? (() => false),
+        _offline = offline ?? _connectivityOff,
         _sessionStore = sessionStore ?? const SessionStore();
 
   final http.Client _client;
+  final PublicContentCache? _cache;
+  final bool Function() _saveData;
+  final Future<bool> Function() _offline;
+  final _publicRequests = <String, Future<Object>>{};
+
+  static Future<bool> _connectivityOff() async {
+    try {
+      final current = await Connectivity().checkConnectivity();
+      return current.isNotEmpty && current.every((value) => value == ConnectivityResult.none);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _temporary(Object error) =>
+      error is TimeoutException || error is SocketException || error is http.ClientException ||
+      (error is ApiException && (error.code == 'NETWORK_UNAVAILABLE' || (error.statusCode ?? 0) >= 500));
+
+  Future<T> _friendly<T>(Future<T> Function() work) async {
+    try { return await work(); }
+    on TimeoutException { throw offlineApiError; }
+    on SocketException { throw offlineApiError; }
+    on http.ClientException { throw offlineApiError; }
+  }
+
+  Future<Object> _publicRead(String path, Future<Object> Function() request) async {
+    if (_cache == null || !PublicContentCache.allows(path)) return request();
+    final pending = _publicRequests[path];
+    if (pending != null) return pending;
+    final next = _readWithCache(path, request);
+    _publicRequests[path] = next;
+    try { return await next; } finally { _publicRequests.remove(path); }
+  }
+
+  Future<Object> _readWithCache(String path, Future<Object> Function() request) async {
+    final cached = await _cache?.read(path);
+    if (cached != null && cached.age < Duration(minutes: _saveData() ? 20 : 1)) {
+      return cached.data;
+    }
+    if (await _offline()) {
+      if (cached != null) return cached.data;
+      throw offlineApiError;
+    }
+    try {
+      final value = await request();
+      await _cache?.write(path, value);
+      return value;
+    } catch (error) {
+      if (cached != null && _temporary(error)) return cached.data;
+      rethrow;
+    }
+  }
+
+  Future<void> clearPublicCache() async { await _cache?.clear(); }
+
   final SessionStore _sessionStore;
   Future<bool>? _refreshing;
   int _sessionGeneration=0;
@@ -73,7 +167,10 @@ class ApiClient {
   }
   Future<void> saveSession({required String accessToken,required String refreshToken}){
     _sessionGeneration++;
-    return _writeSession(()=>_sessionStore.saveTokens(accessToken:accessToken,refreshToken:refreshToken));
+    return _writeSession(() async {
+      if (_cache != null) await _sessionStore.clearCachedAccount();
+      await _sessionStore.saveTokens(accessToken:accessToken,refreshToken:refreshToken);
+    });
   }
   /// Device sign-out is always possible, including after expiry or lost connectivity.
   Future<bool> signOut()async{
@@ -123,21 +220,27 @@ class ApiClient {
     if(value==null||value.hasAuthority||value.hasScheme)return false;
     final route=value.path;
     return route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
-      ||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
-      ||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
+      ||route=='/app/notifications/config'||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
+      ||route.startsWith('/study-hub/')||route=='/referrals'||route=='/referrals/claim'||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
-      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(read|buy|export|page/[1-9][0-9]?))$').hasMatch(route)
+      ||RegExp(r'^/premium-papers/(catalog|purchases|[1-9][0-9]{0,9}/(read|buy|export|search|page/[1-9][0-9]?))$').hasMatch(route)
       ||route=='/exam-summaries/ownership'||route=='/exam-summaries/website'||_websiteSummaryFile.hasMatch(route)
       ||RegExp(r'^/posts/(announcements|exams)(/[1-9][0-9]*)?$').hasMatch(route)
       ||route.contains('/state')||route=='/exam-summaries/quote'||route=='/exam-summaries/purchase'
-      ||RegExp(r'^/downloads/[1-9][0-9]{0,17}(?:/export|/pdf|/read|/page/[1-9][0-9]{0,3})?$').hasMatch(route);
+      ||RegExp(r'^/downloads/[1-9][0-9]{0,17}(?:/export|/search|/pdf|/read|/page/[1-9][0-9]{0,3})?$').hasMatch(route);
   }
 
   Uri _uri(String path) {
     final route = Uri.parse(path);
     final base=Uri.parse(AppConfig.apiBaseUrl);
+    if (route.path.startsWith('/study-hub/')) {
+      return base.replace(path: '/study-hub-api.php', queryParameters: {
+        ...route.queryParameters, 'action': 'nounMobileStudyHub',
+        'mobile_action': route.pathSegments.last,
+      });
+    }
     if(_central(path))return base.replace(path: '/api/central/index.php',
       queryParameters:{...route.queryParameters,'route':route.path});
     // Use the PHP entry point for study catalogues, including on shared hosts
@@ -153,21 +256,69 @@ class ApiClient {
   Future<List<WebsiteStatus>> getWebsiteStatuses() async {
     // The website home page reads this same public feed.
     final source = Uri.parse(AppConfig.apiBaseUrl).resolve('/fetch_statuses.php');
-    final response = await _client.get(source, headers: {
-      'Accept': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-      'Cache-Control': 'no-cache',
-    }).timeout(const Duration(seconds: 12));
-    if (response.statusCode != 200 || response.bodyBytes.length > 1000000) {
-      throw const ApiException('Status updates could not load.');
-    }
-    return decodeWebsiteStatuses(utf8.decode(response.bodyBytes), source, now: DateTime.now());
+    final data = await _friendly(() => _publicRead('/fetch_statuses.php', () async {
+      final response = await _client.get(source, headers: {
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200 || response.bodyBytes.length > 1000000) {
+        throw ApiException('Status updates could not load.', statusCode: response.statusCode);
+      }
+      final value = jsonDecode(utf8.decode(response.bodyBytes));
+      if (value is! List && value is! Map) throw const ApiException('Status updates could not load.');
+      return value as Object;
+    }));
+    return decodeWebsiteStatuses(jsonEncode(data), source, now: DateTime.now());
   }
 
-  Future<Map<String, dynamic>> getJson(String path) => _readJson(path);
+  Future<Map<String, dynamic>> getJson(String path) => _friendly(() async {
+    if (path == '/app/bootstrap' && _cache != null) return _bootstrap();
+    return await _publicRead(path, () => _readJson(path)) as Map<String, dynamic>;
+  });
+
+  Future<Map<String, dynamic>> _bootstrap() async {
+    final generation = sessionGeneration;
+    final token = await _sessionStore.readAccessToken();
+    try {
+      if (await _offline()) throw offlineApiError;
+      final current = await _readJson('/app/bootstrap');
+      final data = current['data'];
+      final profile = data is Map ? data['profile'] : null;
+      if (token != null && profile is Map && generation == sessionGeneration) {
+        final safeProfile = {
+          'id': profile['id'],
+          'name': profile['name'],
+        };
+        try {
+          await _writeSession(() async {
+            if (generation == sessionGeneration) {
+              await _sessionStore.cacheAccount(jsonEncode(safeProfile));
+            }
+          });
+        } catch (_) {}
+      }
+      return current;
+    } catch (error) {
+      if (!_temporary(error) || generation != sessionGeneration || token == null) rethrow;
+      try {
+        final stored = await _sessionStore.readCachedAccount();
+        if (stored != null && generation == sessionGeneration) {
+          final profile = jsonDecode(stored);
+          if (profile is Map && profile['id'] != null) {
+            return {'data': {
+              'profile': profile,
+              'offline': true,
+              'wallet_warning': 'You’re offline. Reconnect to view your wallet balance.',
+            }};
+          }
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
 
   Future<Map<String, dynamic>> getSearchJson(String path, Future<void> abort) =>
-      _readJson(path, abort: abort);
+      _friendly(() => _readJson(path, abort: abort));
 
   Future<Map<String, dynamic>> _readJson(String path, {Future<void>? abort}) async {
     final route = Uri.parse(path).path;
@@ -229,10 +380,18 @@ class ApiClient {
     String path,
     Map<String, dynamic> body, {
     String? idempotencyKey,
-  }) async {
+  }) => _friendly(() async {
+    final uri = Uri.parse(path);
+    if (AppConfig.playStoreEdition && AppConfig.blocksExternalCheckout(uri)) {
+      throw const ApiException('This edition opens resources already available on your account.', code: 'PLAY_EXISTING_ACCESS');
+    }
+    if (AppConfig.playStoreEdition && uri.path == '/course-summary' &&
+        uri.queryParameters['action'] == 'summarize_init') {
+      body = {...body}..remove('expected_price');
+    }
     final generation=_sessionGeneration;
     final timeout = Duration(seconds: path.startsWith('/course-summary') ? 300
-      : path == '/tma-solver/answer' ? 225 : path.startsWith('/pop-bank/') ? 160 : 60);
+      : path == '/tma-solver/answer' || uri.path == '/study-hub/generate' ? 225 : path.startsWith('/pop-bank/') ? 160 : 60);
     final headers = await _headers(path);
     if (idempotencyKey != null) {
       headers['Idempotency-Key'] = idempotencyKey;
@@ -252,7 +411,7 @@ class ApiClient {
         body: jsonEncode(body)).timeout(timeout);
     }
     return _decode(response);
-  }
+  });
 
   static const maxPhotoBytes = 150000;
   static const _photoPath = '/profile/photo';
@@ -336,20 +495,32 @@ class ApiClient {
     _decode(response);
   }
 
-  static final _websiteSummaryFile=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/(?:export|pdf|read|page/[1-9][0-9]{0,3})$');
+  static final _websiteSummaryFile=RegExp(r'^/exam-summaries/website/[1-9][0-9]{0,17}/[1-9][0-9]{0,2}/(?:export|search|pdf|read|page/[1-9][0-9]{0,3})$');
   static final _protectedReader=RegExp(r'^/(?:premium-papers/[1-9][0-9]{0,9}|downloads/[1-9][0-9]{0,17})$');
   static bool _validReader(String path) =>
       _protectedReader.hasMatch(path) || _websiteSummaryFile.hasMatch('$path/read');
   static bool isPrivatePdfPath(String path) => (_websiteSummaryFile.hasMatch(path) && path.endsWith('/pdf')) ||
       RegExp(r'^/downloads/[1-9][0-9]*/pdf$').hasMatch(path);
 
-  Future<Uint8List> getProtectedPage(String readerPath, int page, String revision) async {
+  Future<Uint8List> getProtectedPage(String readerPath, int page, String revision) async =>
+      (await _protectedPage(readerPath, page, revision)).image;
+
+  Future<ProtectedDocumentPage> getInteractiveProtectedPage(String readerPath, int page, String revision, {required bool lite}) =>
+      _protectedPage(readerPath, page, revision, interactive: true, lite: lite);
+
+  Future<ProtectedDocumentPage> _protectedPage(String readerPath, int page, String revision, {
+    bool interactive = false, bool lite = false,
+  }) async {
     final maxPages = readerPath.startsWith('/premium-papers/') ? 40 : 1200;
     if (!_validReader(readerPath) || page < 1 || page > maxPages || !RegExp(r'^[a-f0-9]{16}$').hasMatch(revision)) {
       throw const ApiException('Invalid document page.');
     }
     final session=_sessionGeneration;
-    final path = '$readerPath/page/$page?revision=$revision&format=json';
+    final query = Uri(queryParameters: {
+      'revision': revision, 'format': interactive ? 'interactive' : 'json',
+      if (lite) 'quality': 'lite',
+    }).query;
+    final path = '$readerPath/page/$page?$query';
     const invalid = ApiException(
       'The server sent an unreadable protected page. Try again or contact NOUN Update support.',
       code: 'READER_PAGE_RESPONSE',
@@ -384,10 +555,19 @@ class ApiClient {
           .where((header) => header.key.toLowerCase() == 'content-type')
           .firstOrNull?.value.split(';').first.trim().toLowerCase();
       var image = response.bodyBytes;
+      var links = const <DocumentLink>[];
+      double? ratio;
       if (mime == 'application/json') {
         final envelope = _decode(response)['data'];
         final jpeg = envelope is Map ? envelope['jpeg'] : null;
         if (jpeg is! String) throw invalid;
+        if (envelope is Map) {
+          links = ProtectedDocumentPage.parseLinks(envelope['links'], maxPages);
+          final width = envelope['width'], height = envelope['height'];
+          if (width is int && height is int && width > 0 && width <= 1600 && height > 0 && height <= 1600) {
+            ratio = width / height;
+          }
+        }
         try {
           image = base64Decode(jpeg);
         } on FormatException {
@@ -400,7 +580,7 @@ class ApiClient {
           || image[image.length - 2] != 255 || image.last != 217) {
         throw invalid;
       }
-      return image;
+      return ProtectedDocumentPage(image, links, aspectRatio: ratio);
     } on TimeoutException {
       throw const ApiException('This protected page took too long to load. Try again.', code: 'READER_TIMEOUT');
     } on http.ClientException {
@@ -408,33 +588,97 @@ class ApiClient {
     }
   }
 
-  Future<Uint8List> exportProtectedPdf(String readerPath, String matric) async {
+  Future<ProtectedSearchResults> searchProtectedDocument(
+    String readerPath, String revision, String query, int firstPage, int maxPages,
+  ) async {
+    if (!_validReader(readerPath)) throw const ApiException('Invalid protected document.');
+    final generation = sessionGeneration;
+    final response = await postJson('$readerPath/search', {
+      'revision': revision, 'query': query, 'first_page': firstPage,
+    });
+    if (generation != sessionGeneration) {
+      throw const ApiException('Your account changed. Reopen your library.');
+    }
+    final data = response['data'];
+    if (data is! Map<String, dynamic>) throw const ApiException('Protected search is unavailable on this server.');
+    return ProtectedSearchResults(data, maxPages);
+  }
+
+  Future<void> exportProtectedPdf(String readerPath, String matric, File destination) async {
     if (!_validReader(readerPath)) throw const ApiException('Invalid protected document.');
     final session = _sessionGeneration;
     final path = '$readerPath/export';
-    final request = http.Request('POST', _uri(path))..followRedirects = false;
-    request.headers.addAll(await _headers(path));
-    request.headers['Accept'] = 'application/pdf';
-    request.headers['Content-Type'] = 'application/json';
-    request.body = jsonEncode({'matric_number': matric});
-    if (!request.headers.containsKey('Authorization') || session != _sessionGeneration) {
-      throw const ApiException('Sign in to download this purchase.', statusCode: 401);
+
+    Future<http.StreamedResponse> requestCopy() async {
+      final request = http.Request('POST', _uri(path))..followRedirects = false;
+      request.headers.addAll(await _headers(path));
+      request.headers['Accept'] = 'application/pdf, application/json';
+      request.body = jsonEncode({'matric_number': matric});
+      if (!request.headers.containsKey('Authorization') || session != _sessionGeneration) {
+        throw const ApiException('Sign in to download this purchase.', statusCode: 401);
+      }
+      return _client.send(request).timeout(const Duration(seconds: 55));
     }
-    final response = await _client.send(request).timeout(const Duration(seconds: 50));
+
+    try {
+      var response = await requestCopy();
+      if (response.statusCode == 401) {
+        final rejected = await _sizedResponse(response, 16000);
+        if (session == _sessionGeneration && await _refreshOnce()) {
+          response = await requestCopy();
+        } else {
+          _decode(rejected);
+          throw const ApiException('Sign in to download this purchase.', statusCode: 401);
+        }
+      }
+      if (response.statusCode != 200) {
+        _decode(await _sizedResponse(response, 16000));
+        throw const ApiException('The protected download could not be opened.');
+      }
+      const maxSize = 54 * 1024 * 1024;
+      final expected = response.contentLength;
+      if (response.headers['content-type']?.split(';').first.trim().toLowerCase() != 'application/pdf' ||
+          (expected != null && (expected < 5 || expected > maxSize))) {
+        await response.stream.listen(null).cancel();
+        throw const ApiException('The server did not send a protected PDF.');
+      }
+      var size = 0;
+      final file = destination.openWrite();
+      try {
+        await file.addStream(response.stream.timeout(const Duration(seconds: 35)).map((chunk) {
+          size += chunk.length;
+          if (size > maxSize || session != _sessionGeneration) {
+            throw const ApiException('This download could not be completed. Try again from your library.');
+          }
+          return chunk;
+        }));
+      } finally {
+        await file.close();
+      }
+      final input = await destination.open();
+      try {
+        final prefix = await input.read(5);
+        if ((expected != null && expected != size) || session != _sessionGeneration ||
+            ascii.decode(prefix, allowInvalid: true) != '%PDF-') {
+          throw const ApiException('The download is incomplete. Please try again.');
+        }
+      } finally {
+        await input.close();
+      }
+    } on TimeoutException {
+      throw const ApiException('The protected download timed out. Try again on a steady connection.');
+    } on http.ClientException {
+      throw const ApiException('The protected download was interrupted. Check your connection and try again.');
+    }
+  }
+
+  Future<http.Response> _sizedResponse(http.StreamedResponse response, int limit) async {
     final bytes = BytesBuilder(copy: false);
-    final limit = response.statusCode == 200 ? 54 * 1024 * 1024 : 16000;
-    await for (final chunk in response.stream.timeout(const Duration(seconds: 45))) {
-      if (bytes.length + chunk.length > limit) throw const ApiException('This download is too large.');
+    await for (final chunk in response.stream.timeout(const Duration(seconds: 10))) {
+      if (bytes.length + chunk.length > limit) break;
       bytes.add(chunk);
     }
-    if (session != _sessionGeneration) throw const ApiException('Your account changed. Reopen your library.');
-    final data = bytes.takeBytes();
-    if (response.statusCode != 200) _decode(http.Response.bytes(data,response.statusCode,headers:response.headers));
-    if (response.headers['content-type']?.split(';').first != 'application/pdf' ||
-        data.length < 5 || ascii.decode(data.sublist(0, 5), allowInvalid: true) != '%PDF-') {
-      throw const ApiException('The protected download could not be opened.');
-    }
-    return data;
+    return http.Response.bytes(bytes.takeBytes(), response.statusCode, headers: response.headers);
   }
 
   static const communityMediaLimit = 12 * 1024 * 1024;
@@ -596,6 +840,7 @@ class ApiClient {
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
       'X-App-Version': AppConfig.version,
+      if (AppConfig.playStoreEdition) 'X-Noun-Distribution': 'play',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }
@@ -615,9 +860,10 @@ class ApiClient {
       final error = payload['error'];
       final errorMap = error is Map<String, dynamic> ? error : null;
       throw ApiException(
-        errorMap?['message'] as String? ?? 'Request failed. Please try again.',
+        studentMessage(errorMap?['message']),
         statusCode: response.statusCode,
-        code: errorMap?['code'] as String?,
+        code: errorMap?['code'] is String && RegExp(r'^[A-Z0-9_]{1,48}$').hasMatch(errorMap!['code'] as String)
+            ? errorMap['code'] as String : null,
       );
     }
     return payload;

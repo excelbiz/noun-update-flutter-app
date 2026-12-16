@@ -7,7 +7,7 @@ require_once __DIR__.'/paper-reader.php';
 /** Read website purchases and sell access to the in-app reader. */
 function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, string $root, array $config, array $body): never
 {
-    $individual = preg_match('#^/premium-papers/([1-9][0-9]{0,9})/(read|buy|export|page/([1-9][0-9]?))$#D', $route, $paper) === 1;
+    $individual = preg_match('#^/premium-papers/([1-9][0-9]{0,9})/(read|buy|export|search|page/([1-9][0-9]?))$#D', $route, $paper) === 1;
     try {
         $features = json_decode((string)$accounts->query('SELECT features_json FROM nu_mobile_configuration WHERE id=1')->fetchColumn(), true);
         if (($features['premium_papers_browse'] ?? false) !== true) {
@@ -68,6 +68,10 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
             }
             if (!$owned) failure(403,'PAPER_PURCHASE_REQUIRED','Buy access to read this paper.');
             if ($paper[2]==='read') response(['data'=>$reader->open($item)+['downloadable'=>$item['website_purchase']!==null]]);
+            if ($paper[2]==='search') {
+                $buyer->rate('protected-search',40);
+                response(['data'=>$reader->search($item,$body)]);
+            }
             if ($paper[2]==='export') {
                 if ($item['website_purchase']===null) failure(403,'PAPER_DOWNLOAD_REQUIRED','This purchase gives in-app reading access. The protected PDF download is available with website download access.');
                 $password=nu_mobile_pdf_password($body);
@@ -77,8 +81,9 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
             $revision=$_GET['revision']??null;
             if (!is_string($revision)) failure(409,'PAPER_CHANGED','Reopen this paper to start protected reading.');
             $buyer->rate('paper-pages',180);
-            $image=$reader->page($item,(int)$paper[3],$walletId,$revision);
-            nu_mobile_reader_image($image);
+            $page=$reader->page($item,(int)$paper[3],$walletId,$revision,($_GET['format']??null)==='interactive');
+            if (is_array($page)) response(['data'=>$page]);
+            nu_mobile_reader_image($page);
         }
 
         $page = is_string($_GET['page'] ?? null) ? (int)$_GET['page'] : 1;

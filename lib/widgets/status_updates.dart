@@ -262,7 +262,7 @@ class _StatusTile extends StatelessWidget {
                     child: ClipOval(
                       child: ColoredBox(
                         color: scheme.primaryContainer,
-                        child: status.kind == StatusMedia.image
+                        child: status.kind == StatusMedia.image && !Appearance.instance.dataSaver
                             ? Image.network(
                                 status.media.toString(),
                                 cacheWidth: 160,
@@ -369,7 +369,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
       _ready = false;
       _failed = false;
       _playOnDemand = !playNow && Appearance.instance.dataSaver &&
-          (_item.kind == StatusMedia.video || _item.kind == StatusMedia.audio);
+          _item.kind != StatusMedia.text;
     });
     if (_playOnDemand) return;
     final item = _item;
@@ -766,7 +766,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
     }
     if (_playOnDemand) {
       return Center(child: FilledButton.icon(onPressed: _togglePause,
-        icon: const Icon(Icons.play_arrow_rounded), label: const Text('Play status')));
+        icon: const Icon(Icons.play_arrow_rounded), label: Text(_item.kind == StatusMedia.image ? 'Load image' : 'Play status')));
     }
     if (!_ready) {
       return const Center(

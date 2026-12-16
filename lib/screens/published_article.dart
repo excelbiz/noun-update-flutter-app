@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
+import '../core/appearance.dart';
 import '../core/content_links.dart';
 import '../core/published_updates.dart';
 import '../widgets/native_ui.dart';
@@ -106,11 +107,14 @@ class _ArticlePageState extends State<ArticlePage> {
                         child: InkWell(
                           onTap: () => showDialog<void>(context: context, builder: (context) => Dialog.fullscreen(
                             child: Stack(fit: StackFit.expand, children: [
-                              InteractiveViewer(maxScale: 4, child: Image.network(cover, fit: BoxFit.contain)),
+                              InteractiveViewer(maxScale: 4, child: Image.network(cover, fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) => const Center(child: Text('This image could not load.')))),
                               Align(alignment: AlignmentDirectional.topEnd, child: SafeArea(child: CloseButton(onPressed: () => Navigator.pop(context)))),
                             ]),
                           )),
-                          child: StoryArtwork(url: cover, cacheWidth: 1200, fit: BoxFit.contain),
+                          child: Appearance.instance.dataSaver
+                              ? const Center(child: Text('View article image'))
+                              : StoryArtwork(url: cover, cacheWidth: 1200, fit: BoxFit.contain),
                         )),
 
                     ),
@@ -175,25 +179,12 @@ class _ArticlePageState extends State<ArticlePage> {
         return const SizedBox.shrink();
       }
       final description = '${block['text'] ?? ''}'.trim();
-      final picture = ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Image.network(
-          image,
-          width: double.infinity,
-          fit: BoxFit.contain,
-          semanticLabel: description.isEmpty ? null : description,
-          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-        ),
-      );
       return Padding(
         padding: const EdgeInsets.only(bottom: 16),
-        child: link == null
-            ? picture
-            : Semantics(
-                link: true,
-                label: description.isEmpty ? 'Open image link' : description,
-                child: InkWell(onTap: () => _open(link), child: picture),
-              ),
+        child: _ArticleImage(
+          key: ValueKey(image), url: image, description: description,
+          onLink: link == null ? null : () => _open(link),
+        ),
       );
     }
 
@@ -468,6 +459,43 @@ class _ArticleParagraphState extends State<_ArticleParagraph> {
         ],
       ),
       style: widget.style,
+    );
+  }
+}
+
+
+class _ArticleImage extends StatefulWidget {
+  const _ArticleImage({super.key, required this.url, required this.description, this.onLink});
+  final String url, description;
+  final VoidCallback? onLink;
+  @override
+  State<_ArticleImage> createState() => _ArticleImageState();
+}
+
+class _ArticleImageState extends State<_ArticleImage> {
+  bool _requested = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (Appearance.instance.dataSaver && !_requested) {
+      return OutlinedButton.icon(
+        icon: const Icon(Icons.image_outlined),
+        label: Text(widget.description.isEmpty ? 'Load image' : 'Load image · ${widget.description}'),
+        onPressed: () => setState(() => _requested = true),
+      );
+    }
+    final picture = ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image.network(
+        widget.url, width: double.infinity, fit: BoxFit.contain,
+        semanticLabel: widget.description.isEmpty ? null : widget.description,
+        errorBuilder: (_, _, _) => const Text('Image unavailable.'),
+      ),
+    );
+    return widget.onLink == null ? picture : Semantics(
+      link: true,
+      label: widget.description.isEmpty ? 'Open image link' : widget.description,
+      child: InkWell(onTap: widget.onLink, child: picture),
     );
   }
 }

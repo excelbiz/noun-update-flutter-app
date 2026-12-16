@@ -87,10 +87,13 @@ final class NuSummaryReader
     {
         $path=$this->master($source);
         $revision=substr(hash('sha256',$source.':'.filemtime($path).':'.filesize($path)),0,16);
-        if ($page===null) return ['revision'=>$revision,'pages'=>$this->renderer->checkFirstPage($path,self::MAX_PAGES,self::MAX_BYTES),'downloadable'=>true];
+        if ($page===null) return $this->renderer->describe($path,self::MAX_PAGES,self::MAX_BYTES)
+            +['revision'=>$revision,'downloadable'=>true];
         if ($expected!==$revision) throw new NuFailure(409,'SUMMARY_UPDATED','Reopen the summary to read its current version.');
         $watermark=strtoupper(substr(hash('sha256','noun-summary:'.$account.':'.$source),0,12));
-        return $this->renderer->page($path,$page,$watermark,self::MAX_PAGES,self::MAX_BYTES);
+        return ($_GET['format']??null)==='interactive'
+            ? $this->renderer->interactive($path,$page,$watermark,self::MAX_PAGES,self::MAX_BYTES)
+            : $this->renderer->page($path,$page,$watermark,self::MAX_PAGES,self::MAX_BYTES);
     }
 
     public function check(string $source): int
@@ -101,6 +104,18 @@ final class NuSummaryReader
     public function readPurchase(string $saved, array $current, int $account, ?int $page, mixed $expected): array|string
     {
         return $this->withPurchasedMaster($saved,$current,fn(string $source)=>$this->read($source,$account,$page,$expected));
+    }
+
+    public function searchPurchase(string $saved,array $current,array $body): array
+    {
+        return $this->withPurchasedMaster($saved,$current,function(string $source) use($body): array {
+            $path=$this->master($source);
+            $revision=substr(hash('sha256',$source.':'.filemtime($path).':'.filesize($path)),0,16);
+            if (($body['revision']??null)!==$revision) {
+                throw new NuFailure(409,'SUMMARY_UPDATED','Reopen the summary to search its current version.');
+            }
+            return $this->renderer->search($path,self::MAX_PAGES,self::MAX_BYTES,$body);
+        });
     }
 
     public function exportPurchase(string $saved,array $current,int $account,string $password): array

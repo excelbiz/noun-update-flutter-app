@@ -107,8 +107,16 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
             }catch(_){if(context.mounted)nuMessage(context,'Appearance could not be reset.');}
           },child:const Text('Restore default appearance')),
           const NuTitle('Performance and storage'),
-          SwitchListTile(title:const Text('Data Saver'),subtitle:const Text('Load smaller status previews and play status videos on demand.'),
+          SwitchListTile(title:const Text('Data Saver'),subtitle:const Text('Reuse saved lists, load smaller reader pages, and load news images and status media on demand.'),
             value:a.dataSaver,onChanged:saving?null:(value)=>save(dataSaver:value)),
+          TextButton.icon(
+            onPressed: () async {
+              await widget.api.clearPublicCache();
+              if (context.mounted) nuMessage(context, 'Saved feeds and catalogue cache cleared.');
+            },
+            icon: const Icon(Icons.cleaning_services_outlined),
+            label: const Text('Clear browsing cache'),
+          ),
           SwitchListTile(title:const Text('Performance Mode'),subtitle:const Text('Reduce motion and background blur.'),
             value:a.performanceMode,onChanged:(value)=>_effects(performance:value)),
           const NuTitle('Help and support'),

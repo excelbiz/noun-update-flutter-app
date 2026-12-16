@@ -59,6 +59,20 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
    ]);
    $features['app_support']=$new;
    $pdo->prepare('UPDATE nu_mobile_configuration SET features_json=? WHERE id=1')->execute([json_encode($features,JSON_THROW_ON_ERROR)]);
+  }elseif($action==='device_notifications'){
+   require_once $root.'/nu-mobile/core.php';
+   $row=row($pdo,'SELECT features_json FROM nu_mobile_configuration WHERE id=1 FOR UPDATE');
+   if(!$row)throw new InvalidArgumentException('Install the mobile configuration tables first.');
+   $features=json_decode($row['features_json'],true,32,JSON_THROW_ON_ERROR)?:[];
+   $old=$features['push_android']??[];
+   foreach(['direct','play'] as $edition){
+    $value=textInput('push_'.$edition,36);
+    $id=nu_mobile_push_id($value);
+    if($value!==''&&$id===null)throw new InvalidArgumentException('Enter a valid OneSignal App ID.');
+    $new[$edition]=$id;
+   }
+   $features['push_android']=$new;
+   $pdo->prepare('UPDATE nu_mobile_configuration SET features_json=? WHERE id=1')->execute([json_encode($features,JSON_THROW_ON_ERROR)]);
   }elseif($action==='plan'){
    $id=textInput('plan_id',50);$old=row($pdo,'SELECT * FROM nu_mobile_premium_plans WHERE id=? FOR UPDATE',[$id]);if(!$old)throw new InvalidArgumentException('Plan not found.');
    $regular=moneyInput('regular_price');$promo=textInput('promo_price',16)===''?null:moneyInput('promo_price');
@@ -119,6 +133,8 @@ $quotes=$pdo->query('SELECT * FROM nu_mobile_motivation ORDER BY id DESC LIMIT 1
 try{$editorialPosts=$editorial->recent();}
 catch(PDOException $e){$editorialPosts=null;error_log('[MOBILE EDITORIAL ADMIN] Posts unavailable: '.$e->getCode());}
 
+$pushFeatures=json_decode((string)$pdo->query('SELECT features_json FROM nu_mobile_configuration WHERE id=1')->fetchColumn(),true);
+$pushConfig=$pushFeatures['push_android']??[];
 $supportConfig=$support?->config();
 $supportEvents=$support?->latest();
 $active=(int)$pdo->query("SELECT COUNT(DISTINCT account_id) FROM nu_mobile_premium_subscriptions WHERE status='active' AND started_at<=UTC_TIMESTAMP() AND expires_at>UTC_TIMESTAMP()")->fetchColumn();
@@ -128,11 +144,17 @@ function dateValue(?string $v):string{return $v?substr(str_replace(' ','T',$v),0
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile App Management | NOUN Update</title><style>
 body{font:16px system-ui;background:#f4f7f2;color:#173a2a;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,details{background:white;padding:22px;border:1px solid #d9e4dc;border-radius:14px;margin:16px 0}h1,h2{line-height:1.2}label{display:block;margin:12px 0}input,textarea,select{display:block;padding:10px;border:1px solid #a7bbb0;border-radius:6px;width:100%;box-sizing:border-box;font:inherit}input[type=checkbox]{display:inline;width:auto}button{background:#005538;color:white;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}small{color:#53685e}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.notice{padding:15px;background:#fff0c0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #ddd}</style></head><body><main>
 <h1>Mobile App Management</h1>
-<nav><?php if($powerSpaceId!==null):?><a href="/power-space/">Power Space</a> · <?php if(is_readable($root.'/power-space/mobile-study-setup.php')):?><a href="/power-space/mobile-study-setup.php">Study setup</a> · <?php endif;?><?php endif;?><a href="#posts">Announcement and Exam Posts</a> · <a href="#quotes">Quote Dashboard</a> · <a href="#papers">Premium Papers</a> · <a href="/admin/mobile/academics.php">Course and Examination Management</a></nav>
+<nav><?php if($powerSpaceId!==null):?><a href="/power-space/">Power Space</a> · <?php if(is_readable($root.'/power-space/mobile-study-setup.php')):?><a href="/power-space/mobile-study-setup.php">Study setup</a> · <?php endif;?><?php endif;?><?php if($powerSpaceId!==null && is_readable($root.'/power-space/mobile-account-requests.php')):?><a href="/power-space/mobile-account-requests.php">Referrals and account requests</a> · <?php endif;?><a href="#posts">Announcement and Exam Posts</a> · <a href="#quotes">Quote Dashboard</a> · <a href="#papers">Premium Papers</a> · <a href="/admin/mobile/academics.php">Course and Examination Management</a></nav>
 <?php if($powerSpaceId!==null&&is_readable($root.'/power-space/mobile-community.php')):?><p><a href="/power-space/mobile-community.php">Student Community reports</a></p><?php endif;?>
 <?php if($message):?><p class="notice"><?=h($message)?></p><?php endif;?><?php if(isset($_GET['saved'])):?><p class="notice">Changes saved and audited.</p><?php endif;?>
 <p><strong><?=$active?></strong> active Premium accounts. Dates and promotion times below use UTC. Quotes use the Nigerian calendar date.</p>
 <section><h2>Premium master control</h2><form method="post"><?php hiddenFields('configuration');?><label><input type="checkbox" name="premium_enabled" <?=$config['premium_enabled']?'checked':''?>> Premium system enabled</label><label><input type="checkbox" name="new_subscriptions_enabled" <?=$config['new_subscriptions_enabled']?'checked':''?>> Allow new Premium purchases from the central wallet</label><label><input type="checkbox" name="renewals_enabled" <?=$config['renewals_enabled']?'checked':''?>> Allow Premium renewals/extensions from the central wallet</label><?php foreach(['ad_free'=>'Ad-free','premium_skins'=>'Premium skins'] as $k=>$label):?><label><input type="checkbox" name="<?=h($k)?>" <?=!empty($config['premium_features'][$k])?'checked':''?>> <?=h($label)?></label><?php endforeach;?><p>Wallet purchase switches are OFF by default. Enable them only after the latest mobile Premium backend is deployed and a real low-value test account has passed purchase, duplicate retry, insufficient balance and recovery checks.</p><?php reason();?></form></section>
+<section id="device-notifications"><h2>Device notifications</h2>
+<p>Enter the public OneSignal App ID for each Android edition. Configure Android Firebase Cloud Messaging in the matching OneSignal project. Send announcements from OneSignal to the appropriate NOUN notification category.</p>
+<form method="post"><?php hiddenFields('device_notifications');?>
+<label>Direct-install Android App ID<input name="push_direct" maxlength="36" value="<?=h($pushConfig['direct']??'')?>"></label>
+<label>Play Store Android App ID<input name="push_play" maxlength="36" value="<?=h($pushConfig['play']??'')?>"></label>
+<?php reason();?></form></section>
 <?php if($supportConfig!==null):?>
 <section id="support"><h2>Mobile App Support</h2>
 <form method="post"><?php hiddenFields('support');?>

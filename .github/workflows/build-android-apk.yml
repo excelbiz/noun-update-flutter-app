@@ -22,7 +22,7 @@ jobs:
   build:
     name: Test, sign and verify release APKs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       ADMOB_TEST_ADS: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
@@ -55,7 +55,7 @@ jobs:
             --project-name noun_update_student_app \
             .
           rm -f test/widget_test.dart
-          cp tools/android/MainActivity.kt android/app/src/main/kotlin/com/nounupdate/noun_update_student_app/MainActivity.kt
+          cp tools/android/*.kt android/app/src/main/kotlin/com/nounupdate/noun_update_student_app/
 
       - name: Fetch current website logo
         run: |
@@ -67,32 +67,9 @@ jobs:
 
       - name: Apply Android branding
         run: |
-          sed -i 's/android:label="noun_update_student_app"/android:label="NOUN Update"/' android/app/src/main/AndroidManifest.xml
+          python tools/configure_android_distribution.py preview
           dart run flutter_launcher_icons
           dart run flutter_native_splash:create
-          python - <<'PY'
-          from pathlib import Path
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-          for permission in ("android.permission.INTERNET", "android.permission.RECORD_AUDIO"):
-              if permission not in s:
-                  s = s.replace("<application", f'<uses-permission android:name="{permission}"/>\n    <application', 1)
-          # Preview signing keys differ between clean CI runners. Give PR and
-          # manually requested preview APKs a versioned application ID so review
-          # installs do not require removing an existing student app.
-          import os
-          if os.environ.get("GITHUB_EVENT_NAME") != "push" or os.environ.get("GITHUB_REF_NAME") != "main":
-              version = Path('pubspec.yaml').read_text().split('version:', 1)[1].splitlines()[0].strip()
-              review_code = version.split('+', 1)[1]
-              s = s.replace('android:label="NOUN Update"', 'android:label="NOUN Update Preview ' + version.split('+', 1)[0] + '"')
-              gradle = Path("android/app/build.gradle.kts")
-              g = gradle.read_text()
-              original = 'applicationId = "com.nounupdate.noun_update_student_app"'
-              if original not in g:
-                  raise RuntimeError("Generated Android application ID was not found")
-              gradle.write_text(g.replace(original, 'applicationId = "com.nounupdate.noun_update_student_app.preview.v' + review_code + '"', 1))
-          p.write_text(s)
-          PY
 
       - name: Configure Android advertising metadata
         run: python tools/configure_admob.py android
@@ -179,3 +156,28 @@ jobs:
           retention-days: 14
 
 
+      - name: Test Play Store checkout isolation
+        run: flutter test --dart-define=PLAY_STORE_EDITION=true test/play_edition_test.dart
+
+      - name: Build the Google Play App Bundle
+        env:
+          ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_PLAY_APP_ID }}
+        run: |
+          python tools/configure_android_distribution.py play
+          flutter build appbundle --release --target-platform android-arm,android-arm64 \
+            --dart-define=PLAY_STORE_EDITION=true \
+            --dart-define=ENABLE_DEMO_FALLBACK=false \
+            --dart-define=ADMOB_TEST_ADS=false \
+            --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
+          mkdir -p play-dist
+          cp build/app/outputs/bundle/release/app-release.aab play-dist/NOUN-Update-0.10.27-Play-Unsigned.aab
+          python tools/check_play_bundle.py play-dist/NOUN-Update-0.10.27-Play-Unsigned.aab
+          sha256sum play-dist/*.aab > play-dist/SHA256SUMS.txt
+
+      - name: Upload the verified Google Play App Bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: noun-update-play-app-bundle
+          path: play-dist/
+          if-no-files-found: error
+          retention-days: 14

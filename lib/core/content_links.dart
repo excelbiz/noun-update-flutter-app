@@ -30,6 +30,15 @@ Uri? contentLink(Object? value, {Uri? relativeTo}) {
       url.pathSegments.any((segment) => isPasService(segment.split('.').first))) {
     return null;
   }
+  if (AppConfig.playStoreEdition) {
+    final canonicalHost = url.host.replaceFirst(RegExp(r'^www\.'), '');
+    final path = url.path.toLowerCase();
+    final paymentHost = const ['paystack.com','flutterwave.com','monnify.com','squadco.com','checkout.squadco.com']
+        .any((host) => canonicalHost == host || canonicalHost.endsWith('.$host'));
+    final storePath = RegExp(r'(?:^|/)(?:wallet|cart|checkout|premium-past-question|premium-tma-portal|summary-library|summary-order|payment|paystack)(?:[./_-]|$)')
+        .hasMatch(path);
+    if (paymentHost || (canonicalHost == siteHost && storePath)) return null;
+  }
   return url;
 }
 

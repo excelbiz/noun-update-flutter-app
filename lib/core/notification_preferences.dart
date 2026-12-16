@@ -50,6 +50,7 @@ class NotificationPreferences extends ChangeNotifier {
     error = null;
     _notify();
     await _loadLocal();
+    await NotificationService.applyPreferences(payload);
     if (signedIn) {
       try {
         await sync();
@@ -98,6 +99,7 @@ class NotificationPreferences extends ChangeNotifier {
     error = null;
     syncPending = signedIn;
     await _persist();
+    await NotificationService.applyPreferences(payload);
     _notify();
     if (!signedIn) return;
     try {

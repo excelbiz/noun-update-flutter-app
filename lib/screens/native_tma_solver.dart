@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
+import '../core/app_config.dart';
 import '../core/archive_catalogue.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
@@ -48,7 +49,7 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
   @override
   void initState() {
     super.initState();
-    if (signedIn) quote = price();
+    if (signedIn && !AppConfig.playStoreEdition) quote = price();
   }
 
   Future<int> price() async {
@@ -68,7 +69,7 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
     if (!await widget.onSignIn() || !mounted) return;
     setState(() {
       signedIn = true;
-      quote = price();
+      if (!AppConfig.playStoreEdition) quote = price();
       failure = null;
     });
   }
@@ -251,7 +252,16 @@ class _NativeTmaSolverState extends State<NativeTmaSolver> {
   }
 
   @override
-  Widget build(BuildContext context) => NuPage(
+  Widget build(BuildContext context) => AppConfig.playStoreEdition ? NuPage(
+      title: 'Saved TMA Answers',
+      child: ListView(padding: const EdgeInsets.all(16), children: [
+        const GlassHero(title: 'Review your saved answers', subtitle: 'Open explanations already saved to your NOUN Update account.', icon: Icons.history),
+        const SizedBox(height: 10),
+        GlassAction(label: signedIn ? 'Find saved answers' : 'Sign in', onPressed: sending ? null : _savedAnswers),
+        if (failure != null) AsyncError(failure!, _savedAnswers),
+        if (result != null) answerPanel(),
+      ]),
+    ) : NuPage(
       title: 'TMA Solver',
       actions:[IconButton(tooltip:'Saved answers',onPressed:sending?null:_savedAnswers,icon:const Icon(Icons.history))],
       child: ListView(

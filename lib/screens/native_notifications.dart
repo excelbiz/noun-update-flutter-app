@@ -161,7 +161,7 @@ class _NativeNotificationsState extends State<NativeNotifications> {
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
-                      'In-app updates are available. This build is not configured to send device alerts.'),
+                      'Study reminders can appear on this device. Remote announcements need a connected push service.'),
                 ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -193,7 +193,7 @@ class _NativeNotificationsState extends State<NativeNotifications> {
                   'Other important NOUN Update announcements',
                   preferences.general,
                   (v) => preferences.change(general: v)),
-              if (NotificationService.pushAvailable)
+              if (NotificationService.canRequestPermission)
                 OutlinedButton.icon(
                   onPressed: !preferences.enabled
                       ? null
@@ -210,6 +210,17 @@ class _NativeNotificationsState extends State<NativeNotifications> {
                         },
                   icon: const Icon(Icons.notifications_active_outlined),
                   label: const Text('Allow on this device'),
+                ),
+              if (NotificationService.deviceAvailable)
+                TextButton.icon(
+                  onPressed: !preferences.enabled ? null : () async {
+                    final shown = await NotificationService.testDevice();
+                    if (context.mounted && !shown) {
+                      nuMessage(context, 'Allow notifications for NOUN Update in your device settings.');
+                    }
+                  },
+                  icon: const Icon(Icons.notifications_outlined),
+                  label: const Text('Send a test notification'),
                 ),
             ],
           ));

@@ -135,7 +135,7 @@ class StudyError extends StatelessWidget {
       title: owner ? 'Sign in to continue' : '$feature couldn’t load',
       message: missing
           ? 'This server hasn’t enabled the app connection for this feature yet.'
-          : api?.message ?? 'Check your connection, then try again.',
+          : studentMessage(api, fallback: 'Check your connection, then try again.'),
       action: owner && signIn != null ? 'Sign in' : 'Try again',
       onTap: owner && signIn != null ? signIn : retry,
     );

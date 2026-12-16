@@ -1,3 +1,4 @@
+import '../core/app_config.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -421,7 +422,7 @@ class BoldBalanceStrip extends StatelessWidget {
         Text(balance,style:boldText(context,size:20,weight:FontWeight.w800)),
       ])),
     ]);
-    final button = FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xff005331),foregroundColor:Colors.white,
+    final button = AppConfig.playStoreEdition ? const SizedBox.shrink() : FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xff005331),foregroundColor:Colors.white,
       minimumSize:const Size(0,38),padding:const EdgeInsets.symmetric(horizontal:13),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10))),
       onPressed:onTopUp,child:Text(signedIn?'Top Up':'Sign in',style:const TextStyle(fontFamily:'NUSans',fontSize:12)));
     return BoldPanel(child:wideText?Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[info,const SizedBox(height:10),Align(alignment:Alignment.centerRight,child:button)])

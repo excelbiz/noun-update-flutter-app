@@ -263,3 +263,21 @@ final class NuStore {
     }
 }
 
+function nu_mobile_limit_identity_action(PDO $db,string $action,int $accountId,int $limit): void
+{
+    $key='mobile:'.$action.':'.$accountId;
+    $hash=nu_auth_identifier_hash($key);
+    $count=$db->prepare('SELECT COUNT(*) FROM nu_auth_login_attempts WHERE identifier_hash=?
+        AND attempted_at>=NOW()-INTERVAL 10 MINUTE');
+    $count->execute([$hash]);
+    if ((int)$count->fetchColumn()>=$limit) {
+        throw new NuFailure(429,'MOBILE_RATE_LIMIT','Please wait a few minutes and try again.');
+    }
+    nu_auth_record_attempt($db,$key,true);
+}
+
+function nu_mobile_push_id(mixed $value): ?string
+{
+    return is_string($value) && preg_match('/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/iD',$value)
+        ? strtolower($value) : null;
+}

@@ -7,6 +7,7 @@ enum NotificationPage {
   timetable,
   tmaArchive,
   studyHub,
+  reminders,
 }
 
 class NotificationDestination {

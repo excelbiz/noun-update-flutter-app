@@ -82,12 +82,49 @@ final class NuMobilePdfRenderer
             static fn(string $value):bool=>str_starts_with($value,'%PDF-'),$password);
     }
 
+    public function describe(string $file,int $maxPages,int $maxBytes): array
+    {
+        return $this->metadata($file,0,'',$maxPages,$maxBytes,['mode'=>'contents']);
+    }
+
+    public function interactive(string $file,int $page,string $watermark,int $maxPages,int $maxBytes): array
+    {
+        return $this->metadata($file,$page,$watermark,$maxPages,$maxBytes,[
+            'mode'=>'interactive',
+            'lite'=>($_GET['quality']??null)==='lite',
+        ]);
+    }
+
+    public function search(string $file,int $maxPages,int $maxBytes,array $body): array
+    {
+        $query=$body['query']??null;
+        $first=$body['first_page']??1;
+        if (!is_string($query) || strlen($query)>256 || !is_int($first) || $first<1 || $first>$maxPages) {
+            throw new NuFailure(422,'READER_SEARCH','Enter a short phrase to find in the document.');
+        }
+        $query=trim($query);
+        if (mb_strlen($query)<2 || mb_strlen($query)>64 || preg_match('/[\x00-\x1f\x7f]/',$query)) {
+            throw new NuFailure(422,'READER_SEARCH','Enter between 2 and 64 characters to search.');
+        }
+        return $this->metadata($file,0,'',$maxPages,$maxBytes,['mode'=>'search','query'=>$query,'first'=>$first]);
+    }
+
+    private function metadata(string $file,int $page,string $watermark,int $maxPages,int $maxBytes,array $options): array
+    {
+        if ($page<0 || $page>$maxPages) throw new NuFailure(404,'READER_PAGE_MISSING','This page is unavailable.');
+        $result=$this->run($file,$page,$watermark,$maxPages,$maxBytes,2150000,
+            static fn(string $output):bool=>str_starts_with($output,'{'),null,$options);
+        $data=json_decode($result,true,16,JSON_THROW_ON_ERROR);
+        if (!is_array($data)) throw self::unavailable();
+        return $data;
+    }
+
     private static function unavailable(): NuFailure
     {
         return new NuFailure(503,'READER_SETUP','The in-app reader could not open this document.');
     }
 
-    private function run(string $file, int $page, string $watermark, int $maxPages, int $maxBytes, int $limit, Closure $valid, ?string $exportPassword=null): string|array
+    private function run(string $file, int $page, string $watermark, int $maxPages, int $maxBytes, int $limit, Closure $valid, ?string $exportPassword=null, array $options=[]): string|array
     {
         if (!is_file($file) || !is_readable($file)) throw self::unavailable();
         if (!function_exists('proc_open')) throw new NuFailure(503,'READER_PROCESS_DISABLED','The server cannot start the protected PDF reader. In Power Space, ask the administrator to check PHP process access.');
@@ -100,7 +137,7 @@ final class NuMobilePdfRenderer
         $passwords=$this->config['study_pdf_master_passwords']??[];
         $sourcePassword=is_array($passwords)&&preg_match('/\A[a-f0-9]{48}\z/',$key) ? ($passwords[$key]??'') : '';
         $input=json_encode(['master'=>is_string($sourcePassword)&&strlen($sourcePassword)<=127?$sourcePassword:'',
-            'export'=>$exportPassword],JSON_THROW_ON_ERROR);
+            'export'=>$exportPassword,'reader'=>$options],JSON_THROW_ON_ERROR);
         foreach ($versions as $index=>$python) {
             $now=microtime(true);
             if ($now>=$deadline) break;
@@ -197,7 +234,7 @@ final class NuMobilePaperReader
     public function open(array $paper): array
     {
         $file=$this->source($paper);
-        return ['pages'=>$this->renderer->count($file,40,10485760),'revision'=>$this->revision($file,$paper)];
+        return $this->renderer->describe($file,40,10485760)+['revision'=>$this->revision($file,$paper)];
     }
 
     private function revision(string $file,array $paper): string
@@ -205,14 +242,29 @@ final class NuMobilePaperReader
         return substr(hash('sha256',$paper['safe_key'].':'.filemtime($file).':'.filesize($file)),0,16);
     }
 
-    public function page(array $paper, int $number, int $walletUser, ?string $expected=null): string
+    private function checkedSource(array $paper,?string $expected): string
     {
         $file=$this->source($paper);
         if ($expected!==null && !hash_equals($this->revision($file,$paper),$expected)) {
             throw new NuFailure(409,'PAPER_CHANGED','This paper changed. Reopen it to read the current copy.');
         }
+        return $file;
+    }
+
+    public function page(array $paper, int $number, int $walletUser, ?string $expected=null, bool $interactive=false): string|array
+    {
+        $file=$this->checkedSource($paper,$expected);
         $watermark=strtoupper(substr(hash('sha256','noun-paper:'.$walletUser.':'.$paper['id']),0,12));
-        return $this->renderer->page($file,$number,$watermark,40,10485760);
+        return $interactive
+            ? $this->renderer->interactive($file,$number,$watermark,40,10485760)
+            : $this->renderer->page($file,$number,$watermark,40,10485760);
+    }
+
+    public function search(array $paper,array $body): array
+    {
+        $revision=$body['revision']??null;
+        if (!is_string($revision)) throw new NuFailure(409,'PAPER_CHANGED','Reopen this paper to use search.');
+        return $this->renderer->search($this->checkedSource($paper,$revision),40,10485760,$body);
     }
 
     public function export(array $paper,int $walletUser,string $password): array

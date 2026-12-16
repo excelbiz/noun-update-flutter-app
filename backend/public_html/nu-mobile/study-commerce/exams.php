@@ -256,6 +256,12 @@ final class NuCentralExamSummaries
         return $this->reader->readPurchase($row['file_path'],$row['current'],$this->buyer->account,$page,$revision);
     }
 
+    public function search(int $id,array $body): array
+    {
+        $file=$this->ownedFile($id);
+        return $this->reader->searchPurchase($file['file_path'],$file['current'],$body);
+    }
+
     public function export(int $id,string $password): array
     {
         $row=$this->ownedFile($id);

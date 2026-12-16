@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/app_config.dart';
+import '../core/appearance.dart';
 import '../core/published_updates.dart';
 import 'glass_components.dart';
 
@@ -65,7 +66,7 @@ class StoryArtwork extends StatelessWidget {
             )
           : null,
     );
-    if (url == null) return ExcludeSemantics(child: fallback);
+    if (url == null || Appearance.instance.dataSaver) return ExcludeSemantics(child: fallback);
     return Stack(
       fit: StackFit.expand,
       children: [

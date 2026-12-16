@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
+import 'mobile_account_requests.dart';
 import '../core/study_activity.dart';
 import '../core/study_state_store.dart';
 import '../widgets/glass_components.dart';
@@ -149,7 +150,9 @@ class _StudyTodayState extends State<StudyToday> {
 }
 
 class StudyRewards extends StatelessWidget {
-  const StudyRewards({super.key, required this.activity});
+  const StudyRewards({super.key, required this.activity, required this.api, required this.onSignIn});
+  final ApiClient api;
+  final Future<bool> Function() onSignIn;
   final Future<StudyActivity> activity;
 
   @override
@@ -179,24 +182,11 @@ class StudyRewards extends StatelessWidget {
           icon: Icons.person_add_alt_outlined,
           title: 'Refer & Earn',
           subtitle: 'Invite students and track eligible referral rewards.',
-          onTap: () => pushNu(
-            context,
-            const NuPage(
-              title: 'Refer & Earn',
-              child: Padding(
-                padding: EdgeInsets.all(14),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: GlassHero(
-                    title: 'Coming Soon',
-                    subtitle: 'Referral codes and rewards will appear here when the programme opens.',
-                    icon: Icons.person_add_alt_outlined,
-                    compact: true,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          onTap: () async {
+            if (await onSignIn() && context.mounted) {
+              await pushNu(context, ReferralPage(api: api));
+            }
+          },
         ),
         const GlassRow(
           icon: Icons.redeem_outlined,

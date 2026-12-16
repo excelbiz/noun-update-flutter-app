@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/api_client.dart';
+import '../core/app_config.dart';
 import '../core/premium_service.dart';
 import '../core/skin_theme.dart';
 import '../core/green_glass.dart';
@@ -89,6 +90,11 @@ class _PremiumPageState extends State<PremiumPage>{
       final saleOpen=premium.isPremium?c['renewals_enabled']==true:c['new_subscriptions_enabled']==true;
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         const NuTitle('Your Premium experience'),for(final entry in labels.entries)if(features[entry.key]==true&&(GreenGlass.of(context)==null||!['premium_skins','seasonal_skins','custom_icons'].contains(entry.key)))ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.check_circle_outline),title:Text(entry.value)),
+        if (AppConfig.playStoreEdition)
+          NuPanel(child: Text(premium.isPremium
+              ? 'Your existing Premium membership is active.'
+              : 'Sign in to check whether Premium is active on your account.')),
+        if (!AppConfig.playStoreEdition)...[
         const NuTitle('Choose your plan'),for(final p in records(c['plans']))NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(p['badge']!=null)Chip(label:Text('${p['badge']}')),Text('${p['name']}',style:Theme.of(context).textTheme.titleLarge),
           if(p['promotion_active']==true)Text('${p['currency']} ${((p['regular_price_minor'] as num)/100).toStringAsFixed(0)}',style:const TextStyle(decoration:TextDecoration.lineThrough)),
@@ -99,6 +105,7 @@ class _PremiumPageState extends State<PremiumPage>{
         if(!saleOpen)NuPanel(child:Text(premium.isPremium?'Premium renewals are currently closed.':'Premium subscriptions are currently closed.'))
         else if(!checkoutReady)const NuPanel(child:Text('Premium checkout could not connect to the Central Wallet.')),
         const NuPanel(child:Text('Premium payments use your existing NOUN Update central wallet. The server rechecks the live price, entitlement and wallet balance before any debit.')),
+        ],
       ]);
     }),
     TextButton.icon(onPressed:purchasing?null:()async{final p=PremiumService.instance;final id=p.accountId;if(id==null){nuMessage(context,'Sign in to check your Premium access.');return;}await p.refresh(widget.api,id);if(context.mounted){setState((){});nuMessage(context,p.isPremium?'Your Premium access is active.':p.error??'No active Premium access was returned. If you already paid, contact support with your payment reference. Do not pay again.');}},icon:const Icon(Icons.sync),label:const Text('Check Premium access')),

@@ -1,7 +1,9 @@
+import '../core/app_config.dart';
 import 'glass_components.dart';
 import 'feature_guidance.dart';
 import 'whatsapp_support.dart';
 import '../core/app_support.dart';
+import '../core/api_client.dart';
 import '../core/feature_help.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -46,7 +48,7 @@ class _NuPageRoute<T> extends MaterialPageRoute<T> {
    position:progress.drive(Tween(begin:const Offset(0,.025),end:Offset.zero)),child:child));
  }
 }
-void nuMessage(BuildContext context,Object message)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$message')));
+void nuMessage(BuildContext context,Object message)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(studentMessage(message))));
 class BrandLogo extends StatelessWidget {
  const BrandLogo({super.key,this.size=42});final double size;
  @override Widget build(BuildContext context)=>Image.asset('assets/images/noun_update_logo.png',width:size,height:size,fit:BoxFit.contain,errorBuilder:(_,__,___)=>Icon(Icons.school_rounded,size:size,color:nuGold));
@@ -179,7 +181,7 @@ class NuPage extends StatelessWidget {const NuPage({super.key,required this.titl
 class NativeUnavailable extends StatelessWidget {const NativeUnavailable(this.title,{super.key});final String title;
  @override Widget build(BuildContext context)=>NuPage(title:title,child:Center(child:Padding(padding:EdgeInsets.all(28),child:Column(mainAxisSize:MainAxisSize.min,children:[GlossIcon(serviceIcon(title)),SizedBox(height:24),Text('$title is not connected yet',textAlign:TextAlign.center,style:TextStyle(fontSize:22,fontWeight:FontWeight.w800)),SizedBox(height:12),Text('This service will become available here when its app integration is enabled. You can continue using the other app tools.',textAlign:TextAlign.center),SizedBox(height:20),OutlinedButton(onPressed:()=>Navigator.pop(context),child:Text('Back to tools'))]))));}
 class AsyncError extends StatelessWidget {const AsyncError(this.error,this.retry,{super.key});final Object error;final VoidCallback retry;
- @override Widget build(BuildContext context)=>Padding(padding:EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.cloud_off_rounded,size:36,color:Theme.of(context).colorScheme.primary),SizedBox(height:12),Text('$error',textAlign:TextAlign.center),TextButton(onPressed:retry,child:Text('Try again'))]));}
+ @override Widget build(BuildContext context)=>Padding(padding:EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.cloud_off_rounded,size:36,color:Theme.of(context).colorScheme.primary),SizedBox(height:12),Text(studentMessage(error),textAlign:TextAlign.center),TextButton(onPressed:retry,child:Text('Try again'))]));}
 class GreenBanner extends StatelessWidget {const GreenBanner({super.key,required this.title,required this.text,required this.icon,this.action});final String title,text;final IconData icon;final Widget? action;
  @override Widget build(BuildContext context)=>Container(padding:EdgeInsets.all(20),decoration:BoxDecoration(borderRadius:BorderRadius.circular(18),gradient:LinearGradient(colors:SkinTokens.of(context).skin.isPremium?[SkinTokens.of(context).heroSurface,Color.lerp(SkinTokens.of(context).heroSurface,SkinTokens.of(context).gold,.14)!]:[nuDeep,nuGreen,Color(0xff149269)],begin:Alignment.topLeft,end:Alignment.bottomRight)),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(title,style:TextStyle(fontSize:24,fontWeight:FontWeight.w800,color:Colors.white,height:1.13)),SizedBox(height:9),Text(text,style:TextStyle(color:Color(0xffd8f7e8),fontSize:13)),if(action!=null)Padding(padding:EdgeInsets.only(top:12),child:action)])),SizedBox(width:10),ToolArtwork(icon:icon)]));}
 
@@ -198,7 +200,7 @@ class CentralWalletCard extends StatelessWidget {
  final String balance;final VoidCallback onFund,onHistory,onTools;
  @override Widget build(BuildContext context)=>Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(borderRadius:BorderRadius.circular(17),gradient:LinearGradient(colors:SkinTokens.of(context).skin.isPremium?[SkinTokens.of(context).heroSurface,Color.lerp(SkinTokens.of(context).heroSurface,SkinTokens.of(context).gold,.12)!]:[Color(0xff003f2e),Color(0xff007146)],begin:Alignment.topLeft,end:Alignment.bottomRight)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   Row(children:[GlossIcon(Icons.account_balance_wallet_rounded,size:52),SizedBox(width:13),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Central Wallet',style:TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:Colors.white)),FittedBox(fit:BoxFit.scaleDown,child:Text(balance,style:TextStyle(fontSize:27,fontWeight:FontWeight.w800,color:Colors.white))),Text('One wallet. More possibilities.',style:TextStyle(fontSize:10,color:Color(0xffd9f5e8)))]))]),
-  SizedBox(height:14),Wrap(spacing:7,runSpacing:6,children:[FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:nuGold,foregroundColor:nuDeep,minimumSize:Size(0,36),padding:EdgeInsets.symmetric(horizontal:10),textStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:11,fontWeight:FontWeight.w800)),onPressed:onFund,icon:Icon(Icons.add_circle,size:16),label:Text('Add funds')),OutlinedButton.icon(style:OutlinedButton.styleFrom(foregroundColor:Colors.white,side:BorderSide(color:Color(0xff39a680)),minimumSize:Size(0,36),padding:EdgeInsets.symmetric(horizontal:10),textStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:11)),onPressed:onHistory,icon:Icon(Icons.receipt_long,size:16),label:Text('History')),TextButton(style:TextButton.styleFrom(foregroundColor:Colors.white,textStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:11)),onPressed:onTools,child:Text('Use with tools →'))]),
+  SizedBox(height:14),Wrap(spacing:7,runSpacing:6,children:[if(!AppConfig.playStoreEdition)FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:nuGold,foregroundColor:nuDeep,minimumSize:Size(0,36),padding:EdgeInsets.symmetric(horizontal:10),textStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:11,fontWeight:FontWeight.w800)),onPressed:onFund,icon:Icon(Icons.add_circle,size:16),label:Text('Add funds')),OutlinedButton.icon(style:OutlinedButton.styleFrom(foregroundColor:Colors.white,side:BorderSide(color:Color(0xff39a680)),minimumSize:Size(0,36),padding:EdgeInsets.symmetric(horizontal:10),textStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:11)),onPressed:onHistory,icon:Icon(Icons.receipt_long,size:16),label:Text('History')),if(!AppConfig.playStoreEdition)TextButton(style:TextButton.styleFrom(foregroundColor:Colors.white,textStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:11)),onPressed:onTools,child:Text('Use with tools →'))]),
  ]));
 }
 

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/notification_service.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import 'native_timetable.dart';
@@ -107,6 +108,7 @@ class _BasicRemindersState extends State<BasicReminders> {
       );
       if (!saved) throw StateError('Reminder could not be saved.');
       if (mounted) setState(() => _reminders = next);
+      await NotificationService.activateReminders(widget.scope);
     } catch (_) {
       if (mounted)
         nuMessage(context, 'The reminder could not be saved. Try again.');
@@ -121,6 +123,8 @@ class _BasicRemindersState extends State<BasicReminders> {
       builder: (_) => const _ReminderEditor(),
     );
     if (draft == null || !mounted) return;
+    if (NotificationService.deviceAvailable) await NotificationService.requestPermission();
+    if (!mounted) return;
     await _save([
       ..._reminders,
       _Reminder(

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../core/api_client.dart';
+import '../core/app_config.dart';
 import '../core/app_support.dart';
 import '../widgets/whatsapp_support.dart';
 import '../core/content_links.dart';
@@ -511,6 +512,9 @@ class _NativeSummaryState extends State<NativeSummary> {
       final owned = access['has_access'] == true;
       final price = int.tryParse('${access['price']}');
       if (price == null || price < 0) throw const ApiException('The summary price could not be confirmed.');
+      if (!owned && AppConfig.playStoreEdition) {
+        throw const ApiException('This summary is not available on this account.');
+      }
       if (!owned) {
         setState(() => confirming = true);
         final confirmed = await showModalBottomSheet<bool>(
@@ -532,7 +536,7 @@ class _NativeSummaryState extends State<NativeSummary> {
       }
       if (session != widget.api.sessionGeneration) return;
       final opened = unpack(await widget.api.postJson('/course-summary?action=summarize_init',
-        {'course_code': code, 'expected_price': price}));
+        {'course_code': code, if (!AppConfig.playStoreEdition) 'expected_price': price}));
       if (mounted && session == widget.api.sessionGeneration) setState(() {
         outline = opened;
         revealed = int.tryParse('${opened['last_revealed_section']}') ?? -1;

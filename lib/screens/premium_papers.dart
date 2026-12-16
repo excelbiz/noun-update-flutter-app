@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
+import '../core/app_config.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import 'protected_paper_reader.dart';
@@ -35,7 +36,7 @@ class PremiumPapers extends StatefulWidget {
 class _PremiumPapersState extends State<PremiumPapers> {
   bool get _supportsReader => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   late bool _signedIn = widget.signedIn;
-  late bool _purchases = widget.showPurchases;
+  late bool _purchases = widget.showPurchases || AppConfig.playStoreEdition;
   bool _busy = false;
   bool _signingIn = false;
   bool _more = false;
@@ -282,7 +283,7 @@ class _PremiumPapersState extends State<PremiumPapers> {
               compact: true,
             )
           else ...[
-            Wrap(
+            if (!AppConfig.playStoreEdition) Wrap(
               spacing: 8,
               children: [
                 ChoiceChip(

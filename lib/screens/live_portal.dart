@@ -53,6 +53,8 @@ import 'native_pop_practice.dart';
 import '../core/native_routes.dart';
 import '../core/green_glass.dart';
 import 'native_account.dart';
+import 'mobile_account_requests.dart';
+import 'synced_study_hub.dart';
 import 'native_notifications.dart';
 import 'native_saved_resources.dart';
 import 'appearance_settings.dart';
@@ -140,7 +142,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  final amount=TextEditingController(text:'1000');
  @override void initState(){
   super.initState();
-  api=widget.apiClient??ApiClient();
+  api=widget.apiClient??ApiClient(saveData:()=>Appearance.instance.dataSaver);
   photos=ProfilePhoto(api);
   WidgetsBinding.instance.addObserver(this);
   if(widget.preview){
@@ -163,6 +165,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(!widget.preview){
    unawaited(_refreshStatusUpdates(rebuild:false));
    _workspace('guest');
+   unawaited(api.hasSession().then((signedIn) async {
+    if(!signedIn && mounted)await NotificationService.activateReminders('guest');
+   }));
    _loadAccount();
    _startNotificationPoll();
    NotificationService.inboxUpdates.addListener(_refreshNotifications);
@@ -177,7 +182,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   _notificationPoll?.cancel();
   final lifecycle=WidgetsBinding.instance.lifecycleState;
   if(lifecycle!=null&&lifecycle!=AppLifecycleState.resumed)return;
-  _notificationPoll=Timer.periodic(const Duration(minutes:1),(_){
+  _notificationPoll=Timer.periodic(const Duration(minutes:2),(_){
+   if (Appearance.instance.dataSaver && !_inboxOpen) return;
    unawaited(_published.refresh(_inboxOpen?PostSource.values:PublishedUpdates.homeSources));
   });
  }
@@ -208,6 +214,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     _service({'id':'personalized-timetable','label':'Personalised Timetable'});
    case NotificationPage.tmaArchive:
     _service({'id':'tma-archive','label':'TMA Archive'});
+   case NotificationPage.reminders:
+    _openReminders();
    case NotificationPage.studyHub:
     _service({'id':'study-hub','label':'Study Hub'});
   }
@@ -276,11 +284,12 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final flags=b['feature_flags'] as Map?;
   final prefs=await SharedPreferences.getInstance();
   if(!mounted||generation!=api.sessionGeneration)return;
-  unawaited(photos.sync(p?['id']?.toString(),p?['photo_revision'] as String?));
+  if(b['offline']!=true)unawaited(photos.sync(p?['id']?.toString(),p?['photo_revision'] as String?));
   if(mounted&&generation==api.sessionGeneration){setState((){profile=p;wallet=b['wallet']==null?null:Map<String,dynamic>.from(b['wallet'] as Map);pendingReference=p==null?null:prefs.getString('nu_pending_${p['id']}');accountError=b['wallet_warning'] as String?;photoAvailable=flags?['profile_photo']==true;});_published.setUser(p?['id']?.toString());_walletUpdates.value++;}
   if(p!=null){
    final scope='${p['id']}';
-   unawaited(PremiumService.instance.refresh(api,scope));
+   unawaited(NotificationService.activateReminders(scope));
+   if(b['offline']!=true)unawaited(PremiumService.instance.refresh(api,scope));
    if(!mounted||generation!=api.sessionGeneration)return;
    if(workspace.scope!=scope){await _workspace(scope,bootstrapRemote:bootstrapWorkspace);}else{await workspace.load(bootstrapRemote:bootstrapWorkspace);await _refreshTimetable();}
   }
@@ -292,10 +301,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(e is ApiException&&e.statusCode==401&&e.code=='LOGIN_REQUIRED'){
    if(hasSession)await api.clearSession();PremiumService.instance.clear();
    unawaited(photos.sync(null,null));
-   if(mounted)setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError='$e';});
+   if(mounted)setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError=studentMessage(e);});
    if(mounted){_published.setUser(null);_walletUpdates.value++;}
    await _workspace('guest');
-  }else{setState(()=>accountError='$e');}
+  }else{setState(()=>accountError=studentMessage(e));}
  }finally{
   // Renewal can expire the session while optional personalisation is loading.
   final currentGeneration=api.sessionGeneration;
@@ -378,6 +387,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    case StudentRoute.tools: setState((){tab=2;search='';});return;
    case StudentRoute.wallet: _openWallet();return;
    case StudentRoute.courses: _courses();return;
+   case StudentRoute.examSummary when AppConfig.playStoreEdition:
+    unawaited(_openPurchasedSummaries());return;
    case StudentRoute.feed:
     _showUpdates(PostSource.values.where((source)=>source.name==(id=='career-hub'?'career':id)).firstOrNull);
     return;
@@ -385,19 +396,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
   final page=switch(route){
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
-   StudentRoute.studyHub=>NativeStudyHub(scope:workspace.scope,courses:List<String>.of(workspace.courses),
-    openCourse:_openStudyCourse,
-    onCourseMock:(course)=>_service({'id':'mock','label':'Mock Examination','course':course}),
-    onCoursePop:(course)=>_service({'id':'pop-practice','label':popTitle,'course':course}),onMaterials:()=>_service({'id':'courses','label':'Course Materials'}),
-    onCourses:_courses,onSaved:_saved,onFocus:()=>_push(const FocusTimer()),
-    onNews:()=>_push(NuPage(title:'NOUN News and Updates',child:_publishedFeed())),
-    onTips:()=>_push(NuPage(title:'Study Tips',child:ListView(padding:const EdgeInsets.all(14),children:[
-      GlassRow(icon:Icons.computer_outlined,title:'Practise e-Exam timing',subtitle:'Try a timed mock, then review the questions you missed.',
-        onTap:()=>_service({'id':'mock','label':'Mock E-Exam'})),
-      GlassRow(icon:Icons.edit_note_rounded,title:'Prepare for POP',subtitle:'Write full answers by hand, then compare them with published guidance.',
-        onTap:()=>_service({'id':'pop-practice','label':popTitle})),
-    ]))),
-    onPop:()=>_service({'id':'pop-practice','label':popTitle})),
+   StudentRoute.studyHub=>SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
+    courses:List<String>.of(workspace.courses),onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools())),
    StudentRoute.courseSummary=>MaterialLibrary(api:api,userId:uid,summaries:true,onSignIn:_signInForStudy),
    StudentRoute.examSummary=>ExamShop(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,onWallet:(){
      if(!_glass)Navigator.pop(context);
@@ -416,14 +416,28 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      initialCourse:s['course'] as String?,
      onSignIn:() async => await _signInForStudy() ? workspace.scope : null),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount),
-   StudentRoute.projectWriter=>ProjectWriter(api:api),
+   StudentRoute.projectWriter=>AppConfig.playStoreEdition ? NativeUnavailable(title) : ProjectWriter(api:api),
    StudentRoute.info=>NativeInformation(api:api,id:id,title:title),
    _=>NativeUnavailable(title),
   };
-  final guide=guideForService(id);
+  final guide=AppConfig.playStoreEdition && const {'premium','mock','tma-solver','exam-summary','course-summary','wallet'}.contains(id)
+      ? null : guideForService(id);
   final destination=guide==null?page:FeatureHelpScope(guide:guide,child:page);
   _push(destination).then((_)async{if(!mounted)return;setState(()=>_studyRevision++);await _loadAccount();await _refreshTimetable();});
  }
+ Widget _dailyStudyTools()=>NativeStudyHub(scope:workspace.scope,courses:List<String>.of(workspace.courses),
+    openCourse:_openStudyCourse,
+    onCourseMock:(course)=>_service({'id':'mock','label':'Mock Examination','course':course}),
+    onCoursePop:(course)=>_service({'id':'pop-practice','label':popTitle,'course':course}),onMaterials:()=>_service({'id':'courses','label':'Course Materials'}),
+    onCourses:_courses,onSaved:_saved,onFocus:()=>_push(const FocusTimer()),
+    onNews:()=>_push(NuPage(title:'NOUN News and Updates',child:_publishedFeed())),
+    onTips:()=>_push(NuPage(title:'Study Tips',child:ListView(padding:const EdgeInsets.all(14),children:[
+      GlassRow(icon:Icons.computer_outlined,title:'Practise e-Exam timing',subtitle:'Try a timed mock, then review the questions you missed.',
+        onTap:()=>_service({'id':'mock','label':'Mock E-Exam'})),
+      GlassRow(icon:Icons.edit_note_rounded,title:'Prepare for POP',subtitle:'Write full answers by hand, then compare them with published guidance.',
+        onTap:()=>_service({'id':'pop-practice','label':popTitle})),
+    ]))),
+    onPop:()=>_service({'id':'pop-practice','label':popTitle}));
  NativeTmaSolver _tmaSolver([String code=''])=>NativeTmaSolver(
   api:api,signedIn:profile!=null,course:code,onSignIn:_signInForStudy,
   onAnswer:()=>unawaited(_loadAccount()),
@@ -507,8 +521,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  bool get _bold=>SkinTokens.of(context).skin==AppSkin.boldPremium;
  int get _visibleTab=>tab==5&&!_bold?4:tab;
  bool get _glass=>GreenGlass.of(context)!=null;
+ Future<void> _openPurchasedSummaries()async{
+  if(await _signInForStudy()&&mounted)await _push(OrdersPage(api:api));
+ }
  Future<void> _openWallet() async {
-  if(!await _firstUse('wallet')||!mounted)return;
+  if((!AppConfig.playStoreEdition&&!await _firstUse('wallet'))||!mounted)return;
   if(_glass){await _push(NuPage(title:'Wallet & Transactions',child:_glassWallet()));}
   else{setState(()=>tab=_bold?5:4);}
  }
@@ -546,7 +563,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     if(accountError!=null)NuPanel(child:Text(accountError!)),
     if(profile==null)GlassAction(label:'Sign in',onPressed:()async{Navigator.of(context).pop();await _login();}),
     if(profile!=null)...[
-     GlassAction(label:'Fund Wallet',icon:Icons.add,onPressed:busy?null:_fundDialog),
+     if(!AppConfig.playStoreEdition)GlassAction(label:'Fund Wallet',icon:Icons.add,onPressed:busy?null:_fundDialog),
      GlassRow(icon:Icons.receipt_long_outlined,title:'Purchased Resources',subtitle:'My Exam Summaries',compact:true,
        onTap:()=>_push(OrdersPage(api:api))),
      GlassRow(icon:Icons.support_agent_rounded,title:'Wallet support',compact:true,
@@ -630,15 +647,15 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    case 'scholar-ai':_openTab(6);
    case 'academic-calendar-tab':_openTab(7);
    case 'premium-papers':_openPremiumPapers();
-   case 'study-rewards':_push(StudyRewards(activity:StudyActivity.read(workspace.scope)));
+   case 'study-rewards':_push(StudyRewards(activity:StudyActivity.read(workspace.scope),api:api,onSignIn:_signInForStudy));
    case 'community':_push(_communityPage(),introduction:guideForService(id));
    case 'coming-soon':_push(const StudyRoadmap());
    default:_service({'id':id,'label':services.where((row)=>row['id']==id).firstOrNull?['label']??id});
   }
  }
  void _openPremiumPapers({String query='',bool purchased=false})=>_push(PremiumPapers(api:api,signedIn:profile!=null,
-  initialQuery:query,showPurchases:purchased,onSignIn:_signInForStudy,onWallet:_openWallet,
-  onWalletChanged:_loadAccount),introduction:guideForService('premium-papers'));
+  initialQuery:query,showPurchases:purchased||AppConfig.playStoreEdition,onSignIn:_signInForStudy,onWallet:_openWallet,
+  onWalletChanged:_loadAccount),introduction:AppConfig.playStoreEdition?null:guideForService('premium-papers'));
 
  void _openSearch()=>_push(StudentSearch(
   api:api,scope:workspace.scope,courses:List<String>.of(workspace.courses),services:services,
@@ -913,8 +930,16 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   setState((){profile=null;wallet=null;photoAvailable=false;pendingReference=null;accountError=null;});
   _published.setUser(null);
   _walletUpdates.value++;
+  await NotificationService.activateReminders('guest');
+  await NotificationService.logoutStudent();
   await _workspace('guest');
   if(!revoked&&mounted)nuMessage(context,'Signed out on this device. The server could not confirm session revocation.');
+ }
+ Future<void> _openAccountDeletion()async{
+  if(await _signInForStudy()&&mounted)await _push(AccountDeletionPage(api:api));
+ }
+ Future<void> _openReferrals()async{
+  if(await _signInForStudy()&&mounted)await _push(ReferralPage(api:api));
  }
  Widget _glassProfile(double dockInset){
   final student=profile;
@@ -968,6 +993,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    GlassRow(icon:Icons.download_outlined,title:'Downloads',compact:true,onTap:()=>_push(NativeDownloads(api:api))),
    GlassRow(icon:Icons.tune_rounded,title:'App Settings',compact:true,onTap:()=>_push(AppearanceSettings(api:api),introduction:guideForService('settings'))),
    GlassRow(icon:Icons.notifications_none_rounded,title:'Notifications',compact:true,onTap:_openNotifications),
+   GlassRow(icon:Icons.person_add_alt_outlined,title:'Refer & Earn',compact:true,onTap:_openReferrals),
+   if(student!=null)GlassRow(icon:Icons.person_remove_outlined,title:'Account deletion',compact:true,onTap:_openAccountDeletion),
    GlassRow(icon:Icons.workspace_premium_outlined,title:'Premium',compact:true,onTap:()=>_push(PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount))),
    if(student!=null)GlassRow(icon:Icons.cake_outlined,title:'Birthday preferences',compact:true,onTap:()=>_push(BirthdaySettings(api:api)).then((_){if(mounted)setState((){});})),
    GlassRow(icon:Icons.auto_awesome_outlined,title:'Profile styles',compact:true,
@@ -1013,6 +1040,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    const EditorialHeading('Preferences'),EditorialPanel(padding:EdgeInsets.zero,child:Column(children:[
     _row('Appearance & settings','Display mode and connection',Icons.tune_rounded,settings),
     _row('Notifications','Updates and notification preferences',Icons.notifications_outlined,_openNotifications),
+    _row('Refer & Earn','Your invite code and rewards',Icons.person_add_alt_outlined,_openReferrals),
+    if(profile!=null)_row('Account deletion','Request deletion of your account',Icons.person_remove_outlined,_openAccountDeletion),
     _row('Security','Account and session information',Icons.lock_outline,()=>_push(const NuPage(title:'Security',child:Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Your login token is stored in secure device storage. Sign out from Profile to end your session.')))))),
    ])),
    if(profile!=null)...[const SizedBox(height:16),OutlinedButton(onPressed:busy?null:()=>_run(_glassSignOut),child:const Text('Sign out'))],
@@ -1029,7 +1058,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   const BoldHeading('Your account'),BoldPanel(onTap:()=>setState(()=>tab=4),child:Row(children:[const Icon(Icons.person_outline),const SizedBox(width:10),Expanded(child:Text('Profile, purchases & preferences',style:boldText(context))),const Icon(Icons.chevron_right)])),
  ]);
  Future<void> _fundDialog() async {
-  if(busy||_fundDialogOpen)return;
+  if(AppConfig.playStoreEdition||busy||_fundDialogOpen)return;
   if(profile==null){await _login();return;}
   if(pendingReference!=null){await _run(_recheck);return;}
   _fundDialogOpen=true;

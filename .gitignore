@@ -22,3 +22,7 @@ key.properties
 **/error_log
 backend/tests/output/
 ui-previews/
+
+__pycache__/
+dist/
+play-dist/

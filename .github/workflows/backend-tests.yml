@@ -32,6 +32,9 @@ jobs:
           python-version: '3.12'
       - name: Install protected paper renderer dependencies
         run: python -m pip install PyMuPDF Pillow
+      - name: Test protected document navigation and downloads
+        run: python backend/tests/render-protected-pages.py
+
       - name: Lint PHP
         run: |
           find backend -name '*.php' -print0 | xargs -0 -n1 php -l
@@ -91,14 +94,14 @@ jobs:
         run: php backend/tests/tma-mobile.php
 
       - name: Package changed server files and release source
-        run: python tools/package_mobile_26.py
+        run: python tools/package_mobile_27.py
 
       - name: Upload cPanel delta and source backup
         uses: actions/upload-artifact@v7
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.26-cPanel-Changes.zip
-            NOUN-Update-0.10.26-Source.zip
+            NOUN-Update-0.10.27-cPanel-Changes.zip
+            NOUN-Update-0.10.27-Source.zip
           if-no-files-found: error
           retention-days: 14

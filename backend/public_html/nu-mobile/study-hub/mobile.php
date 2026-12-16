@@ -1,0 +1,413 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__).'/study-commerce/wallet.php';
+
+/** Use the website's own Study Hub connection, profiles, lessons and entitlement functions. */
+final class NuStudyHubMobile
+{
+    public const PRICE = 200000;
+    public const DAYS = 30;
+
+    public function __construct(private readonly PDO $hub,private readonly int $accountId,private readonly ?string $verifiedEmail) {}
+
+    private function run(string $sql,array $args=[]): PDOStatement
+    {
+        $query=$this->hub->prepare($sql);
+        $query->execute($args);
+        return $query;
+    }
+
+    private function accountLink(): ?array
+    {
+        $row=$this->run('SELECT u.id,u.email,l.linked_email FROM study_hub_mobile_links l
+            JOIN study_hub_users u ON u.id=l.study_user_id WHERE l.central_account_id=?',
+            [$this->accountId])->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return null;
+        if ($this->verifiedEmail===null || !hash_equals($this->verifiedEmail,(string)$row['linked_email'])
+            || !hash_equals($this->verifiedEmail,strtolower(trim((string)$row['email'])))) {
+            throw new NuFailure(409,'HUB_LINK_CHANGED','The linked Study Hub account needs email verification. Contact NOUN Update support.');
+        }
+        return $row;
+    }
+
+    public function id(): int
+    {
+        if ($this->verifiedEmail===null) throw new NuFailure(409,'HUB_VERIFY_EMAIL','Verify your Central Account email before connecting Study Hub.');
+        $linked=$this->accountLink();
+        if (!$linked) throw new NuFailure(409,'HUB_LINK_REQUIRED','Connect your website Study Hub account first.');
+        return (int)$linked['id'];
+    }
+
+    public function connect(array $body,string $studentName): void
+    {
+        if ($this->verifiedEmail===null) throw new NuFailure(409,'HUB_VERIFY_EMAIL','Verify your Central Account email before connecting Study Hub.');
+        if ($this->accountLink()) return;
+        $select=$this->run('SELECT id,password_hash FROM study_hub_users WHERE LOWER(email)=? ORDER BY id LIMIT 2',[$this->verifiedEmail]);
+        $matches=$select->fetchAll(PDO::FETCH_ASSOC);
+        if (count($matches)>1) throw new NuFailure(409,'HUB_LINK_REVIEW','Contact support to match your website Study Hub account.');
+        $password=$body['password']??null;
+        $create=($body['create']??null)===true;
+        if ($matches && (!is_string($password)||strlen($password)>4096||!password_verify($password,(string)$matches[0]['password_hash']))) {
+            throw new NuFailure(401,'HUB_PASSWORD','Enter the password for the Study Hub account registered with this email.');
+        }
+        if (!$matches && !$create) {
+            throw new NuFailure(404,'HUB_ACCOUNT_MISSING','A Study Hub profile is not registered with this verified email. Choose Create Study Hub profile.');
+        }
+        $this->hub->beginTransaction();
+        try {
+            if ($matches) {
+                $id=(int)$matches[0]['id'];
+                $this->checkOperational($id);
+            } else {
+                $name=mb_substr(trim($studentName)?:'NOUN Student',0,100);
+                $this->run("INSERT INTO study_hub_users(full_name,email,password_hash,programme,level) VALUES(?,?,?,'',0)",
+                    [$name,$this->verifiedEmail,password_hash(bin2hex(random_bytes(32)),PASSWORD_DEFAULT)]);
+                $id=(int)$this->hub->lastInsertId();
+                $this->run('INSERT INTO user_streaks(user_id,current_streak,last_login_date) VALUES(?,1,CURDATE())',[$id]);
+                $this->run('INSERT INTO leaderboard(user_id,points) VALUES(?,0)',[$id]);
+            }
+            $this->run('INSERT INTO study_hub_mobile_links(central_account_id,study_user_id,linked_email) VALUES(?,?,?)',
+                [$this->accountId,$id,$this->verifiedEmail]);
+            $this->hub->commit();
+        } catch (Throwable $error) {
+            if ($this->hub->inTransaction()) $this->hub->rollBack();
+            if ($error instanceof PDOException && (string)$error->getCode()==='23000') {
+                if ($this->accountLink()) return;
+                throw new NuFailure(409,'HUB_LINK_REVIEW','The Study Hub profile already exists or has been linked. Reopen Study Hub to continue.');
+            }
+            throw $error;
+        }
+    }
+
+    public function checkOperational(int $userId,string $action='getCourseData'): void
+    {
+        if (study_v29_setting($this->hub,'maintenance_mode','0')==='1') {
+            throw new NuFailure(503,'HUB_MAINTENANCE','Study Hub is undergoing maintenance. Please try again shortly.');
+        }
+        if (study_v29_table_exists($this->hub,'study_hub_admin_user_controls')) {
+            $status=$this->run('SELECT account_status FROM study_hub_admin_user_controls WHERE user_id=?',[$userId])->fetchColumn();
+            if ($status==='suspended') throw new NuFailure(403,'HUB_SUSPENDED','This Study Hub account is suspended. Contact NOUN Update support.');
+        }
+        $feature=study_v29_action_feature($action);
+        if ($feature && !study_v29_feature_enabled($this->hub,$feature,$userId)) {
+            throw new NuFailure(503,'HUB_FEATURE','This Study Hub feature is temporarily unavailable.');
+        }
+    }
+
+    public function status(?NuStudyWallet $wallet): array
+    {
+        $link=$this->accountLink();
+        $data=['linked'=>$link!==null,'email_verified'=>$this->verifiedEmail!==null,'amount_kobo'=>self::PRICE,'days'=>self::DAYS];
+        if (!$link) return $data;
+        $id=(int)$link['id'];
+        $this->checkOperational($id,'getPremiumStatus');
+        if ($wallet!==null) {
+            try { $this->recoverWalletOrder($wallet,$id); }
+            catch (Throwable $error) { error_log('[MOBILE STUDY HUB] Access recovery pending: '.get_class($error)); }
+        }
+        study_hub_repair_known_success_entitlement($this->hub,$id);
+        $access=get_premium_status($this->hub,$id);
+        return $data+['active'=>!empty($access['is_premium']),'expires_at'=>$access['expires_at']??null,
+            'wallet_ready'=>$wallet!==null && $this->priceReady()];
+    }
+
+    private static function course(mixed $raw): string
+    {
+        $code=is_string($raw)?strtoupper(trim($raw)):'';
+        if (!preg_match('/\A[A-Z]{2,8}[0-9]{3,4}\z/D',$code)) {
+            throw new NuFailure(422,'HUB_COURSE','Select a valid NOUN course code.');
+        }
+        return $code;
+    }
+
+    public function courses(int $id): array
+    {
+        return $this->run('SELECT lm.course_code,MAX(et.title) title,COUNT(DISTINCT lm.id) total,
+            COUNT(DISTINCT p.module_id) completed FROM learning_modules lm
+            LEFT JOIN extracted_texts et ON et.course_code=lm.course_code
+            LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=lm.id
+            GROUP BY lm.course_code HAVING completed>0 ORDER BY lm.course_code LIMIT 80',
+            [$id])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function path(int $id,mixed $course): array
+    {
+        $code=self::course($course);
+        $items=$this->run('SELECT m.id,m.module_title title,m.module_type type,
+            EXISTS(SELECT 1 FROM user_progress p WHERE p.user_id=? AND p.module_id=m.id) AS complete
+            FROM learning_modules m WHERE m.course_code=?
+            ORDER BY m.id LIMIT 400',[$id,$code])->fetchAll(PDO::FETCH_ASSOC);
+        $streak=(int)$this->run('SELECT current_streak FROM user_streaks WHERE user_id=?',[$id])->fetchColumn();
+        return ['course'=>$code,'modules'=>$items,'streak'=>$streak,'game'=>study_game_state($this->hub,$id)];
+    }
+
+    private function accessibleModule(int $user,int $module): array
+    {
+        $row=$this->run('SELECT id,course_code,module_title,module_type,content FROM learning_modules WHERE id=?',
+            [$module])->fetch(PDO::FETCH_ASSOC);
+        if (!$row || !in_array($row['module_type'],['lesson','quiz'],true)) {
+            throw new NuFailure(404,'HUB_MODULE','This learning activity is unavailable.');
+        }
+        $previous=$this->run("SELECT id FROM learning_modules WHERE course_code=? AND id<?
+            AND module_type IN ('lesson','quiz') ORDER BY id DESC LIMIT 1",[$row['course_code'],$module])->fetchColumn();
+        if ($previous && !$this->completed($user,(int)$previous) && !$this->completed($user,$module)) {
+            throw new NuFailure(403,'HUB_PATH_LOCKED','Complete the previous activity first.');
+        }
+        return $row;
+    }
+
+    private function completed(int $user,int $module): bool
+    {
+        return (bool)$this->run('SELECT 1 FROM user_progress WHERE user_id=? AND module_id=? LIMIT 1',[$user,$module])->fetchColumn();
+    }
+
+    public function module(int $id,int $module): array
+    {
+        $row=$this->accessibleModule($id,$module);
+        $data=json_decode((string)$row['content'],true);
+        $common=['id'=>$module,'title'=>$row['module_title'],'type'=>$row['module_type'],'completed'=>$this->completed($id,$module)];
+        if ($row['module_type']==='quiz') {
+            $question=$data['questions'][0]??[];
+            return $common+['question'=>$question['question']??'','options'=>array_slice($question['options']??[],0,8)];
+        }
+        $keys=array_flip(['explanation','summary','text','why_it_matters','key_points','example','exam_tip','takeaway','quick_recall']);
+        return $common+['lesson'=>is_array($data)?array_intersect_key($data,$keys):['explanation'=>$row['content']]];
+    }
+
+    public function complete(int $id,int $module,array $body): array
+    {
+        $key=$body['request_id']??null;
+        if (!is_string($key)||!preg_match('/\A[a-f0-9]{32}\z/D',$key)) {
+            throw new NuFailure(422,'HUB_REQUEST','Reopen the activity and try again.');
+        }
+        $this->hub->beginTransaction();
+        try {
+            $this->run('SELECT id FROM study_hub_users WHERE id=? FOR UPDATE',[$id])->fetchColumn();
+            $previous=$this->run('SELECT module_id,response_json FROM study_hub_mobile_actions WHERE user_id=? AND request_id=?',
+                [$id,$key])->fetch(PDO::FETCH_ASSOC);
+            if ($previous) {
+                if ((int)$previous['module_id']!==$module) throw new NuFailure(409,'HUB_REQUEST','Reopen this activity to continue.');
+                $this->hub->commit();
+                return json_decode($previous['response_json'],true,20,JSON_THROW_ON_ERROR);
+            }
+            $row=$this->accessibleModule($id,$module);
+            $saved=$this->completed($id,$module);
+            $quiz=$row['module_type']==='quiz';
+            $result=['completed'=>$saved,'points_awarded'=>0];
+            $correct=true;
+            study_game_state($this->hub,$id,true);
+            if ($quiz) {
+                $question=json_decode((string)$row['content'],true)['questions'][0]??[];
+                $response=$body['answer']??null;
+                $answer=$question['answer']??null;
+                $options=array_slice($question['options']??[],0,8);
+                if (!is_string($response)||strlen($response)>1200||!in_array($response,$options,true)||!is_string($answer)||$answer==='') {
+                    throw new NuFailure(422,'HUB_ANSWER','Choose an available answer.');
+                }
+                $correct=mb_strtolower(trim($response))===mb_strtolower(trim($answer));
+                $column=$correct?'correct_answers':'wrong_answers';
+                $this->run("UPDATE study_hub_game_state SET {$column}={$column}+1 WHERE user_id=?",[$id]);
+                $this->saveQuizEvidence($id,$row,$question,$options,$response,$correct);
+                $result+=['correct'=>$correct,'explanation'=>$question['explanation']??''];
+            }
+            if ($correct && !$saved) {
+                $this->run("INSERT INTO user_progress(user_id,module_id,status,completed_at) VALUES(?,?,'completed',NOW())",[$id,$module]);
+                $this->run('INSERT INTO leaderboard(user_id,points) VALUES(?,15) ON DUPLICATE KEY UPDATE points=points+15',[$id]);
+                $this->run('INSERT INTO user_streaks(user_id,current_streak,last_login_date) VALUES(?,1,CURDATE())
+                    ON DUPLICATE KEY UPDATE current_streak=CASE
+                      WHEN last_login_date=CURDATE() THEN current_streak
+                      WHEN last_login_date=CURDATE()-INTERVAL 1 DAY THEN current_streak+1 ELSE 1 END,
+                      last_login_date=CURDATE()',[$id]);
+                study_game_add_xp($this->hub,$id,15);
+                $count=$quiz?'quizzes_completed':'lessons_completed';
+                $this->run("UPDATE study_hub_game_state SET {$count}={$count}+1 WHERE user_id=?",[$id]);
+                log_user_activity($this->hub,$id,$quiz?'COMPLETED_QUIZ':'COMPLETED_LESSON',$row['course_code']);
+                $result['points_awarded']=15;
+                $result['completed']=true;
+            }
+            $result['game']=study_game_state($this->hub,$id);
+            $this->run('INSERT INTO study_hub_mobile_actions(user_id,request_id,module_id,response_json) VALUES(?,?,?,?)',
+                [$id,$key,$module,json_encode($result,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)]);
+            $this->hub->commit();
+            return $result;
+        } catch (Throwable $error) {
+            if ($this->hub->inTransaction()) $this->hub->rollBack();
+            throw $error;
+        }
+    }
+
+    private function saveQuizEvidence(int $id,array $module,array $question,array $options,string $response,bool $correct): void
+    {
+        $text=mb_substr(trim((string)($question['question']??'')),0,1500);
+        if ($text==='') return;
+        $this->run('INSERT INTO study_hub_page_quiz_attempts(user_id,course_code,page_number,topic,question_text,is_correct,answered_at)
+            VALUES(?,?,1,?,?,?,NOW())',[$id,$module['course_code'],mb_substr((string)$module['module_title'],0,180),$text,(int)$correct]);
+        $attempt=(int)$this->hub->lastInsertId();
+        // Keep the website Mistake Notebook synchronized when its tables are installed.
+        if (!study_v29_table_exists($this->hub,'study_hub_mistakes')) return;
+        if ($correct) {
+            study_v15_register_correct($this->hub,$id,$module['course_code'],$text);
+        } else {
+            $answer=$question['answer'];
+            $index=array_search($answer,$options,true);
+            study_v15_capture_wrong($this->hub,$id,$module['course_code'],1,mb_substr((string)$module['module_title'],0,180),
+                $text,$options,array_search($response,$options,true),$index===false?null:$index,
+                mb_substr((string)($question['explanation']??''),0,5000),$attempt);
+        }
+    }
+
+    private function priceReady(): bool
+    {
+        return study_hub_premium_amount_kobo()===self::PRICE && study_hub_premium_days()===self::DAYS;
+    }
+
+    private function recoverWalletOrder(NuStudyWallet $wallet,int $id): void
+    {
+        $order=$wallet->row("SELECT order_reference,metadata_json FROM nu_cwallet_orders
+            WHERE wallet_user_id=? AND service_code='mobile_study_hub' AND product_code='study_hub_monthly'
+            AND status='fulfilled' AND amount_minor=? ORDER BY id DESC LIMIT 1",[$wallet->walletUser,self::PRICE]);
+        if (!$order) return;
+        $meta=json_decode((string)$order['metadata_json'],true);
+        if ((int)($meta['study_user_id']??0)!==$id || (int)($meta['account_id']??0)!==$this->accountId) return;
+        $reference=(string)$order['order_reference'];
+        if ($this->run('SELECT 1 FROM study_hub_subscriptions WHERE paystack_reference=?',[$reference])->fetchColumn()) return;
+        $this->hub->beginTransaction();
+        try {
+            study_hub_ensure_premium_delivery($this->hub,$id,$reference,self::DAYS,self::PRICE);
+            $this->hub->commit();
+        } catch (Throwable $error) {
+            if ($this->hub->inTransaction()) $this->hub->rollBack();
+            throw $error;
+        }
+    }
+
+    public function subscribe(NuStudyWallet $wallet,int $id,mixed $expected,string $key): array
+    {
+        if ($expected!==self::PRICE || !$this->priceReady()) {
+            throw new NuFailure(409,'HUB_PRICE','Study Hub pricing needs to be confirmed before continuing.');
+        }
+        $key='sh-month:'.$this->accountId.':'.nu_key($key);
+        $lease='nu_study_hub_wallet_'.$id;
+        if ((int)$this->run('SELECT GET_LOCK(?,4)',[$lease])->fetchColumn()!==1) {
+            throw new NuFailure(429,'HUB_CHECKOUT_BUSY','Study Hub is checking another request. Try again shortly.');
+        }
+        try {
+            $this->recoverWalletOrder($wallet,$id);
+            study_hub_repair_known_success_entitlement($this->hub,$id);
+            if (!empty(get_premium_status($this->hub,$id)['is_premium'])) return $this->status($wallet);
+            if (!study_v29_table_exists($this->hub,'study_hub_subscriptions')) {
+                throw new NuFailure(503,'HUB_BILLING_SETUP','Study Hub checkout is temporarily unavailable.');
+            }
+            $wallet->purchase([],function(array $balance) use($wallet,$id,$key): void {
+                if ($wallet->row('SELECT id FROM nu_cwallet_orders WHERE wallet_user_id=? AND idempotency_key=?',[$wallet->walletUser,$key])) return;
+                $wallet->debit($balance,'mobile_study_hub','study_hub_monthly',self::PRICE,$key,'Study Hub · 30 days',['study_user_id'=>$id]);
+            });
+            $this->recoverWalletOrder($wallet,$id);
+            return $this->status($wallet);
+        } finally {
+            $this->run('SELECT RELEASE_LOCK(?)',[$lease])->closeCursor();
+        }
+    }
+
+    public static function courseCode(mixed $raw): string { return self::course($raw); }
+}
+
+function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
+{
+    $root=dirname(__DIR__,2);
+    $authorization=(string)($_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'');
+    if (!preg_match('/\ABearer ([a-f0-9]{64})\z/D',$authorization,$match)) {
+        json_response(['error'=>['code'=>'LOGIN_REQUIRED','message'=>'Sign in to Study Hub first.']],401);
+    }
+    require_once $root.'/includes/central-auth.php';
+    $_COOKIE[NU_AUTH_COOKIE]=$match[1];
+    $account=nu_current_account(true);
+    header_remove('Set-Cookie');
+    if (!$account || (int)($account['id']??0)<1) {
+        json_response(['error'=>['code'=>'LOGIN_REQUIRED','message'=>'Sign in to Study Hub first.']],401);
+    }
+    $accountId=(int)$account['id'];
+    $authDb=nu_auth_pdo();
+    $emailQuery=$authDb->prepare('SELECT LOWER(TRIM(email)) FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
+    $emailQuery->execute([$accountId]);
+    $email=$emailQuery->fetchColumn();
+    $hub=new NuStudyHubMobile($studyDb,$accountId,is_string($email)&&filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null);
+    try {
+        $operation=$_GET['mobile_action']??'';
+        $method=$_SERVER['REQUEST_METHOD']??'GET';
+        if (!is_string($operation) || !in_array($operation,['status','connect','courses','path','module','complete','generate','subscribe','analytics'],true)
+            || $method!==(in_array($operation,['connect','complete','generate','subscribe'],true)?'POST':'GET')) {
+            throw new NuFailure(405,'HUB_ACTION','This action is unavailable in Study Hub.');
+        }
+        $isPlay=($_SERVER['HTTP_X_NOUN_DISTRIBUTION']??'')==='play';
+        if ($isPlay && $operation==='subscribe') {
+            throw new NuFailure(403,'PLAY_EXISTING_ACCESS','Sign in to use Study Hub access already on your account.');
+        }
+        $body=[];
+        if ($method==='POST') {
+            $raw=file_get_contents('php://input',false,null,0,8193);
+            if (!is_string($raw)||strlen($raw)>8192) throw new NuFailure(413,'HUB_INPUT','This Study Hub request is too long.');
+            $body=json_decode($raw,true);
+            if (!is_array($body)) throw new NuFailure(422,'HUB_INPUT','This Study Hub request is invalid.');
+        }
+        if ($operation==='connect') {
+            nu_mobile_limit_identity_action($authDb,'study-hub-link',$accountId,8);
+            $hub->connect($body,(string)($account['display_name']??''));
+            $operation='status';
+        }
+        $wallet=null;
+        if (in_array($operation,['status','subscribe'],true)) {
+            $link=$authDb->prepare('SELECT wallet_user_id FROM nu_account_wallet_links WHERE account_id=?');
+            $link->execute([$accountId]);
+            if ($walletId=(int)$link->fetchColumn()) {
+                try {
+                    require_once $root.'/includes/central-wallet-bootstrap.php';
+                    $wallet=new NuStudyWallet(nu_cwallet_pdo(),$accountId,$walletId);
+                } catch (Throwable $error) { error_log('[MOBILE STUDY HUB] Central Wallet is unavailable.'); }
+            }
+        }
+        if ($operation==='status') json_response(['data'=>$hub->status($wallet)]);
+        $id=$hub->id();
+        $hub->checkOperational($id,match($operation) {
+            'generate'=>'generateNextModules','complete'=>'recordQuizAttempt','analytics'=>'getAnalyticsData',
+            'subscribe'=>'initializePremiumPayment',default=>'getCourseData',
+        });
+        if ($operation==='subscribe') {
+            if ($wallet===null) throw new NuFailure(409,'WALLET_LINK_REQUIRED','Link your Central Wallet before continuing.');
+            nu_mobile_limit_identity_action($authDb,'study-hub-purchase',$accountId,10);
+            json_response(['data'=>$hub->subscribe($wallet,$id,$body['expected_price_kobo']??null,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
+        }
+        if (empty(get_premium_status($studyDb,$id)['is_premium'])) {
+            throw new NuFailure(403,'HUB_MEMBERSHIP','An active Study Hub membership is required for this learning path.');
+        }
+        if ($operation==='generate' || $operation==='analytics') {
+            if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+            $_SESSION=['user_id'=>$id];
+            if ($operation==='generate') {
+                nu_mobile_limit_identity_action($authDb,'study-hub-generate',$accountId,4);
+                $_GET['code']=NuStudyHubMobile::courseCode($_GET['code']??null);
+                handle_generate_next_modules($studyDb,$geminiKeys);
+            } else {
+                handle_get_analytics_data($studyDb);
+            }
+            exit;
+        }
+        $module=filter_var($_GET['module']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (in_array($operation,['module','complete'],true) && !$module) {
+            throw new NuFailure(422,'HUB_MODULE','Select a learning activity.');
+        }
+        $result=match($operation) {
+            'courses'=>$hub->courses($id),'path'=>$hub->path($id,$_GET['code']??null),
+            'module'=>$hub->module($id,$module),'complete'=>$hub->complete($id,$module,$body),
+            default=>throw new NuFailure(405,'HUB_ACTION','This action is unavailable.'),
+        };
+        json_response(['data'=>$operation==='courses'?['items'=>$result]:$result]);
+    } catch (NuFailure $error) {
+        json_response(['error'=>['code'=>$error->reason,'message'=>$error->getMessage()]],$error->status);
+    } catch (Throwable $error) {
+        error_log('[MOBILE STUDY HUB] '.get_class($error).' '.$error->getCode());
+        json_response(['error'=>['code'=>'HUB_UNAVAILABLE','message'=>'Study Hub could not finish this request. Refresh before retrying.']],503);
+    }
+    exit;
+}

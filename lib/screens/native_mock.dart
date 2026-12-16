@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
+import '../core/app_config.dart';
 import '../core/assessments.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
@@ -251,21 +252,21 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
             icon: const Icon(Icons.link_rounded),
             label: const Text('Connect website Mock account'),
           )
-        else if (!active && payment['wallet_enabled'] == true)
+        else if (!active && !AppConfig.playStoreEdition && payment['wallet_enabled'] == true)
           GlassAction(
             label: needsFunds ? 'Fund wallet for Mock' : 'Activate for ${naira(price)}',
             icon: Icons.account_balance_wallet_outlined,
             onPressed: _busy ? null : _activate,
           )
         else if (!active && linked)
-          const Text('Semester activation is currently unavailable.'),
+          Text(AppConfig.playStoreEdition ? 'No active Mock semester was found on your account.' : 'Semester activation is currently unavailable.'),
       ],
     );
   }
 
   Widget _lockedCourse() {
     final access = _course!['access'];
-    final canPay = (_dashboard?['payment'] as Map?)?['wallet_enabled'] == true;
+    final canPay = !AppConfig.playStoreEdition && (_dashboard?['payment'] as Map?)?['wallet_enabled'] == true;
     final (message, label, action) = switch (access) {
       'connect_mock_account' || 'verify_email' || 'match_mock_account' =>
         ('Connect the website Mock account that holds your course selections.', 'Connect website Mock account', _connect),

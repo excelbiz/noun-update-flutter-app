@@ -13,9 +13,13 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private val studyAudio by lazy { StudyAudio(this) }
     private val secureReaders = mutableSetOf<String>()
     private val microphoneRequest = 2401
     private val audioFileRequest = 2402
+    private val notificationRequest = 2403
+    private var notificationResult: MethodChannel.Result? = null
+    private var notificationChannel: MethodChannel? = null
     private val maxAttachmentBytes = 12L * 1024 * 1024
     private var microphoneResult: MethodChannel.Result? = null
     private var pickerResult: MethodChannel.Result? = null
@@ -48,6 +52,39 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(messenger, "nounupdate/study_audio").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "speak" -> studyAudio.speak(call.arguments as? String ?: "", result)
+                "cue" -> { studyAudio.cue(call.arguments == true); result.success(null) }
+                "stop" -> { studyAudio.stop(); result.success(null) }
+                else -> result.notImplemented()
+            }
+        }
+        notificationChannel = MethodChannel(messenger, "nounupdate/device_notifications").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "consumeReminder" -> result.success(takeReminderIntent(intent))
+                    "request" -> requestNotifications(result)
+                    "setEnabled" -> {
+                        StudyReminders.setEnabled(this@MainActivity, call.arguments == true)
+                        result.success(null)
+                    }
+                    "schedule" -> {
+                        val rows = call.arguments as? List<*> ?: emptyList<Any?>()
+                        val reminders = rows.filterIsInstance<Map<*, *>>().map { row ->
+                            mapOf("id" to row["id"], "title" to row["title"], "due" to row["due"])
+                        }
+                        StudyReminders.replace(this@MainActivity, reminders)
+                        result.success(null)
+                    }
+                    "test" -> result.success(StudyReminders.show(
+                        this@MainActivity, "test", "NOUN Update notifications are on",
+                        "Your study reminders can now appear here. Tap to open your reminders."
+                    ))
+                    else -> result.notImplemented()
+                }
+            }
+        }
         MethodChannel(messenger, "nounupdate/community_media").setMethodCallHandler { call, result ->
             when (call.method) {
                 "storagePath" -> result.success(noBackupFilesDir.absolutePath)
@@ -64,6 +101,30 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun takeReminderIntent(intent: Intent?): Boolean {
+        if (intent?.action != StudyReminders.openAction(this)) return false
+        intent.action = null
+        return true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val channel = notificationChannel
+        if (channel != null && takeReminderIntent(intent)) channel.invokeMethod("openReminder", null)
+    }
+
+    private fun requestNotifications(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 33 || StudyReminders.permitted(this)) {
+            result.success(StudyReminders.permitted(this))
+        } else if (notificationResult != null) {
+            result.success(false)
+        } else {
+            notificationResult = result
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
         }
     }
 
@@ -161,6 +222,11 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Uses the platform permission result for voice recording.")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationRequest) {
+            notificationResult?.success(StudyReminders.permitted(this))
+            notificationResult = null
+            return
+        }
         if (requestCode != microphoneRequest) return
         val result = microphoneResult ?: return
         microphoneResult = null
@@ -207,7 +273,12 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        studyAudio.stop()
         finishVoiceRecording(keep = false)
         super.onStop()
+    }
+    override fun onDestroy() {
+        studyAudio.close()
+        super.onDestroy()
     }
 }
