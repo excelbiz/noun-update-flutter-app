@@ -182,7 +182,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   _notificationPoll?.cancel();
   final lifecycle=WidgetsBinding.instance.lifecycleState;
   if(lifecycle!=null&&lifecycle!=AppLifecycleState.resumed)return;
-  _notificationPoll=Timer.periodic(const Duration(minutes:2),(_){
+  _notificationPoll=Timer.periodic(const Duration(minutes:1),(_){
    if (Appearance.instance.dataSaver && !_inboxOpen) return;
    unawaited(_published.refresh(_inboxOpen?PostSource.values:PublishedUpdates.homeSources));
   });

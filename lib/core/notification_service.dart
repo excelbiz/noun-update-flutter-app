@@ -169,8 +169,10 @@ class NotificationService {
 
   static Future<void> logoutStudent() async {
     _student = null;
-    if (!pushAvailable) return;
     _pendingDestination = null;
-    await OneSignal.logout();
+    if (!pushAvailable) return;
+    try { await OneSignal.logout(); } catch (_) {
+      // Device sign-out remains available if the push service is unreachable.
+    }
   }
 }
