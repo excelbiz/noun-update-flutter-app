@@ -142,23 +142,33 @@ final class NuStudyHubMobile
 
     public function courses(int $id): array
     {
-        $learned=$this->run('SELECT lm.course_code,MAX(et.title) title,COUNT(DISTINCT lm.id) total,
-            COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed FROM learning_modules lm
-            LEFT JOIN extracted_texts et ON et.course_code=lm.course_code
-            LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=lm.id
-            WHERE lm.module_type IN ('lesson','quiz')
-            GROUP BY lm.course_code HAVING completed>0 ORDER BY lm.course_code LIMIT 80',
+        // Count modules only for the student's courses instead of joining the whole text catalogue.
+        $learned=$this->run("SELECT m.course_code,COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed
+            FROM user_progress p JOIN learning_modules m ON m.id=p.module_id
+            WHERE p.user_id=? AND m.module_type IN ('lesson','quiz') GROUP BY m.course_code ORDER BY m.course_code LIMIT 80",
             [$id])->fetchAll(PDO::FETCH_ASSOC);
-        if (!study_v29_table_exists($this->hub,'study_hub_semester_courses')) return $learned;
-        $registered=$this->run("SELECT c.course_code,MAX(et.title) title,COUNT(DISTINCT m.id) total,
-            COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed FROM study_hub_semester_courses c
-            LEFT JOIN learning_modules m ON m.course_code=c.course_code AND m.module_type IN ('lesson','quiz')
-            LEFT JOIN extracted_texts et ON et.course_code=c.course_code
-            LEFT JOIN user_progress p ON p.user_id=c.user_id AND p.module_id=m.id
-            WHERE c.user_id=? AND c.semester_key=? AND c.active=1
-            GROUP BY c.course_code ORDER BY c.course_code LIMIT 80",[$id,study_current_semester_key()])->fetchAll(PDO::FETCH_ASSOC);
         $courses=[];
-        foreach (array_merge($registered,$learned) as $row) $courses[$row['course_code']]=$row;
+        if (study_v29_table_exists($this->hub,'study_hub_semester_courses')) {
+            $registered=$this->run('SELECT DISTINCT course_code FROM study_hub_semester_courses
+                WHERE user_id=? AND semester_key=? AND active=1 ORDER BY course_code LIMIT 80',
+                [$id,study_current_semester_key()])->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($registered as $code) $courses[$code]=['course_code'=>$code,'completed'=>0,'last_completed'=>null];
+        }
+        foreach ($learned as $row) $courses[$row['course_code']]=$row;
+        if (!$courses) return [];
+        $codes=array_keys($courses);
+        $marks=implode(',',array_fill(0,count($codes),'?'));
+        $totals=$this->run("SELECT course_code,COUNT(*) FROM learning_modules
+            WHERE course_code IN ({$marks}) AND module_type IN ('lesson','quiz') GROUP BY course_code",$codes)->fetchAll(PDO::FETCH_KEY_PAIR);
+        $titles=study_v29_table_exists($this->hub,'extracted_texts')
+            ? $this->run("SELECT course_code,MAX(title) FROM extracted_texts WHERE course_code IN ({$marks}) GROUP BY course_code",
+                $codes)->fetchAll(PDO::FETCH_KEY_PAIR) : [];
+        foreach ($courses as $code=>&$row) {
+            $row['title']=$titles[$code]??null;
+            $row['total']=(int)($totals[$code]??0);
+            $row['completed']=(int)$row['completed'];
+        }
+        unset($row);
         return array_values($courses);
     }
 
@@ -294,9 +304,12 @@ final class NuStudyHubMobile
             $answer=$positions[(int)$indexed]??null;
         } elseif (is_string($value)) {
             $answer=$normalized[self::quizText($value)]??null;
-            if ($answer===null && preg_match('/\A(?:option\s+)?([A-H])\s*[.):\-]?\s*\z/iD',trim($value),$match)) {
+            if ($answer===null && ctype_digit(trim($value))) $answer=$positions[(int)trim($value)]??null;
+            if ($answer===null && preg_match('/\A(?:option\s+)?([A-H])\s*(?:[.):\-]\s*(.*))?\z/isuD',trim($value),$match)) {
                 $label=strtoupper($match[1]);
-                $answer=$labels[$label]??$positions[ord($label)-65]??null;
+                $labelled=$labels[$label]??$positions[ord($label)-65]??null;
+                $suffix=self::quizText($match[2]??'');
+                if ($labelled!==null && ($suffix===''||$suffix===self::quizText($labelled))) $answer=$labelled;
             }
         } elseif (is_int($value)) {
             $answer=$normalized[self::quizText((string)$value)]??$positions[$value]??null;

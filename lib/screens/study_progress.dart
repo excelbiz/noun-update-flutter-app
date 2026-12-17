@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_coach_avatar.dart';
 import '../widgets/study_sprint_ui.dart';
 import '../widgets/study_ui.dart';
 
@@ -94,7 +95,7 @@ class _StudyProgressScreenState extends State<StudyProgressScreen> {
           child:InkWell(borderRadius:BorderRadius.circular(8),onTap:()=>setState(()=>_selectedDay=i),
             child:Column(mainAxisSize:MainAxisSize.min,children:[
               Container(width:16,height:counts[i]==0?5:12+52*(counts[i]/max),decoration:BoxDecoration(
-                color:i==_selectedDay?sprintGold:scheme.primary.withValues(alpha:counts[i]==0?.27:.82),
+                color:i==_selectedDay?sprintGold:scheme.primary.withValues(alpha:counts[i]==0 ? .27 : .82),
                 borderRadius:BorderRadius.circular(5))),
               const SizedBox(height:5),
               Text(labels.narrowWeekdays[days[i].weekday%7],style:Theme.of(context).textTheme.labelSmall),

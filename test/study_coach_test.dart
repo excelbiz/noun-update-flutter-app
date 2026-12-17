@@ -149,6 +149,10 @@ void main() {
   });
 
   testWidgets('coach displays the transcript, reviewed feedback and optional recap', (tester) async {
+    tester.view.physicalSize=const Size(420,880);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final root = Directory.systemTemp.createTempSync('coach-widget-test');
     addTearDown(() => root.delete(recursive:true));
     final api=ApiClient(sessionStore:_CoachSession(),client:MockClient((request) async {
@@ -171,10 +175,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('This is the narration transcript.'),findsOneWidget);
     expect(find.text('Play coach'),findsNothing);
+    await tester.ensureVisible(find.text('Try the practice question'));
     await tester.tap(find.text('Try the practice question'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Several unrelated topics'));
     await tester.pump();
+    await tester.ensureVisible(find.text('Check answer'));
     await tester.tap(find.text('Check answer'));
     await tester.pumpAndSettle();
     expect(find.text('Start with one subject before listing details.'),findsOneWidget);
@@ -182,6 +188,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('One clear topic'));
     await tester.pump();
+    await tester.ensureVisible(find.text('Check answer'));
     await tester.tap(find.text('Check answer'));
     await tester.pumpAndSettle();
     expect(find.text('+15 XP'),findsOneWidget);
