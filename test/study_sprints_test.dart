@@ -134,7 +134,13 @@ void main(){
     expect(find.text('2 knowledge checks passed'),findsNothing);
     await _tap(tester,'Communication in English');
     expect(find.text('2 knowledge checks passed'),findsOneWidget);
-    await _tap(tester,'Open learning path');
+    final path=find.widgetWithText(OutlinedButton,'Open learning path');
+    if(path.hitTestable().evaluate().isEmpty){
+      await tester.drag(find.byType(ListView).first,const Offset(0,-145));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(path.hitTestable());
+    await tester.pumpAndSettle();
     expect(opened,'GST111');
   });
 

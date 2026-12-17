@@ -34,6 +34,7 @@ class _StudyProgressScreenState extends State<StudyProgressScreen> {
   Object? _error;
   bool _loading=true;
   String? _expanded;
+  final _courseAction=GlobalKey();
   int _selectedDay=6;
 
   @override
@@ -119,7 +120,7 @@ class _StudyProgressScreenState extends State<StudyProgressScreen> {
     final picked=_expanded==code;
     final theme=Theme.of(context);
     return SprintPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      ListTile(contentPadding:EdgeInsets.zero,onTap:()=>setState(()=>_expanded=picked?null:code),
+      ListTile(contentPadding:EdgeInsets.zero,onTap:()=>_toggleCourse(code),
         leading:Icon(picked?Icons.auto_stories_rounded:Icons.school_outlined,color:theme.colorScheme.primary),
         title:Text(studyCourseTitle(course),style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w800)),
         subtitle:Text(done==null?code:'$code · $done${total!=null?' of $total':''} activities completed'),
@@ -133,10 +134,21 @@ class _StudyProgressScreenState extends State<StudyProgressScreen> {
         if(accuracyN==0)const Text('Answer a practice question to see accuracy for this course.'),
         if(accuracyN==null && quiz==null) const Text('Open the learning path to review completed and upcoming activities.'),
         const SizedBox(height:6),
-        OutlinedButton.icon(onPressed:code.isEmpty?null:()=>widget.onCourse(code),
+        OutlinedButton.icon(key:_courseAction,onPressed:code.isEmpty?null:()=>widget.onCourse(code),
           icon:const Icon(Icons.arrow_forward_rounded),label:const Text('Open learning path')),
       ],
     ]));
+  }
+
+  void _toggleCourse(String code){
+    final open=_expanded!=code;
+    setState(()=>_expanded=open?code:null);
+    if(open)WidgetsBinding.instance.addPostFrameCallback((_){
+      final action=_courseAction.currentContext;
+      if(!mounted||action==null||_expanded!=code)return;
+      unawaited(Scrollable.ensureVisible(action,alignmentPolicy:ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration:sprintReducedMotion(context)?Duration.zero:const Duration(milliseconds:190)));
+    });
   }
 
   @override
