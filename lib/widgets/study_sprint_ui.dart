@@ -100,9 +100,10 @@ class SprintSteps extends StatelessWidget {
 }
 
 class SprintCelebration extends StatefulWidget {
-  const SprintCelebration({super.key,required this.title,required this.message,this.xp=0});
+  const SprintCelebration({super.key,required this.title,required this.message,this.xp=0,this.character});
   final String title,message;
   final int xp;
+  final Widget? character;
 
   @override
   State<SprintCelebration> createState()=>_SprintCelebrationState();
@@ -133,7 +134,7 @@ class _SprintCelebrationState extends State<SprintCelebration> with SingleTicker
         color:sprintGreen,borderRadius:BorderRadius.circular(23)),
         padding:const EdgeInsets.fromLTRB(16,14,16,22),
         child:Column(children:[
-          StudyCoachAvatar(mood:CoachMood.celebrating,size:133,reducedMotion:sprintReducedMotion(context)),
+          widget.character ?? StudyCoachAvatar(mood:CoachMood.celebrating,size:133,reducedMotion:sprintReducedMotion(context)),
           Text(widget.title,textAlign:TextAlign.center,
             style:theme.textTheme.headlineSmall?.copyWith(color:Colors.white,fontWeight:FontWeight.w900)),
           if(widget.xp>0) Padding(padding:const EdgeInsets.only(top:5),child:

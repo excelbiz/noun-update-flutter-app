@@ -10,12 +10,15 @@ import 'package:http/testing.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
 import 'package:noun_update_student_app/core/green_glass.dart';
 import 'package:noun_update_student_app/screens/study_progress.dart';
+import 'package:noun_update_student_app/screens/study_review.dart';
 import 'package:noun_update_student_app/screens/study_sprint.dart';
 import 'package:noun_update_student_app/screens/synced_study_hub.dart';
+import 'package:noun_update_student_app/widgets/study_review_turtle.dart';
 import 'package:noun_update_student_app/widgets/study_sprint_reader.dart';
 
-http.Response _success(Map<String,dynamic> payload)=>http.Response(jsonEncode({'data':payload}),200,
+http.Response _json(Map<String,dynamic> payload)=>http.Response(jsonEncode(payload),200,
   headers:{'content-type':'application/json'});
+http.Response _success(Map<String,dynamic> payload)=>_json({'data':payload});
 
 class _Session extends SessionStore {
   @override Future<String?> readAccessToken()async=>'fixture-session';
@@ -27,8 +30,8 @@ const _courses=[
   {'course_code':'GST112','title':'Nigerian Peoples and Culture','total':18,'completed':3},
 ];
 
-Widget _app(Widget child)=>MaterialApp(theme:buildGreenGlass(),builder:(context,home)=>MediaQuery(
-  data:MediaQuery.of(context).copyWith(disableAnimations:true),child:home!,
+Widget _app(Widget child,{bool reduceMotion=true})=>MaterialApp(theme:buildGreenGlass(),builder:(context,home)=>MediaQuery(
+  data:MediaQuery.of(context).copyWith(disableAnimations:reduceMotion),child:home!,
 ),home:child);
 
 Future<void> _tap(WidgetTester tester,String text)async{
@@ -116,6 +119,44 @@ void main(){
     await _tap(tester,'Read a short section, close it, then explain one idea.');
     await _tap(tester,'Check answer');
     expect(find.text('You started. That counts.'),findsOneWidget);
+    expect(find.textContaining('XP'),findsNothing);
+  });
+
+  testWidgets('Dara waves and takes the student to the next due notebook question',(tester)async{
+    _phone(tester);
+    final attempts=<Map<String,dynamic>>[];
+    final api=ApiClient(sessionStore:_Session(),client:MockClient((request)async{
+      switch(request.url.queryParameters['mobile_action']){
+        case 'mistakes':return _json({'items':[
+          {'id':11,'topic':'A later review','course_code':'GST111','due':false},
+          {'id':22,'topic':'Main ideas','course_code':'GST111','due':true,'question':'What makes a paragraph focused?',
+            'options':['One main idea','Several unrelated topics'],'has_options':true},
+        ]});
+        case 'mistake-retry':
+          attempts.add(Map<String,dynamic>.from(jsonDecode(request.body) as Map));
+          return _json({'correct':true,'mastery_pct':60,'explanation':'One main idea gives the paragraph focus.'});
+      }
+      return http.Response('{}',404);
+    }));
+    await tester.pumpWidget(_app(WebsiteMistakeNotebook(api:api),reduceMotion:false));
+    await tester.pump();
+    final turtle=find.byType(StudyReviewTurtle);
+    expect(turtle,findsOneWidget);
+    final art=find.descendant(of:turtle,matching:find.byType(CustomPaint));
+    final painter=tester.widget<CustomPaint>(art).painter!;
+    var frames=0;
+    void verifyMotion()=>frames++;
+    painter.addListener(verifyMotion);
+    await tester.pump(const Duration(milliseconds:180));
+    expect(frames,greaterThan(0));
+    painter.removeListener(verifyMotion);
+    await tester.pumpAndSettle();
+    await _tap(tester,'Try one with Dara');
+    expect(find.text('What makes a paragraph focused?'),findsOneWidget);
+    await _tap(tester,'One main idea');
+    expect(attempts,[{'id':22,'selected_index':0}]);
+    expect(find.text('Well remembered'),findsOneWidget);
+    expect(tester.widget<StudyReviewTurtle>(turtle).celebrating,isTrue);
     expect(find.textContaining('XP'),findsNothing);
   });
 

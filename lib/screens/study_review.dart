@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_review_turtle.dart';
 import '../widgets/study_sprint_ui.dart';
 
 String _reviewKey() {
@@ -124,6 +125,36 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
   Future<List<Map<String, dynamic>>> _load() async =>
       records((await widget.api.getJson('/study-hub/mistakes?limit=40'))['items']);
 
+  Future<void> _openRetry(Map<String, dynamic> row) async {
+    await pushNu(context, _RetryWebsiteMistake(api: widget.api, row: row));
+    if (mounted) setState(() => _mistakes = _load());
+  }
+
+  Widget _daraCard(Map<String, dynamic>? nextQuestion) {
+    final theme = Theme.of(context);
+    final words = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Dara the turtle', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      Text(nextQuestion == null
+        ? 'When you miss a Study Hub question, you can try it again here.'
+        : 'Give one missed question another try. See what you remember before checking the answer.'),
+    ]);
+    return SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      LayoutBuilder(builder: (context, constraints) {
+        const turtle = StudyReviewTurtle();
+        if (constraints.maxWidth < 250 || MediaQuery.textScalerOf(context).scale(1) > 1.5) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [turtle, words]);
+        }
+        return Row(children: [turtle, const SizedBox(width: 10), Expanded(child: words)]);
+      }),
+      if (nextQuestion != null) ...[
+        const SizedBox(height: 12),
+        FilledButton.icon(onPressed: () => _openRetry(nextQuestion),
+          icon: const Icon(Icons.replay_rounded), label: const Text('Try one with Dara')),
+      ],
+    ]));
+  }
+
   @override
   Widget build(BuildContext context) => NuPage(
     title: 'Mistake Notebook',
@@ -133,18 +164,15 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
         if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, () => setState(() => _mistakes = _load())));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final rows = snapshot.data!;
+        final nextQuestion = rows.isEmpty ? null : rows.firstWhere((row) => row['due'] == true, orElse: () => rows.first);
         return ListView(padding: const EdgeInsets.all(16), children: [
-          const GlassHero(title: 'Practise the questions you missed', subtitle: 'Review questions and build mastery at your own pace.',
-            icon: Icons.replay_rounded, compact: true),
-          if (rows.isEmpty) const NuPanel(child: Text('Your missed Study Hub questions will appear here as you practise.')),
+          _daraCard(nextQuestion),
+          if (rows.isNotEmpty) const SizedBox(height: 10),
           for (final row in rows)
             GlassRow(icon: row['due'] == true ? Icons.schedule : Icons.quiz_outlined,
               title: '${row['topic'] ?? 'Review question'}',
               subtitle: '${row['course_code'] ?? ''} · ${row['mastery_pct'] ?? 0}% mastery',
-              onTap: () async {
-                await pushNu(context, _RetryWebsiteMistake(api: widget.api, row: row));
-                if (mounted) setState(() => _mistakes = _load());
-              }),
+              onTap: () => _openRetry(row)),
         ]);
       },
     ),
@@ -201,7 +229,8 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
           OutlinedButton(onPressed: _busy ? null : () => _rate(recalled: false), child: const Text('Review again')),
         ] else ...[
           if(result['correct']==true)
-            SprintCelebration(title:'Well remembered',message:'${result['mastery_pct'] ?? 0}% mastery · review progress synced')
+            SprintCelebration(title:'Well remembered',message:'${result['mastery_pct'] ?? 0}% mastery · review progress synced',
+              character: const StudyReviewTurtle(size: 132, celebrating: true))
           else NuTitle('Keep practising',subtitle:'${result['mastery_pct'] ?? 0}% mastery · review progress synced'),
           if ('${result['explanation'] ?? ''}'.trim().isNotEmpty)
             NuPanel(child: Text('${result['explanation']}')),
