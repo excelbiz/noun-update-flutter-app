@@ -26,10 +26,10 @@ class SprintHero extends StatelessWidget {
     final theme = Theme.of(context);
     Widget coach(double size) => onCoachTap == null
         ? StudyCoachAvatar(mood:mood,size:size,reducedMotion:sprintReducedMotion(context))
-        : Semantics(button:true,label:'Talk to Timi',child:Tooltip(message:'Talk to Timi',child:InkWell(
+        : Semantics(button:true,label:'Talk to Timi',child:Tooltip(message:'Talk to Timi',child:Material(type:MaterialType.transparency,child:InkWell(
             key:const ValueKey('talk-to-timi'),borderRadius: BorderRadius.circular(size), onTap:onCoachTap,
             child:StudyCoachAvatar(mood:mood,size:size,reducedMotion:sprintReducedMotion(context)),
-          )));
+          ))));
     final copy = Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       if(kicker != null) Text(kicker!,style:theme.textTheme.labelLarge?.copyWith(color:sprintGold,fontWeight:FontWeight.w800)),
       const SizedBox(height:5),
@@ -68,11 +68,10 @@ class SprintPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme=Theme.of(context).colorScheme;
-    return Container(padding:padding,decoration:BoxDecoration(
-      color:scheme.surfaceContainerLow,
-      border:Border.all(color:scheme.outlineVariant.withValues(alpha:.68)),
+    return Material(color:scheme.surfaceContainerLow,clipBehavior:Clip.antiAlias,shape:RoundedRectangleBorder(
+      side:BorderSide(color:scheme.outlineVariant.withValues(alpha:.68)),
       borderRadius:BorderRadius.circular(19),
-    ),child:child);
+    ),child:Padding(padding:padding,child:child));
   }
 }
 

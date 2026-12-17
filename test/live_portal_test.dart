@@ -408,7 +408,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Study Hub').hitTestable().first);
     await tester.pumpAndSettle();
-    expect(find.text('Your learning path'),findsOneWidget);
+    expect(find.text('Study with Timi'),findsOneWidget);
     await tester.ensureVisible(find.text('Daily Study Tools'));
     await tester.tap(find.text('Daily Study Tools'));
     await tester.pumpAndSettle();
