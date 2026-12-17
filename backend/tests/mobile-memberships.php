@@ -299,3 +299,46 @@ check($calls===2 && (int)$hub->query("SELECT COUNT(*) FROM study_hub_coach_clips
 $editor->configure('GST111',10,false,0);
 check((new NuStudyCoach($hub))->sample()===null && $webPaid->status(null)['active'],
     'Turning off coaching leaves existing website memberships active');
+
+$hub->exec("CREATE TABLE extracted_texts(id INT AUTO_INCREMENT PRIMARY KEY,course_code VARCHAR(16),title VARCHAR(120)) ENGINE=InnoDB;
+    INSERT INTO extracted_texts(course_code,title) VALUES('GST111','Fixture Communication Course'),('CIT301','Fixture Study Course')");
+$insertModule=$hub->prepare("INSERT INTO learning_modules VALUES(?,'CIT301',?,?,?)");
+$insertModule->execute([30,'Question without a key','quiz',json_encode(['questions'=>[['question'=>'Incomplete fixture','options'=>['A','B']]]])]);
+$insertModule->execute([31,'A readable follow-up','lesson',json_encode(['explanation'=>'Verified fixture text.'])]);
+$insertModule->execute([32,'A letter-key question','quiz',json_encode(['questions'=>[['question'=>'Which is the definition?',
+    'options'=>['B'=>['text'=>'Expected definition'],'A'=>['text'=>'An unrelated definition']],'answer'=>'B',
+    'explanation'=>'The expected definition names the concept.']]])]);
+$insertModule->execute([33,'A numeric option','quiz',json_encode(['question_text'=>'How many fixture items?',
+    'options'=>['1','2','3','4'],'correct_answer'=>'2'])]);
+
+$path=$webPaid->path(8,'CIT301');
+check(($path['modules'][0]['needs_review']??false) && !array_key_exists('quiz_content',$path['modules'][1]),
+    'Incomplete questions are marked for review without exposing their private source');
+check($webPaid->nextActivity(8,[['course_code'=>'CIT301','last_completed'=>null]])['module']===31,
+    'An ungradable question does not block a student from the next readable activity');
+try{
+    $webPaid->complete(8,30,['request_id'=>str_repeat('4',32),'answer'=>'A']);
+    throw new RuntimeException('A missing answer key awarded credit.');
+}catch(NuFailure $e){
+    check($e->reason==='HUB_QUIZ_REVIEW','Incomplete keys can never award XP');
+}
+$webPaid->complete(8,31,['request_id'=>str_repeat('5',32)]);
+$quiz=$webPaid->module(8,32);
+check($quiz['options']===['Expected definition','An unrelated definition']&&!array_key_exists('correct_answer',$quiz),
+    'Old letter-keyed option objects load as choices without disclosing the answer');
+$wrongAnswer=$webPaid->complete(8,32,['request_id'=>str_repeat('6',32),'answer'=>'An unrelated definition']);
+check(!$wrongAnswer['correct']&&$wrongAnswer['correct_answer']==='Expected definition',
+    'A checked wrong answer returns the marked choice and reviewed explanation');
+$rightAnswer=$webPaid->complete(8,32,['request_id'=>str_repeat('7',32),'answer'=>'Expected definition']);
+check($rightAnswer['correct']&&$rightAnswer['points_awarded']===15,
+    'The correct choice from a keyed legacy quiz unlocks the course path');
+$numeric=$webPaid->complete(8,33,['request_id'=>str_repeat('8',32),'answer'=>'2']);
+check($numeric['correct'],'A matching numeric option is graded as text before interpreting indexes');
+$report=$webPaid->progress(8);
+$progress=array_column($report['courses'],null,'course_code')['CIT301'];
+check($progress['title']==='Fixture Study Course'&&(int)$progress['completed']===3&&
+    $progress['quizzes_completed']===2&&$progress['answered']===3&&$progress['correct']===2,
+    'Mobile analytics returns titled courses with real completions, checks passed and quiz accuracy');
+check(array_sum((array)$report['weekly_activity'])>=3&&count($report['recent'])>0&&
+    isset($report['today'],$report['total_xp'],$report['streak']),
+    'Mobile analytics carries dated activity, recent completions and the existing XP and streak');

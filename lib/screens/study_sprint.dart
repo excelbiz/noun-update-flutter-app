@@ -1,0 +1,334 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:html/parser.dart' as html;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/api_client.dart';
+import '../core/appearance.dart';
+import '../core/study_coach_store.dart';
+import '../widgets/native_ui.dart';
+import '../widgets/study_coach_avatar.dart';
+import '../widgets/study_sprint_reader.dart';
+import '../widgets/study_sprint_ui.dart';
+import '../widgets/study_ui.dart';
+
+enum _SprintStep { read, recall, ask, feedback, finished }
+
+class StudySprintScreen extends StatefulWidget {
+  const StudySprintScreen({super.key,required ApiClient api,required int module,this.courseHint=''})
+      :api=api,module=module;
+  const StudySprintScreen.warmUp({super.key}):api=null,module=null,courseHint='';
+  final ApiClient? api;
+  final int? module;
+  final String courseHint;
+  bool get warmUp=>module==null;
+
+  @override
+  State<StudySprintScreen> createState()=>_StudySprintScreenState();
+}
+
+class _StudySprintScreenState extends State<StudySprintScreen> {
+  final _scroll=ScrollController();
+  late Future<Map<String,dynamic>> _lesson=_load();
+  _SprintStep? _step;
+  int? _selected;
+  bool _saving=false,_reading=false,_reveal=false;
+  bool _sounds=false;
+  String? _receiptKey;
+  Map<String,dynamic>? _result;
+  Object? _submitError;
+
+  static const _warmOptions=[
+    'Read a short section, close it, then explain one idea.',
+    'Reread the entire chapter until the words look familiar.',
+    'Wait until there is enough time to study everything.',
+  ];
+  static const _warmFeedback=[
+    'Yes. Explaining from memory reveals what you can recall. Then reopen the page and check what you missed.',
+    'Recognising a sentence can feel like learning. Close the page and recall one idea to find out what actually stuck.',
+    'A short recall attempt is a complete study action. Start with one idea now and you can build on it later.',
+  ];
+  static const _warmText='When your energy is low, choose one paragraph. Read it, close it, and explain the main idea from memory. Open it again to check what you remembered.';
+
+  Future<Map<String,dynamic>> _load() async {
+    if(widget.warmUp)return {
+      'title':'Start with one idea',
+      'type':'quiz',
+      'question':'Which is the most useful first step when you have only a few minutes?',
+      'options':_warmOptions,
+    };
+    return coachPayload(await widget.api!.getJson('/study-hub/module?module=${widget.module}'));
+  }
+
+  @override
+  void initState(){
+    super.initState();
+    unawaited(_loadSound());
+  }
+
+  Future<void> _loadSound() async{
+    try{
+      final value=(await SharedPreferences.getInstance()).getBool('nu-learning-sounds')??true;
+      if(mounted)setState(()=>_sounds=value);
+    }catch(_){}
+  }
+
+  Future<void> _toggleSound() async{
+    setState(()=>_sounds=!_sounds);
+    try{await (await SharedPreferences.getInstance()).setBool('nu-learning-sounds',_sounds);}catch(_){}
+  }
+
+  void _move(_SprintStep step){
+    setState((){_step=step;_reading=false;_submitError=null;});
+    if(_scroll.hasClients)_scroll.jumpTo(0);
+  }
+
+  Future<void> _submit({String? answer}) async {
+    if(_saving)return;
+    setState((){_saving=true;_submitError=null;_receiptKey??=coachRequestId();});
+    try{
+      final Map<String,dynamic> received;
+      if(widget.warmUp){
+        final chosen=_selected!;
+        received={'correct':chosen==0,'completed':chosen==0,'points_awarded':0,'explanation':_warmFeedback[chosen]};
+      }else{
+        received=coachPayload(await widget.api!.postJson('/study-hub/complete?module=${widget.module}',{
+          'request_id':_receiptKey,if(answer!=null)'answer':answer,
+        }));
+        if(received['completed'] is! bool && received['correct'] is! bool){
+          throw const ApiException('The activity did not return a result. Try saving again.');
+        }
+      }
+      if(!mounted)return;
+      _result=received;
+      _receiptKey=null;
+      final passed=received['correct']!=false && received['completed']==true;
+      _move(passed?_SprintStep.finished:_SprintStep.feedback);
+      if(_sounds)unawaited(playStudyCue(passed));
+      if(passed && Appearance.instance.hapticFeedback)unawaited(HapticFeedback.mediumImpact());
+    }catch(error){
+      if(mounted)setState(()=>_submitError=error);
+    }finally{
+      if(mounted)setState(()=>_saving=false);
+    }
+  }
+
+  String _plain(dynamic value){
+    if(value is! String)return '';
+    final text=value.trim();
+    if(!RegExp(r'</?[a-z][^>]*>',caseSensitive:false).hasMatch(text))return text;
+    final body=html.parse(text).body;
+    return body?.text.trim()??text;
+  }
+
+  Map<String,String> _notes(Map<dynamic,dynamic> lesson){
+    final points=(lesson['key_points'] is List ? lesson['key_points'] as List : const [])
+      .map(_plain).where((point)=>point.isNotEmpty).join('\n');
+    final material=<String,String>{
+      'Main idea':_plain(lesson['explanation']??lesson['summary']??lesson['text']),
+      'Key points':points,
+      'Why it matters':_plain(lesson['why_it_matters']),
+      'Example':_plain(lesson['example']),
+      'Exam focus':_plain(lesson['exam_tip']),
+      'Remember this':_plain(lesson['takeaway']),
+    };
+    material.removeWhere((_,value)=>value.isEmpty);
+    return material;
+  }
+
+  void _ask(Map<String,String> notes,bool quiz){
+    final replies=<String,String>{
+      if(!quiz && notes.isNotEmpty)'Where do I start?':
+        'Start here. After reading, try saying the idea in your own words.\n\n${notes.values.first}',
+      if(notes['Example'] case final String example)'Show me the course example':example,
+      if(quiz)'How should I approach this question?':
+        'Read the question once for the topic, then again for what it asks you to do. Make your own choice before checking the answer.',
+      'I am running out of energy':
+        'Pick one small action. Read a passage or answer this question, then take a short break if you need one.',
+    };
+    showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,
+      builder:(_)=>SprintAdvice(replies:replies));
+  }
+
+  List<Widget> _read(Map<String,String> notes,bool completed){
+    if(notes.isEmpty)return [
+      const StudyNotice(title:'This lesson needs material',message:'The course has not published readable notes for this activity.'),
+      OutlinedButton(onPressed:()=>Navigator.pop(context),child:const Text('Back to learning path')),
+    ];
+    final first=notes.entries.first;
+    return [
+      SprintPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text(first.key,style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
+        const SizedBox(height:8),
+        SprintReader(text:first.value,onSpeaking:(value){if(mounted)setState(()=>_reading=value);}),
+      ])),
+      if(notes.length>1)
+        ExpansionTile(title:const Text('Course examples and notes'),childrenPadding:const EdgeInsets.fromLTRB(10,0,10,10),
+          children:[
+            for(final entry in notes.entries.skip(1)) Padding(padding:const EdgeInsets.only(bottom:10),child:SprintPanel(
+              child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                Text(entry.key,style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w800)),
+                const SizedBox(height:5),
+                SprintReader(text:entry.value,onSpeaking:(value){if(mounted)setState(()=>_reading=value);}),
+              ]),
+            )),
+          ]),
+      FilledButton.icon(onPressed:()=>_move(_SprintStep.recall),icon:const Icon(Icons.psychology_alt_outlined),
+        label:const Text('Try recalling it')),
+      if(completed)TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Back to learning path')),
+    ];
+  }
+
+  List<Widget> _recall(Map lesson,Map<String,String> notes,bool completed)=>[
+    SprintPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(_plain(lesson['quick_recall']).isNotEmpty?_plain(lesson['quick_recall']):
+        'Look away for a moment. Can you explain the main idea in one sentence?',style:Theme.of(context).textTheme.titleMedium),
+      if(_reveal)...[
+        const SizedBox(height:10),
+        Text(notes['Remember this']??notes.values.first,style:Theme.of(context).textTheme.bodyLarge?.copyWith(height:1.45)),
+      ],
+    ])),
+    if(!_reveal) OutlinedButton(onPressed:()=>setState(()=>_reveal=true),child:const Text('Reveal the lesson cue')),
+    if(completed)
+      FilledButton(onPressed:()=>Navigator.pop(context),child:const Text('Finish review'))
+    else
+      FilledButton(onPressed:_saving?null:_submit,child:Text(_saving?'Saving lesson…':'Complete lesson')),
+    TextButton(onPressed:()=>_move(_SprintStep.read),child:const Text('Read the concept again')),
+  ];
+
+  List<Widget> _question(Map data,List<String> options){
+    if(data['needs_review']==true||options.length<2||_plain(data['question']).isEmpty)return [
+      const StudyNotice(title:'This question is being reviewed',message:'Its answer choices or marking key are incomplete. Open the learning path to see what you can study next.'),
+      FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('See next activity')),
+    ];
+    return [
+      if(widget.warmUp) SprintPanel(child:SprintReader(text:_warmText,
+        onSpeaking:(value){if(mounted)setState(()=>_reading=value);})),
+      if(!widget.warmUp && studyVoiceSupported) ExpansionTile(title:const Text('Read the question aloud'),
+        childrenPadding:const EdgeInsets.all(10),children:[
+          SprintReader(text:'${_plain(data['question'])}\n\n${options.map(_plain).join('\n\n')}',showPassage:false,
+            onSpeaking:(value){if(mounted)setState(()=>_reading=value);}),
+        ]),
+      Text(_plain(data['question']),style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
+      const SizedBox(height:4),
+      for(final (i,option) in options.indexed) Semantics(selected:_selected==i,button:true,child:
+        OutlinedButton.icon(onPressed:_saving?null:()=>setState((){
+          if(_selected!=i)_receiptKey=null;
+          _selected=i;_submitError=null;
+        }),icon:Icon(_selected==i?Icons.radio_button_checked:Icons.radio_button_unchecked),
+          style:_selected==i?OutlinedButton.styleFrom(
+            backgroundColor:Theme.of(context).colorScheme.primaryContainer,
+            foregroundColor:Theme.of(context).colorScheme.onPrimaryContainer,
+          ):null,
+          label:Align(alignment:AlignmentDirectional.centerStart,child:Text(_plain(option)))),
+      ),
+      FilledButton(onPressed:_selected==null||_saving?null:()=>_submit(answer:options[_selected!]),
+        child:Text(_saving?'Checking answer…':'Check answer')),
+    ];
+  }
+
+  @override
+  void dispose(){_scroll.dispose();super.dispose();}
+
+  @override
+  Widget build(BuildContext context)=>NuPage(
+    title:widget.warmUp?'Quick warm-up':'Study sprint',
+    actions:[IconButton(tooltip:_sounds?'Mute study sounds':'Turn on study sounds',onPressed:_toggleSound,
+      icon:Icon(_sounds?Icons.volume_up_outlined:Icons.volume_off_outlined))],
+    child:FutureBuilder<Map<String,dynamic>>(future:_lesson,builder:(context,snapshot){
+      if(snapshot.hasError)return Center(child:AsyncError(snapshot.error!,()=>setState(()=>_lesson=_load())));
+      if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
+      final data=snapshot.data!;
+      final lesson=data['lesson'] as Map? ?? const {};
+      final notes=_notes(lesson);
+      final quiz=data['type']=='quiz';
+      final options=(data['options'] as List? ?? const []).whereType<String>().toList();
+      final step=_step??(quiz?_SprintStep.ask:_SprintStep.read);
+      final finish=step==_SprintStep.finished;
+      final feedback=step==_SprintStep.feedback;
+      final selectedFeedback=_plain(_result?['explanation']);
+      final correctAnswer=_plain(_result?['correct_answer']);
+      final course=data['course']?.toString()??widget.courseHint;
+      final title=_plain(data['title']);
+      final held=data['completed']==true;
+      final xp=int.tryParse('${_result?['points_awarded']}')??0;
+      final mood=_reading?CoachMood.speaking:_saving?CoachMood.thinking:feedback?CoachMood.encouraging:CoachMood.idle;
+      return ListView(controller:_scroll,padding:const EdgeInsets.fromLTRB(16,10,16,28),children:[
+        if(finish)...[
+          SprintCelebration(title:widget.warmUp?'You started. That counts.':quiz?'Knowledge check complete':'Lesson complete',
+            message:selectedFeedback.isNotEmpty?selectedFeedback:widget.warmUp?'Take that one-idea approach into your next study session.':
+              'Your learning path is up to date.',xp:xp),
+        ]else...[
+          SprintHero(title:title.isEmpty?(quiz?'Knowledge check':'Course lesson'):title,
+            kicker:widget.warmUp?'Study with Timi':(course.isEmpty?'Study with Timi':course),
+            message:switch(step){
+              _SprintStep.read=>'Read or listen to one passage, then try to recall it.',
+              _SprintStep.recall=>'Give your memory a moment to work.',
+              _SprintStep.feedback=>'Use the feedback to guide your next answer.',
+              _=>'Take a moment to choose an answer.',
+            },mood:mood,onCoachTap:()=>_ask(notes,quiz)),
+          const SizedBox(height:14),
+          SprintSteps(count:3,active:feedback?1:step==_SprintStep.recall?1:0,
+            label:feedback?'Feedback':quiz?'Choose an answer':step==_SprintStep.recall?'Recall the idea':'Learn the idea'),
+        ],
+        const SizedBox(height:12),
+        ...switch(step){
+          _SprintStep.read=>_read(notes,held),
+          _SprintStep.recall=>_recall(lesson,notes,held),
+          _SprintStep.ask=>_question(data,options),
+          _SprintStep.feedback=>[
+            Semantics(liveRegion:true,child:SprintPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Have another go',style:Theme.of(context).textTheme.titleLarge),
+              if(selectedFeedback.isNotEmpty)Text(selectedFeedback,style:Theme.of(context).textTheme.bodyLarge),
+              if(correctAnswer.isNotEmpty)Text('The course key points to “$correctAnswer”.'),
+              if(selectedFeedback.isEmpty&&correctAnswer.isEmpty) const Text('Read the question again and try a different choice.'),
+            ]))),
+            FilledButton(onPressed:(){
+              _selected=null;_result=null;_move(_SprintStep.ask);
+            },child:const Text('Try again')),
+          ],
+          _SprintStep.finished=>[
+            FilledButton.icon(onPressed:()=>Navigator.pop(context,!widget.warmUp),
+              icon:const Icon(Icons.arrow_forward_rounded),label:Text(widget.warmUp?'Back to Study Hub':'Next activity')),
+            if(!widget.warmUp)TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Take a break')),
+          ],
+        },
+        if(_submitError!=null) Padding(padding:const EdgeInsets.only(top:8),child:StudyNotice(
+          title:'Your answer could not be saved',message:studentMessage(_submitError),
+        )),
+      ]);
+    }),
+  );
+}
+
+class SprintAdvice extends StatefulWidget {
+  const SprintAdvice({super.key,required this.replies});
+  final Map<String,String> replies;
+
+  @override
+  State<SprintAdvice> createState()=>_SprintAdviceState();
+}
+
+class _SprintAdviceState extends State<SprintAdvice> {
+  String? _choice;
+  bool _speaking=false;
+
+  @override
+  Widget build(BuildContext context){
+    final content=widget.replies[_choice];
+    return ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.78),
+      child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
+        SprintHero(title:'Timi, your study coach',message:'Choose a prompt and we’ll take one small step.',mood:_speaking?CoachMood.speaking:CoachMood.encouraging),
+        const SizedBox(height:12),
+        for(final label in widget.replies.keys) Padding(padding:const EdgeInsets.only(bottom:6),child:
+          OutlinedButton(onPressed:()=>setState((){_choice=label;_speaking=false;}),child:Text(label))),
+        if(content!=null) SprintPanel(child:Semantics(liveRegion:true,child:
+          SprintReader(key:ValueKey(_choice),text:content,nigeriaOnly:true,
+            onSpeaking:(value){if(mounted)setState(()=>_speaking=value);}))),
+        TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Back to studying')),
+      ]),
+    );
+  }
+}

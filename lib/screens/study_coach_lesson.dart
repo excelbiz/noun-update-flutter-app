@@ -9,9 +9,11 @@ import 'package:video_player/video_player.dart';
 import '../core/api_client.dart';
 import '../core/appearance.dart';
 import '../core/study_coach_store.dart';
-import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_coach_avatar.dart';
+import '../widgets/study_sprint_reader.dart';
+import '../widgets/study_sprint_ui.dart';
+import 'study_sprint.dart';
 
 enum _Step {
   introduction('Introduction'),
@@ -43,6 +45,9 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
   Timer? _leaseTimer;
   bool _loading = true, _downloading = false, _sending = false, _pending = false;
   bool _muted = false, _played = false, _sessionExpired = false;
+  bool _deviceReading=false;
+  double _speed=1;
+  double? _scrub;
   int? _selected;
   int _audioRun = 0;
   String? _requestId, _audioError;
@@ -169,7 +174,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
         _downloading = false;
       }
     }
-    setState(() => _step = step);
+    setState(() { _step = step; _deviceReading=false; });
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -230,6 +235,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
       player = VideoPlayerController.file(file, videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: false));
       await player.initialize();
       if (!mounted || run != _audioRun || _muted || _step != _Step.concept) return;
+      await player.setPlaybackSpeed(_speed);
       await player.play();
       if (!mounted || run != _audioRun || _muted || _step != _Step.concept) return;
       _voice = player;
@@ -262,7 +268,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
   }
 
   CoachMood get _mood {
-    if (_voice?.value.isPlaying == true) return CoachMood.speaking;
+    if (_voice?.value.isPlaying == true || _deviceReading) return CoachMood.speaking;
     if (_sending || _downloading) return CoachMood.thinking;
     if (_step == _Step.feedback || _step == _Step.recap) {
       return _result?['correct'] == true ? CoachMood.celebrating : CoachMood.encouraging;
@@ -280,12 +286,35 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
     super.dispose();
   }
 
-  Widget _copy(String title, dynamic body) => NuPanel(
+  Widget _copy(String title, dynamic body) => SprintPanel(
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       NuTitle(title),
       SelectableText('$body', style: const TextStyle(height: 1.55)),
     ]),
   );
+
+  void _ask(CoachSnapshot lesson) {
+    final playing=_voice;
+    if(playing!=null)unawaited(playing.pause());
+    final data=lesson.data;
+    showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,builder:(_)=>
+      SprintAdvice(replies:{
+        'Walk me through the concept':'${data['explanation']}',
+        'What should I look for?':'Find the course term used in the question. Recall its meaning before choosing an answer.',
+        if(_result?['explanation'] case final String feedback when feedback.isNotEmpty) 'Review my feedback':feedback,
+        'Give me a smaller step':'Read one passage and pause. Try recalling one idea before you continue.',
+      }));
+  }
+
+  Future<void> _seek(Duration offset, {bool absolute=false}) async {
+    final player=_voice;
+    if(player==null || _muted)return;
+    final base=absolute?Duration.zero:player.value.position;
+    final ms=(base+offset).inMilliseconds.clamp(0,player.value.duration.inMilliseconds).toInt();
+    try{await player.seekTo(Duration(milliseconds:ms));}catch(_){
+      if(mounted)setState(()=>_audioError='The recording could not seek. Try replaying it.');
+    }
+  }
 
   List<Widget> _content(CoachSnapshot lesson) {
     final data = lesson.data;
@@ -300,7 +329,8 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
       _Step.concept => [
         _copy('The concept', data['explanation']),
         if (_audioSupported && data['audio'] != null)
-          NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Course narration',style:TextStyle(fontWeight:FontWeight.w800)),
             Wrap(spacing: 8, runSpacing: 4, children: [
               FilledButton.tonalIcon(
                 onPressed: _muted || _downloading ? null : _listen,
@@ -312,10 +342,38 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
                 OutlinedButton.icon(onPressed: _muted ? null : () => _listen(replay: true),
                   icon: const Icon(Icons.replay_rounded), label: const Text('Replay')),
             ]),
+            if(playback!=null && playback.duration.inMilliseconds>0) ...[
+              Slider(semanticFormatterCallback:(ms)=>'${(ms/1000).round()} seconds',
+                value:(_scrub??playback.position.inMilliseconds).clamp(0,playback.duration.inMilliseconds).toDouble(),
+                max:playback.duration.inMilliseconds.toDouble(),
+                onChanged:_muted?null:(ms)=>setState(()=>_scrub=ms),
+                onChangeEnd:(ms)async{
+                  await _seek(Duration(milliseconds:ms.round()),absolute:true);
+                  if(mounted)setState(()=>_scrub=null);
+                }),
+              Wrap(spacing:5,crossAxisAlignment:WrapCrossAlignment.center,children:[
+                IconButton(tooltip:'Back ten seconds',onPressed:()=>_seek(const Duration(seconds:-10)),icon:const Icon(Icons.replay_10)),
+                IconButton(tooltip:'Forward ten seconds',onPressed:()=>_seek(const Duration(seconds:10)),icon:const Icon(Icons.forward_10)),
+                PopupMenuButton<double>(tooltip:'Narration speed',initialValue:_speed,
+                  onSelected:(speed)async{
+                    setState(()=>_speed=speed);
+                    try{await _voice?.setPlaybackSpeed(speed);}catch(_){
+                      if(mounted)setState(()=>_audioError='Playback speed is temporarily unavailable.');
+                    }
+                  },
+                  itemBuilder:(_)=>[for(final speed in [.8,1.0,1.2])PopupMenuItem(value:speed,child:Text('${speed.toStringAsFixed(1)}× speed'))],
+                  child:Padding(padding:const EdgeInsets.all(10),child:Text('${_speed.toStringAsFixed(1)}×'))),
+              ]),
+            ],
             if (_downloading) const LinearProgressIndicator(minHeight: 2, semanticsLabel: 'Loading the coach recording'),
             if (_audioError != null) Text(_audioError!),
           ])),
         _copy('Transcript', data['transcript']),
+        if(studyVoiceSupported && data['audio']==null && !_muted)
+          ExpansionTile(title:const Text('Read the transcript aloud'),children:[
+            SprintReader(text:'${data['transcript']}',nigeriaOnly:true,showPassage:false,
+              onSpeaking:(value){if(mounted)setState(()=>_deviceReading=value);}),
+          ]),
         if (data['source'] case final String source when source.isNotEmpty)
           Text(source, style: Theme.of(context).textTheme.bodySmall),
         FilledButton(onPressed: () => _go(_Step.practice), child: const Text('Try the practice question')),
@@ -346,18 +404,17 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
         TextButton(onPressed: () => _go(_Step.concept), child: const Text('Review the concept')),
       ],
       _Step.feedback => [
-        Semantics(liveRegion: true, child: _copy(
+        if(correct)SprintCelebration(title:'Answer correct',message:'${_result?['explanation']??''}',
+          xp:(_result?['points_awarded'] as num? ?? 0).toInt())
+        else Semantics(liveRegion: true, child: _copy(
           _result?['error'] != null ? 'Answer needs attention' : correct ? 'Answer correct' : 'Try a different approach',
           _result?['error'] ?? _result?['explanation'] ?? '',
         )),
-        if ((_result?['points_awarded'] as num? ?? 0) > 0)
-          GlassRow(icon: Icons.verified_outlined, title: '+${_result!['points_awarded']} XP',
-            subtitle: 'Progress synced with your Study Hub account'),
         if (_result?['error'] != null)
           FilledButton(onPressed: _load, child: const Text('Refresh lesson'))
         else if (correct) ...[
           FilledButton(onPressed: () => _go(_Step.recap), child: const Text('See recap')),
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Skip recap')),
+          TextButton(onPressed: () => Navigator.pop(context,!widget.target.sample), child: const Text('Skip recap')),
         ] else ...[
           FilledButton(onPressed: () {
             _selected = null;
@@ -369,8 +426,8 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
       ],
       _Step.recap => [
         _copy('Recap and next step', data['recap']),
-        FilledButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_forward),
-          label: Text(widget.target.sample ? 'Back to Study Hub' : 'Continue studying')),
+        FilledButton.icon(onPressed: () => Navigator.pop(context,!widget.target.sample), icon: const Icon(Icons.arrow_forward),
+          label: Text(widget.target.sample ? 'Back to Study Hub' : 'Next activity')),
       ],
     };
   }
@@ -379,8 +436,6 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Appearance.instance,
     builder: (context, child) {
-      final reduce = MediaQuery.disableAnimationsOf(context) ||
-          Appearance.instance.reducedMotion || Appearance.instance.performanceMode;
       final lesson = _lesson;
       return NuPage(
         title: 'Study Coach',
@@ -412,19 +467,13 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
             const ApiException('Connect to the internet to refresh your Study Coach access.'), _load)) :
           lesson == null ? const SizedBox.shrink() :
           ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 10, 16, 26), children: [
-            NuPanel(child: Row(children: [
-              StudyCoachAvatar(mood: _mood, reducedMotion: reduce),
-              const SizedBox(width: 10),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${lesson.data['course']} · ${widget.target.sample ? 'Free sample' : 'Coached lesson'}',
-                  style: Theme.of(context).textTheme.labelMedium),
-                NuTitle('${lesson.data['title']}'),
-                if (lesson.cached) const Text('Available offline'),
-              ])),
-            ])),
-            Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-              child: LinearProgressIndicator(value: (_step.index + 1) / _Step.values.length,
-                semanticsLabel: '${_step.label}, step ${_step.index + 1} of ${_Step.values.length}')),
+            if(_step!=_Step.feedback || _result?['correct']!=true)
+              SprintHero(title:'${lesson.data['title']}',mood:_mood,onCoachTap:()=>_ask(lesson),
+                kicker:'${lesson.data['course']} · ${widget.target.sample?'Free sample':'Coached lesson'}',
+                message:lesson.cached?'Downloaded lesson · available offline':'Read or listen, then practise one idea.'),
+            const SizedBox(height:10),
+            SprintSteps(count:_Step.values.length,active:_step.index,label:_step.label),
+            const SizedBox(height:8),
             ..._content(lesson),
           ]),
       );

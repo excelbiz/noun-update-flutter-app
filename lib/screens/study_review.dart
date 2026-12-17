@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_sprint_ui.dart';
 
 String _reviewKey() {
   final random = Random.secure();
@@ -75,7 +76,8 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
           const SizedBox(height: 10),
           FilledButton(onPressed: _busy ? null : _start, child: const Text('Start or resume')),
         ] else if (done) ...[
-          NuTitle('Review complete', subtitle: '${session['reviewed_count'] ?? 0} cards reviewed · ${session['xp_awarded'] ?? 0} XP'),
+          SprintCelebration(title:'Review complete',message:'${session['reviewed_count'] ?? 0} cards reviewed. Your review schedule is up to date.',
+            xp:int.tryParse('${session['xp_awarded']}')??0),
           FilledButton(onPressed: () => setState(() { _session = null; _revealed = false; }),
             child: const Text('Choose another review')),
         ] else if (card != null) ...[
@@ -198,8 +200,9 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
           FilledButton(onPressed: _busy ? null : () => _rate(recalled: true), child: const Text('I remembered')),
           OutlinedButton(onPressed: _busy ? null : () => _rate(recalled: false), child: const Text('Review again')),
         ] else ...[
-          NuTitle(result['correct'] == true ? 'Well remembered' : 'Keep practising',
-            subtitle: '${result['mastery_pct'] ?? 0}% mastery · review progress synced'),
+          if(result['correct']==true)
+            SprintCelebration(title:'Well remembered',message:'${result['mastery_pct'] ?? 0}% mastery · review progress synced')
+          else NuTitle('Keep practising',subtitle:'${result['mastery_pct'] ?? 0}% mastery · review progress synced'),
           if ('${result['explanation'] ?? ''}'.trim().isNotEmpty)
             NuPanel(child: Text('${result['explanation']}')),
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to notebook')),

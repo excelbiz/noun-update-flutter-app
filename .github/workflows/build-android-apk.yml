@@ -11,6 +11,7 @@ on:
       - codex/green-glass-lite
       - codex/scholar-academic-foundation
       - codex/animated-study-coach
+      - codex/study-sprints
 
 permissions:
   contents: read
@@ -158,7 +159,7 @@ jobs:
 
 
       - name: Test Play Store checkout isolation
-        run: flutter test --dart-define=PLAY_STORE_EDITION=true test/play_edition_test.dart test/study_coach_test.dart
+        run: flutter test --dart-define=PLAY_STORE_EDITION=true test/play_edition_test.dart test/study_coach_test.dart test/study_sprints_test.dart
 
       - name: Build the Google Play App Bundle
         env:
@@ -171,8 +172,8 @@ jobs:
             --dart-define=ADMOB_TEST_ADS=false \
             --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
           mkdir -p play-dist
-          cp build/app/outputs/bundle/release/app-release.aab play-dist/NOUN-Update-0.10.28-Play-Unsigned.aab
-          python tools/check_play_bundle.py play-dist/NOUN-Update-0.10.28-Play-Unsigned.aab
+          cp build/app/outputs/bundle/release/app-release.aab play-dist/NOUN-Update-0.10.29-Play-Unsigned.aab
+          python tools/check_play_bundle.py play-dist/NOUN-Update-0.10.29-Play-Unsigned.aab
           sha256sum play-dist/*.aab > play-dist/SHA256SUMS.txt
 
       - name: Upload the verified Google Play App Bundle

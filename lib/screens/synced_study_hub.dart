@@ -1,28 +1,16 @@
-import 'dart:async';
-import 'dart:math';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
 import '../core/app_config.dart';
-import '../core/appearance.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
+import '../widgets/study_sprint_ui.dart';
 import 'study_review.dart';
 import 'study_coach_lesson.dart';
-
-const _studyAudio = MethodChannel('nounupdate/study_audio');
-bool get _supportsAudio => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-
-String _requestId() {
-  final random = Random.secure();
-  return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-}
+import 'study_progress.dart';
+import 'study_sprint.dart';
 
 Map<String, dynamic> _payload(Map<String, dynamic> response) =>
     response['data'] is Map ? unpack(response) : response;
@@ -58,10 +46,17 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
       final account = _payload(await widget.api.getJson('/study-hub/status'));
       if (generation != widget.api.sessionGeneration) return {};
       if (account['active'] == true) {
-        final data = _payload(await widget.api.getJson('/study-hub/courses'));
-        if (generation != widget.api.sessionGeneration) return {};
-        account['courses'] = data['items'];
-        account['next'] = data['next'];
+        try {
+          final data = _payload(await widget.api.getJson('/study-hub/courses'));
+          if (generation != widget.api.sessionGeneration) return {};
+          account['courses'] = data['items'];
+          account['next'] = data['next'];
+        } catch (_) {
+          if (generation != widget.api.sessionGeneration) return {};
+          final saved = await _coach.offlineHome();
+          if (saved != null && generation == widget.api.sessionGeneration) return saved;
+          account['course_sync_failed'] = true;
+        }
       }
       await _coach.rememberHome(account);
       return generation == widget.api.sessionGeneration ? account : {};
@@ -75,13 +70,39 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
   }
 
   Future<void> _openActivity(Map row, {bool sample = false, bool coached = false}) async {
-    final module = int.tryParse('${row['module']}');
-    if (module == null || module < 1) return;
-    await pushNu(context, coached || row['coach_revision'] != null || sample
-      ? StudyCoachLessonScreen(store: _coach, target: CoachTarget(module, sample: sample))
-      : _StudyModule(api: widget.api, id: module));
-    if (mounted) await _refresh();
+    while (mounted) {
+      final module = int.tryParse('${row['module']}');
+      if (module == null || module < 1) return;
+      final advance = await pushNu<bool>(context, coached || row['coach_revision'] != null || sample
+        ? StudyCoachLessonScreen(store: _coach, target: CoachTarget(module, sample: sample))
+        : StudySprintScreen(api: widget.api, module: module, courseHint: '${row['course']??''}'));
+      if (!mounted) return;
+      await _refresh();
+      if (advance != true || sample || !mounted) return;
+      try {
+        final current=await _account;
+        final next=current['next'];
+        if(current['offline']==true)return;
+        if(!mounted || next is! Map || int.tryParse('${next['module']}')==module)return;
+        row=next;
+        coached=false;
+      } catch (_) { return; }
+    }
   }
+
+  Future<void> _openCourse(String course) async {
+    await pushNu(context, _StudyCoursePath(api:widget.api,course:course));
+    if(mounted)await _refresh();
+  }
+
+  void _warmUp()=>pushNu(context,const StudySprintScreen.warmUp());
+
+  void _askTimi()=>showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,builder:(_)=>
+    const SprintAdvice(replies:{
+      'I only have a few minutes':'Start with one paragraph. Look away and explain one idea from it before checking your notes.',
+      'I feel too tired to study':'Try one warm-up question. When you have an answer, you can decide whether to rest or learn another idea.',
+      'What should I revise?':'Open Study progress to see recent activity and courses with questions worth revisiting.',
+    }));
 
   Future<void> _refresh() async {
     final next = _fetch();
@@ -123,7 +144,7 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
       ),
     );
     if (confirm != true || !mounted) return;
-    _purchaseKey ??= _requestId();
+    _purchaseKey ??= coachRequestId();
     await _send('/study-hub/subscribe', {'expected_price_kobo': amount}, key: _purchaseKey);
   }
 
@@ -147,7 +168,7 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
   Widget build(BuildContext context) => NuPage(
     title: 'Study Hub',
     actions: [IconButton(
-      tooltip: 'Sync website Study Hub', onPressed: _busy ? null : _refresh,
+      tooltip: 'Refresh Study Hub', onPressed: _busy ? null : _refresh,
       icon: const Icon(Icons.sync_rounded),
     )],
     child: FutureBuilder<Map<String, dynamic>>(
@@ -162,32 +183,41 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
         final next = status['next'];
         final expires = DateTime.tryParse('${status['expires_at'] ?? ''}');
         final courses = <String, Map<String, dynamic>>{
-          for (final code in widget.courses.where((code) => RegExp(r'^[A-Z]{2,8}[0-9]{3,4}$').hasMatch(code))) code: {},
+          for (final code in widget.courses.where((code) => RegExp(r'^[A-Z]{2,8}[0-9]{3,4}$').hasMatch(code)))
+            code: {'course_code':code},
           for (final row in records(status['courses'])) if (row['course_code'] is String)
             row['course_code'] as String: row,
         };
         final amount = status['amount_kobo'];
+        final canContinue=ready&&active&&!offline&&next is Map;
+        final tinted=FilledButton.styleFrom(backgroundColor:sprintGold,foregroundColor:sprintGreen,
+          minimumSize:const Size(0,49),textStyle:const TextStyle(fontWeight:FontWeight.w800));
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 26),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              const GlassHero(
-                title: 'Your learning path',
-                subtitle: 'Listen to a lesson, practise what you learned, and keep progressing on any device.',
-                icon: Icons.route_outlined,
+              SprintHero(
+                title:'Study with Timi',
+                kicker:canContinue?'${next['course']} · NEXT UP':null,
+                message:canContinue?'${next['title']}':'Start with one idea. Read, practise, and build on what you remember.',
+                onCoachTap:_askTimi,
+                action:FilledButton.icon(
+                  style:tinted,
+                  onPressed:canContinue?()=>_openActivity(next):_warmUp,
+                  icon:const Icon(Icons.play_arrow_rounded),
+                  label:Text(canContinue?'Continue studying':'Try a quick warm-up'),
+                ),
               ),
-              if (!ready || _busy) const LinearProgressIndicator(minHeight: 2),
-              if (ready && !offline && active && next is Map)
-                GlassRow(icon: Icons.play_circle_outline, title: 'Continue studying',
-                  subtitle: '${next['course']} · ${next['title']}', highlight: true, onTap: () => _openActivity(next)),
+              const SizedBox(height:11),
+              if (!ready || _busy) const LinearProgressIndicator(minHeight: 3),
               if (ready && !offline && !active && sample is Map)
                 GlassRow(icon: Icons.record_voice_over_outlined, title: 'Try the free Study Coach lesson',
                   subtitle: '${sample['course']} · ${sample['title']}', highlight: true,
                   onTap: () => _openActivity(sample, sample: true)),
               if (offline) ...[
-                const NuTitle('Continue studying', subtitle: 'Downloaded lessons are available while your offline access lasts.'),
+                const NuTitle('Downloaded lessons', subtitle: 'Study while your offline access lasts.'),
                 for (final lesson in records(status['offline_lessons']))
                   GlassRow(icon: Icons.offline_pin_outlined, title: '${lesson['title']}', subtitle: '${lesson['course']}',
                     onTap: () => _openActivity(lesson, coached: true, sample: lesson['sample'] == true)),
@@ -203,42 +233,44 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                 StudyNotice(title: 'Add an account email', message: 'Your NOUN Update account needs an email address to connect a Study Hub profile.',
                   action: 'Refresh access', onTap: _refresh)
               else if (ready && !linked)
-                NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   const Text('You’re signed in to NOUN Update. Connect your existing Study Hub profile once to bring over your membership and progress.'),
+                  const SizedBox(height:8),
                   FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect existing profile')),
                   TextButton(onPressed: _busy ? null : () => _connect(create: true), child: const Text('Create Study Hub profile')),
                 ]))
               else if (ready && !active)
-                NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const Text('An active Study Hub membership opens the interactive lessons, voice playback, and knowledge checks.'),
+                SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Text('Study your courses, practise knowledge checks, and track progress with your Study Hub membership.'),
+                  const SizedBox(height:8),
                   if (!AppConfig.playStoreEdition && status['wallet_ready'] == true && amount is int)
                     FilledButton.icon(onPressed: _busy ? null : () => _subscribe(amount),
                       icon: const Icon(Icons.account_balance_wallet_outlined), label: Text('${naira(amount)} for 30 days')),
                   TextButton(onPressed: _busy ? null : _refresh, child: const Text('Check my membership')),
                 ]))
-              else if (active) ...[
+              else if (ready && active) ...[
                 if (expires != null)
                   GlassRow(icon: Icons.verified_outlined, title: 'Study Hub membership active',
                     subtitle: 'Access until ${MaterialLocalizations.of(context).formatMediumDate(expires.toLocal())}'),
-                NuTitle('My learning paths',
-                  trailing: TextButton(onPressed: widget.onCourses, child: const Text('My Courses'))),
-                if (courses.isEmpty) const NuPanel(child: Text('Add a registered course to start a learning path.')),
-                for (final course in courses.entries)
-                  GlassRow(
-                    icon: Icons.school_outlined, title: course.key,
-                    subtitle: course.value.isEmpty ? 'Continue with the published course path'
-                        : '${course.value['completed']} of ${course.value['total']} activities completed',
-                    onTap: () async {
-                      await pushNu(context, _StudyCoursePath(api: widget.api, course: course.key));
-                      if (mounted) await _refresh();
-                    },
-                  ),
-                GlassRow(icon: Icons.insights_outlined, title: 'Study Hub analytics', onTap: () =>
-                  pushNu(context, _StudyHubAnalytics(api: widget.api))),
-                GlassRow(icon: Icons.style_outlined, title: 'Flashcards and spaced review',
-                  onTap: () => pushNu(context, WebsiteFlashcards(api: widget.api))),
-                GlassRow(icon: Icons.replay_rounded, title: 'Mistake Notebook',
-                  onTap: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api))),
+                if (status['course_sync_failed']==true)
+                  StudyNotice(title:'Learning paths could not sync',message:'Your membership is active. Refresh to reload your courses.',
+                    action:'Refresh',onTap:_refresh),
+                NuTitle('Your course journeys',trailing:TextButton(onPressed:widget.onCourses,child:const Text('My Courses'))),
+                if(courses.isEmpty)const SprintPanel(child:Text('Add a registered course to find your learning path.')),
+                for(final course in courses.entries) _CourseJourneyCard(
+                  code:course.key,data:course.value,onOpen:()=>_openCourse(course.key)),
+                const SizedBox(height:10),
+                const NuTitle('Build your next win'),
+                Wrap(spacing:8,runSpacing:4,children:[
+                  FilledButton.tonalIcon(onPressed:_warmUp,icon:const Icon(Icons.bolt_rounded),label:const Text('Quick warm-up')),
+                  FilledButton.tonalIcon(icon:const Icon(Icons.bar_chart_rounded),label:const Text('Study progress'),onPressed:()=>
+                    pushNu(context,StudyProgressScreen(api:widget.api,courses:courses.values.toList(),onCourse:_openCourse,
+                      onReview:()=>pushNu(context,WebsiteMistakeNotebook(api:widget.api))))),
+                  OutlinedButton.icon(icon:const Icon(Icons.style_outlined),label:const Text('Flashcards and spaced review'),
+                    onPressed:()=>pushNu(context,WebsiteFlashcards(api:widget.api))),
+                  OutlinedButton.icon(icon:const Icon(Icons.replay_rounded),label:const Text('Mistake Notebook'),
+                    onPressed:()=>pushNu(context,WebsiteMistakeNotebook(api:widget.api))),
+                ]),
               ],
               const SizedBox(height: 10),
               if (sample is Map)
@@ -258,6 +290,34 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
       },
     ),
   );
+}
+
+class _CourseJourneyCard extends StatelessWidget {
+  const _CourseJourneyCard({required this.code,required this.data,required this.onOpen});
+  final String code;
+  final Map<String,dynamic> data;
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context){
+    final theme=Theme.of(context);
+    final done=studyCount(data['completed']);
+    final total=studyCount(data['total']);
+    final title=studyCourseTitle(data);
+    return Padding(padding:const EdgeInsets.only(bottom:8),child:SprintPanel(
+      padding:const EdgeInsets.symmetric(horizontal:14,vertical:5),child:Column(children:[
+        ListTile(contentPadding:EdgeInsets.zero,onTap:onOpen,
+          leading:CircleAvatar(backgroundColor:theme.colorScheme.primaryContainer,
+            foregroundColor:theme.colorScheme.onPrimaryContainer,child:const Icon(Icons.school_outlined)),
+          title:Text(title,style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w800)),
+          subtitle:Text(done!=null&&total!=null?
+            '${title!=code?'$code · ':''}$done of $total activities finished':'Open learning path'),
+          trailing:const Icon(Icons.chevron_right_rounded)),
+        if(done!=null&&total!=null&&total>0)Padding(padding:const EdgeInsets.only(bottom:9),
+          child:LinearProgressIndicator(value:(done/total).clamp(0.0,1.0).toDouble(),
+            borderRadius:BorderRadius.circular(7),semanticsLabel:'$done of $total activities completed')),
+      ]),
+    ));
+  }
 }
 
 class _StudyHubPassword extends StatefulWidget {
@@ -292,6 +352,7 @@ class _StudyCoursePath extends StatefulWidget {
   const _StudyCoursePath({required this.api, required this.course});
   final ApiClient api;
   final String course;
+
   @override
   State<_StudyCoursePath> createState() => _StudyCoursePathState();
 }
@@ -301,8 +362,37 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
   bool _generating = false;
   String get _query => _courseQuery(widget.course);
 
-  Future<Map<String, dynamic>> _load() async =>
-      _payload(await widget.api.getJson('/study-hub/path?$_query'));
+  Future<Map<String, dynamic>> _load() async => _payload(await widget.api.getJson('/study-hub/path?$_query'));
+
+  List<Map<String,dynamic>> _items(Map data)=>records(data['modules'])
+    .where((activity)=>activity['type']=='lesson'||activity['type']=='quiz').toList();
+
+  Map<String,dynamic>? _next(List<Map<String,dynamic>> items){
+    for(final activity in items){
+      if(!studyFlag(activity['complete'])&&!studyFlag(activity['needs_review']))return activity;
+    }
+    return null;
+  }
+
+  Future<void> _start(Map<String,dynamic> activity) async {
+    while(mounted){
+      final id=int.tryParse('${activity['id']}');
+      if(id==null)return;
+      final advance=await pushNu<bool>(context,activity['coach_revision']!=null
+        ?StudyCoachLessonScreen(store:StudyCoachStore.of(widget.api),target:CoachTarget(id))
+        :StudySprintScreen(api:widget.api,module:id,courseHint:widget.course));
+      if(!mounted)return;
+      final pending=_load();
+      setState(()=>_path=pending);
+      try{
+        final data=await pending;
+        if(!mounted||advance!=true)return;
+        final next=_next(_items(data));
+        if(next==null||int.tryParse('${next['id']}')==id)return;
+        activity=next;
+      }catch(_){return;}
+    }
+  }
 
   Future<void> _generate() async {
     if (_generating) return;
@@ -321,7 +411,7 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
 
   @override
   Widget build(BuildContext context) => NuPage(
-    title: '${widget.course} Learning Path',
+    title: '${widget.course} journey',
     actions: [IconButton(tooltip: 'Review course flashcards', icon: const Icon(Icons.style_outlined),
       onPressed: () => pushNu(context, WebsiteFlashcards(api: widget.api, course: widget.course)))],
     child: FutureBuilder<Map<String, dynamic>>(
@@ -331,233 +421,66 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final data = snapshot.data!;
         final game = data['game'] as Map? ?? {};
-        final activities = records(data['modules']);
-        bool complete(Map<String, dynamic> row) => row['complete'] == 1 || row['complete'] == true || row['complete'] == '1';
-        final next = activities.indexWhere((activity) => !complete(activity));
-        final completed = activities.where(complete).length;
+        final activities = _items(data);
+        final next = _next(activities);
+        final playable=activities.where((activity)=>!studyFlag(activity['needs_review'])).toList();
+        final done=playable.where((activity)=>studyFlag(activity['complete'])).length;
+        final scheme=Theme.of(context).colorScheme;
+        final award=studyCount(game['total_xp']);
+        final streak=studyCount(data['streak']);
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 26),
           itemCount: activities.length + 2,
           itemBuilder: (context, index) {
-            if (index == 0) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              GlassHero(title: '${game['title'] ?? 'Keep learning'}',
-                subtitle: 'Level ${game['level'] ?? 1} · ${game['total_xp'] ?? 0} XP · ${data['streak'] ?? 0} day streak',
-                icon: Icons.emoji_events_outlined, compact: true),
-              Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: LinearProgressIndicator(
-                value: activities.isEmpty ? 0 : completed / activities.length,
-                semanticsLabel: '$completed of ${activities.length} activities completed',
-              )),
+            if(index==0)return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              SprintHero(title:next==null?(activities.isEmpty?'Your course journey':'Look how far you’ve come'):'One step at a time',
+                kicker:widget.course,
+                message:next==null?(activities.isEmpty?'Published lessons will appear here.':
+                  '$done of ${playable.length} available activities finished.'):
+                  'Next up · ${next['title']??'Study activity'}',
+                action:next==null?null:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:sprintGold,foregroundColor:sprintGreen),
+                  onPressed:()=>_start(next),icon:const Icon(Icons.play_arrow_rounded),label:const Text('Continue studying'))),
+              if(award!=null||streak!=null)Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Wrap(spacing:7,runSpacing:4,
+                children:[
+                  if(award!=null)Chip(avatar:const Icon(Icons.bolt_rounded,size:16),label:Text('$award XP')),
+                  if(streak!=null)Chip(avatar:const Icon(Icons.local_fire_department_outlined,size:16),label:Text('$streak day streak')),
+                ])),
+              if(playable.isNotEmpty)...[
+                LinearProgressIndicator(value:done/playable.length,borderRadius:BorderRadius.circular(7),
+                  semanticsLabel:'$done of ${playable.length} activities completed'),
+                const SizedBox(height:9),
+                Text('$done of ${playable.length} activities completed'),
+              ],
+              const SizedBox(height:12),
             ]);
-            if (index == activities.length + 1) return Column(children: [
-              if (activities.isEmpty) const NuPanel(child: Text('This course has no published learning activities yet.')),
-              if (next < 0) OutlinedButton.icon(onPressed: _generating ? null : _generate,
-                icon: const Icon(Icons.auto_stories_outlined),
-                label: Text(_generating ? 'Preparing lessons…' : activities.isEmpty ? 'Prepare course lessons' : 'Prepare next lessons')),
+            if(index==activities.length+1)return Column(children:[
+              if(activities.isEmpty)const SprintPanel(child:Text('There are no published learning activities for this course yet.')),
+              if(next==null)OutlinedButton.icon(onPressed:_generating?null:_generate,icon:const Icon(Icons.auto_stories_outlined),
+                label:Text(_generating?'Preparing lessons…':activities.isEmpty?'Prepare course lessons':'Prepare next lessons')),
             ]);
-            final activity = activities[index - 1];
-            final done = complete(activity), available = done || next == index - 1;
-            final quiz = activity['type'] == 'quiz';
-            final coached = activity['coach_revision'] != null;
-            final id = int.tryParse('${activity['id']}');
-            return Padding(
-              padding: EdgeInsetsDirectional.only(start: (index % 2) * 14, bottom: 8),
-              child: GlassRow(
-                icon: done ? Icons.check_circle_outline : available
-                    ? quiz ? Icons.psychology_outlined : Icons.play_lesson_outlined : Icons.lock_outline,
-                title: '${activity['title'] ?? (quiz ? 'Knowledge check' : 'Lesson')}',
-                subtitle: done ? 'Completed' : quiz ? 'Knowledge check' : coached ? 'Coached lesson' : 'Listen or read',
-                highlight: available && !done,
-                onTap: !available || id == null ? null : () async {
-                  await pushNu(context, coached
-                    ? StudyCoachLessonScreen(store: StudyCoachStore.of(widget.api), target: CoachTarget(id))
-                    : _StudyModule(api: widget.api, id: id));
-                  if (mounted) setState(() => _path = _load());
-                },
-              ),
-            );
+            final activity=activities[index-1];
+            final finished=studyFlag(activity['complete']);
+            final review=studyFlag(activity['needs_review']);
+            final current=identical(activity,next);
+            final quiz=activity['type']=='quiz';
+            final available=(finished||current)&&!review;
+            final role=review?'Needs question review':finished?'Finished · review again':current?
+              (quiz?'Up next · Knowledge check':'Up next · Short lesson'):'Locked · finish the previous activity';
+            return Padding(padding:const EdgeInsets.only(bottom:9),child:Row(children:[
+              Container(width:46,height:46,decoration:BoxDecoration(shape:BoxShape.circle,
+                color:current?sprintGold:finished?scheme.primaryContainer:scheme.surfaceContainerHighest),
+                child:Icon(review?Icons.flag_outlined:finished?Icons.check_rounded:
+                  current?(quiz?Icons.psychology_alt_outlined:Icons.play_arrow_rounded):Icons.lock_outline_rounded,
+                  color:current?sprintGreen:scheme.onSurfaceVariant,size:21)),
+              const SizedBox(width:10),
+              Expanded(child:SprintPanel(padding:const EdgeInsets.symmetric(horizontal:12,vertical:3),child:
+                ListTile(contentPadding:EdgeInsets.zero,onTap:available?()=>_start(activity):null,
+                  title:Text('${activity['title']??(quiz?'Knowledge check':'Lesson')}',
+                    style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w800)),
+                  subtitle:Text(role),trailing:available?const Icon(Icons.chevron_right_rounded):null))),
+            ]));
           },
         );
-      },
-    ),
-  );
-}
-
-class _StudyModule extends StatefulWidget {
-  const _StudyModule({required this.api, required this.id});
-  final ApiClient api;
-  final int id;
-  @override
-  State<_StudyModule> createState() => _StudyModuleState();
-}
-
-class _StudyModuleState extends State<_StudyModule> {
-  late Future<Map<String, dynamic>> _module = _load();
-  bool _sounds = false, _busy = false;
-  String? _selected, _key;
-  Map<String, dynamic>? _result;
-
-  Future<Map<String, dynamic>> _load() async =>
-      _payload(await widget.api.getJson('/study-hub/module?module=${widget.id}'));
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_loadSound());
-  }
-
-  Future<void> _loadSound() async {
-    try {
-      final saved = (await SharedPreferences.getInstance()).getBool('nu-learning-sounds') ?? true;
-      if (mounted) setState(() => _sounds = saved);
-    } catch (_) {}
-  }
-
-  Future<void> _toggleSound() async {
-    final active = !_sounds;
-    setState(() => _sounds = active);
-    await (await SharedPreferences.getInstance()).setBool('nu-learning-sounds', active);
-  }
-
-  Future<void> _say(String text) async {
-    try {
-      final ready = await _studyAudio.invokeMethod<bool>('speak', text);
-      if (ready != true && mounted) nuMessage(context, 'Install an offline English voice in Android Text-to-speech settings.');
-    } catch (_) {
-      if (mounted) nuMessage(context, 'Voice playback is unavailable on this device.');
-    }
-  }
-
-  Future<void> _stopSpeech() async {
-    if (!_supportsAudio) return;
-    try { await _studyAudio.invokeMethod<void>('stop'); } catch (_) {}
-  }
-
-  Future<void> _finish({String? answer}) async {
-    if (_busy || _result?['completed'] == true) return;
-    if (_selected != answer) _key = null;
-    setState(() { _busy = true; _selected = answer; _key ??= _requestId(); });
-    try {
-      final response = await widget.api.postJson('/study-hub/complete?module=${widget.id}',
-          {'request_id': _key, if (answer != null) 'answer': answer});
-      if (!mounted) return;
-      final result = _payload(response);
-      setState(() { _result = result; _key = null; });
-      if (_supportsAudio && _sounds) {
-        await _studyAudio.invokeMethod<void>('cue', result['correct'] != false);
-      }
-      if (result['completed'] == true && Appearance.instance.hapticFeedback) {
-        unawaited(HapticFeedback.lightImpact());
-      }
-    } catch (error) {
-      if (mounted) nuMessage(context, error);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    unawaited(_stopSpeech());
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => NuPage(
-    title: 'Learning activity',
-    actions: [
-      if (_supportsAudio) IconButton(tooltip: _sounds ? 'Mute learning sounds' : 'Enable learning sounds',
-        onPressed: _toggleSound, icon: Icon(_sounds ? Icons.volume_up_outlined : Icons.volume_off_outlined)),
-    ],
-    child: FutureBuilder<Map<String, dynamic>>(
-      future: _module,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, () => setState(() => _module = _load())));
-        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-        final module = snapshot.data!;
-        final quiz = module['type'] == 'quiz';
-        final lesson = module['lesson'] as Map? ?? {};
-        final copy = '${lesson['explanation'] ?? lesson['summary'] ?? lesson['text'] ?? ''}'.trim();
-        final done = _result?['completed'] == true || module['completed'] == true;
-        final title = '${module['title'] ?? 'Learning activity'}';
-        final narration = quiz ? '${module['question'] ?? ''}' : '$title. $copy';
-        final highlights = lesson['key_points'] as List? ?? [];
-        return ListView(padding: const EdgeInsets.fromLTRB(16, 10, 16, 26), children: [
-          GlassHero(title: title, subtitle: quiz ? 'Knowledge check' : 'Course lesson',
-            icon: quiz ? Icons.psychology_outlined : Icons.auto_stories_outlined, compact: true),
-          if (_supportsAudio && narration.trim().isNotEmpty)
-            Wrap(children: [
-              TextButton.icon(onPressed: () => _say(narration), icon: const Icon(Icons.play_arrow_rounded), label: const Text('Listen')),
-              TextButton.icon(onPressed: _stopSpeech, icon: const Icon(Icons.stop), label: const Text('Stop voice')),
-            ]),
-          if (quiz) ...[
-            NuTitle('${module['question'] ?? 'Question unavailable'}'),
-            for (final option in (module['options'] as List? ?? []).whereType<String>())
-              Padding(padding: const EdgeInsets.only(bottom: 7), child: OutlinedButton(
-                onPressed: _busy || _result?['completed'] == true ? null : () => _finish(answer: option),
-                child: Align(alignment: AlignmentDirectional.centerStart, child: Text(option)),
-              )),
-          ] else ...[
-            if (copy.isNotEmpty) NuPanel(child: Text(copy, style: const TextStyle(height: 1.55))),
-            if (highlights.isNotEmpty)
-              NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const NuTitle('Key points'),
-                for (final point in highlights.whereType<String>()) Text('• $point'),
-              ])),
-            for (final section in const {
-              'why_it_matters': 'Why it matters', 'example': 'Example', 'exam_tip': 'Exam focus',
-              'takeaway': 'Key takeaway', 'quick_recall': 'Pause and recall',
-            }.entries)
-              if (lesson[section.key] case final String value when value.trim().isNotEmpty)
-                NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [NuTitle(section.value), Text(value)])),
-            if (!done && copy.isNotEmpty)
-              FilledButton(onPressed: _busy ? null : _finish, child: const Text('Complete lesson')),
-          ],
-          if (_busy) const LinearProgressIndicator(minHeight: 2),
-          if (_result != null)
-            GlassRow(
-              icon: _result!['correct'] == false ? Icons.replay_rounded : Icons.verified_outlined,
-              title: _result!['correct'] == false ? 'Try another answer' :
-                _result!['points_awarded'] == 15 ? 'Activity completed · +15 XP' : 'Activity completed',
-              subtitle: '${_result!['explanation'] ?? ''}'.trim().isNotEmpty
-                  ? '${_result!['explanation']}' : 'Progress synced with your Study Hub account.',
-            ),
-          if (done)
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to learning path')),
-        ]);
-      },
-    ),
-  );
-}
-
-class _StudyHubAnalytics extends StatefulWidget {
-  const _StudyHubAnalytics({required this.api});
-  final ApiClient api;
-  @override
-  State<_StudyHubAnalytics> createState() => _StudyHubAnalyticsState();
-}
-
-class _StudyHubAnalyticsState extends State<_StudyHubAnalytics> {
-  late Future<Map<String, dynamic>> _analytics = _load();
-  Future<Map<String, dynamic>> _load() => widget.api.getJson('/study-hub/analytics');
-
-  @override
-  Widget build(BuildContext context) => NuPage(
-    title: 'Study Hub analytics',
-    child: FutureBuilder<Map<String, dynamic>>(
-      future: _analytics,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, () => setState(() => _analytics = _load())));
-        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-        final data = snapshot.data!['analytics'] as Map? ?? {};
-        final rows = records(data['performance_by_course']);
-        return ListView(padding: const EdgeInsets.all(16), children: [
-          const NuTitle('Progress by course'),
-          if (rows.isEmpty) const NuPanel(child: Text('Complete a lesson or knowledge check to see your progress here.')),
-          for (final item in rows) GlassRow(
-            icon: Icons.insights_outlined, title: '${item['course_code']}',
-            subtitle: '${item['modules_completed']} activities · ${item['quizzes_completed']} knowledge checks',
-          ),
-        ]);
       },
     ),
   );

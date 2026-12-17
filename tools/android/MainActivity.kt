@@ -52,9 +52,14 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(messenger, "nounupdate/study_audio").setMethodCallHandler { call, result ->
+        val studyChannel = MethodChannel(messenger, "nounupdate/study_audio")
+        studyAudio.onReaderEvent = { id, state -> studyChannel.invokeMethod("readerState", mapOf("id" to id, "state" to state)) }
+        studyChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "speak" -> studyAudio.speak(call.arguments as? String ?: "", result)
+                "readSegment" -> studyAudio.readSegment(call.argument<String>("text").orEmpty(),
+                    call.argument<String>("id").orEmpty(), call.argument<Double>("rate") ?: 1.0,
+                    call.argument<Boolean>("nigeriaOnly") ?: false, result)
                 "cue" -> { studyAudio.cue(call.arguments == true); result.success(null) }
                 "stop" -> { studyAudio.stop(); result.success(null) }
                 else -> result.notImplemented()

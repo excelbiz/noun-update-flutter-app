@@ -1,0 +1,151 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:noun_update_student_app/core/api_client.dart';
+import 'package:noun_update_student_app/core/green_glass.dart';
+import 'package:noun_update_student_app/screens/study_progress.dart';
+import 'package:noun_update_student_app/screens/study_sprint.dart';
+import 'package:noun_update_student_app/screens/synced_study_hub.dart';
+import 'package:noun_update_student_app/widgets/study_sprint_reader.dart';
+
+http.Response _success(Map<String,dynamic> payload)=>http.Response(jsonEncode({'data':payload}),200,
+  headers:{'content-type':'application/json'});
+
+class _Session extends SessionStore {
+  @override Future<String?> readAccessToken()async=>'fixture-session';
+  @override Future<String?> readCoachScope()async=>null;
+}
+
+const _courses=[
+  {'course_code':'GST111','title':'Communication in English','total':12,'completed':5},
+  {'course_code':'GST112','title':'Nigerian Peoples and Culture','total':18,'completed':3},
+];
+
+Widget _app(Widget child)=>MaterialApp(theme:buildGreenGlass(),builder:(context,home)=>MediaQuery(
+  data:MediaQuery.of(context).copyWith(disableAnimations:true),child:home!,
+),home:child);
+
+Future<void> _tap(WidgetTester tester,String text)async{
+  final finder=find.text(text);
+  await tester.ensureVisible(finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void _phone(WidgetTester tester){
+  tester.view.physicalSize=const Size(420,880);
+  tester.view.devicePixelRatio=1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void main(){
+  test('read-aloud preserves passage text and bounds each device request',(){
+    final long='GST111 gives this example. ${List.filled(100,'A short idea.').join(' ')}';
+    final passages=studyPassages(long);
+    expect(passages.length,greaterThan(1));
+    expect(passages.every((piece)=>piece.length<=425),true);
+    expect(passages.join(' '),long);
+  });
+
+  testWidgets('an existing course works as a native sprint without a published coach revision',(tester)async{
+    _phone(tester);
+    final answers=<Map<String,dynamic>>[];
+    final api=ApiClient(sessionStore:_Session(),client:MockClient((request)async{
+      switch(request.url.queryParameters['mobile_action']){
+        case 'status':return _success({'linked':true,'active':true,'expires_at':'2030-01-01'});
+        case 'courses':return _success({
+          'items':_courses,'next':{'module':21,'course':'GST111','title':'Find the main idea','type':'quiz'},
+        });
+        case 'module':return _success({'id':21,'title':'Find the main idea','type':'quiz','completed':false,
+          'question':'Which choice states one idea?', 'options':['A clear main point','Several unrelated points']});
+        case 'complete':
+          final sent=Map<String,dynamic>.from(jsonDecode(request.body) as Map);
+          answers.add(sent);
+          final right=sent['answer']=='A clear main point';
+          return _success({'correct':right,'completed':right,'points_awarded':right?15:0,
+            'correct_answer':'A clear main point',
+            'explanation':right?'One main idea gives the paragraph focus.':'The unrelated points make the topic unclear.'});
+      }
+      return http.Response('{}',404);
+    }));
+    final capture=GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(key:capture,child:_app(SyncedStudyHub(api:api,signedIn:true,
+      courses:const [],onSignIn:()async=>true,onFreeTools:(){},onCourses:(){}))));
+    await tester.pumpAndSettle();
+    expect(find.text('Study with Timi'),findsOneWidget);
+    expect(find.text('Continue studying'),findsOneWidget);
+    await tester.runAsync(()async{
+      final boundary=capture.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final image=await boundary.toImage(pixelRatio:1.5);
+      final png=await image.toByteData(format:ui.ImageByteFormat.png);
+      final file=File('screenshots/study-sprints-home.png');
+      await file.parent.create(recursive:true);
+      await file.writeAsBytes(png!.buffer.asUint8List());
+      image.dispose();
+    });
+    await _tap(tester,'Continue studying');
+    expect(find.text('Which choice states one idea?'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('talk-to-timi')));
+    await tester.pumpAndSettle();
+    await _tap(tester,'How should I approach this question?');
+    expect(find.textContaining('Read the question once'),findsOneWidget);
+    await _tap(tester,'Back to studying');
+    await _tap(tester,'Several unrelated points');
+    await _tap(tester,'Check answer');
+    expect(find.text('The unrelated points make the topic unclear.'),findsOneWidget);
+    await _tap(tester,'Try again');
+    await _tap(tester,'A clear main point');
+    await _tap(tester,'Check answer');
+    expect(find.text('Knowledge check complete'),findsOneWidget);
+    expect(find.text('+15 XP'),findsOneWidget);
+    expect(answers.length,2);
+    expect(answers.first['request_id'],isNot(answers.last['request_id']));
+  });
+
+  testWidgets('the offline warm-up provides a complete free practice round with no XP claim',(tester)async{
+    _phone(tester);
+    await tester.pumpWidget(_app(const StudySprintScreen.warmUp()));
+    await tester.pumpAndSettle();
+    await _tap(tester,'Read a short section, close it, then explain one idea.');
+    await _tap(tester,'Check answer');
+    expect(find.text('You started. That counts.'),findsOneWidget);
+    expect(find.textContaining('XP'),findsNothing);
+  });
+
+  testWidgets('Study progress combines real data and opens named course journeys',(tester)async{
+    _phone(tester);
+    String? opened;
+    final api=ApiClient(sessionStore:_Session(),client:MockClient((request)async{
+      expect(request.url.queryParameters['mobile_action'],'progress-report');
+      return _success({'courses':[{..._courses.first,'quizzes_completed':2,'answered':4,'correct':3}],
+        'today':'2026-12-17','weekly_activity':{'2026-12-17':2},'recent':[],
+        'total_xp':75,'streak':2});
+    }));
+    await tester.pumpWidget(_app(StudyProgressScreen(api:api,courses:_courses,onCourse:(code)=>opened=code,onReview:(){})));
+    await tester.pumpAndSettle();
+    expect(find.text('75%'),findsOneWidget);
+    expect(find.text('2 knowledge checks passed'),findsNothing);
+    await _tap(tester,'Communication in English');
+    expect(find.text('2 knowledge checks passed'),findsOneWidget);
+    await _tap(tester,'Open learning path');
+    expect(opened,'GST111');
+  });
+
+  testWidgets('course progress remains readable on a server with an older router',(tester)async{
+    _phone(tester);
+    final api=ApiClient(sessionStore:_Session(),client:MockClient((_)async=>http.Response('{}',405)));
+    await tester.pumpWidget(_app(StudyProgressScreen(api:api,courses:_courses,onCourse:(_){},onReview:(){})));
+    await tester.pumpAndSettle();
+    expect(find.text('Showing your course progress'),findsOneWidget);
+    expect(find.text('Communication in English'),findsOneWidget);
+    expect(find.text('GST111 · 5 of 12 activities completed'),findsOneWidget);
+    expect(find.text('Recorded quiz accuracy'),findsNothing);
+  });
+}

@@ -146,12 +146,13 @@ final class NuStudyHubMobile
             COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed FROM learning_modules lm
             LEFT JOIN extracted_texts et ON et.course_code=lm.course_code
             LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=lm.id
+            WHERE lm.module_type IN ('lesson','quiz')
             GROUP BY lm.course_code HAVING completed>0 ORDER BY lm.course_code LIMIT 80',
             [$id])->fetchAll(PDO::FETCH_ASSOC);
         if (!study_v29_table_exists($this->hub,'study_hub_semester_courses')) return $learned;
         $registered=$this->run("SELECT c.course_code,MAX(et.title) title,COUNT(DISTINCT m.id) total,
             COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed FROM study_hub_semester_courses c
-            LEFT JOIN learning_modules m ON m.course_code=c.course_code
+            LEFT JOIN learning_modules m ON m.course_code=c.course_code AND m.module_type IN ('lesson','quiz')
             LEFT JOIN extracted_texts et ON et.course_code=c.course_code
             LEFT JOIN user_progress p ON p.user_id=c.user_id AND p.module_id=m.id
             WHERE c.user_id=? AND c.semester_key=? AND c.active=1
@@ -167,27 +168,68 @@ final class NuStudyHubMobile
         usort($courses, static fn(array $a, array $b): int => strcmp((string)$b['last_completed'], (string)$a['last_completed']));
         $codes=array_column($courses, 'course_code');
         $placeholders=implode(',', array_fill(0, count($codes), '?'));
-        $row=$this->run("SELECT m.id AS module,m.course_code AS course,m.module_title AS title
+        $candidates=$this->run("SELECT m.id AS module,m.course_code AS course,m.module_title AS title,m.module_type AS type,
+            CASE WHEN m.module_type='quiz' THEN m.content END AS quiz_content
             FROM learning_modules m LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=m.id
             WHERE m.course_code IN ({$placeholders}) AND m.module_type IN ('lesson','quiz') AND p.module_id IS NULL
-            ORDER BY FIELD(m.course_code,{$placeholders}),m.id LIMIT 1", [$id,...$codes,...$codes])->fetch(PDO::FETCH_ASSOC);
-        if (!$row) return null;
-        $row['module']=(int)$row['module'];
-        $revision=(new NuStudyCoach($this->hub))->path($row['course'])[$row['module']]??null;
-        if ($revision) $row['coach_revision']=(int)$revision;
-        return $row;
+            ORDER BY FIELD(m.course_code,{$placeholders}),m.id LIMIT 400", [$id,...$codes,...$codes]);
+        while ($row=$candidates->fetch(PDO::FETCH_ASSOC)) {
+            if ($row['type']==='quiz' && self::question($row['quiz_content'])===null) continue;
+            unset($row['quiz_content']);
+            $row['module']=(int)$row['module'];
+            $revision=(new NuStudyCoach($this->hub))->path($row['course'])[$row['module']]??null;
+            if ($revision) $row['coach_revision']=(int)$revision;
+            return $row;
+        }
+        return null;
+    }
+
+    public function progress(int $id): array
+    {
+        $courses=$this->courses($id);
+        $quizzes=$this->run("SELECT m.course_code,COUNT(DISTINCT p.module_id) AS quizzes_completed
+            FROM user_progress p JOIN learning_modules m ON m.id=p.module_id
+            WHERE p.user_id=? AND m.module_type='quiz' GROUP BY m.course_code",[$id])->fetchAll(PDO::FETCH_KEY_PAIR);
+        $attempts=[];
+        if (study_v29_table_exists($this->hub,'study_hub_page_quiz_attempts')) {
+            foreach ($this->run('SELECT course_code,COUNT(*) AS answered,SUM(is_correct=1) AS correct
+                FROM study_hub_page_quiz_attempts WHERE user_id=? GROUP BY course_code',[$id])->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $attempts[$row['course_code']]=['answered'=>(int)$row['answered'],'correct'=>(int)$row['correct']];
+            }
+        }
+        foreach ($courses as &$course) {
+            $code=$course['course_code'];
+            $course['quizzes_completed']=(int)($quizzes[$code]??0);
+            $course+=($attempts[$code]??['answered'=>0,'correct'=>0]);
+        }
+        unset($course);
+        $week=$this->run('SELECT DATE(completed_at) AS day,COUNT(DISTINCT module_id) AS activities
+            FROM user_progress WHERE user_id=? AND completed_at>=CURDATE()-INTERVAL 6 DAY
+            GROUP BY DATE(completed_at) ORDER BY day',[$id])->fetchAll(PDO::FETCH_KEY_PAIR);
+        $recent=$this->run("SELECT m.id AS module,m.course_code AS course,m.module_title AS title,m.module_type AS type,
+            MAX(p.completed_at) AS completed_at FROM user_progress p JOIN learning_modules m ON m.id=p.module_id
+            WHERE p.user_id=? AND m.module_type IN ('lesson','quiz') GROUP BY m.id,m.course_code,m.module_title,m.module_type
+            ORDER BY completed_at DESC,m.id DESC LIMIT 5",[$id])->fetchAll(PDO::FETCH_ASSOC);
+        $game=study_game_state($this->hub,$id);
+        return ['courses'=>$courses,'weekly_activity'=>(object)array_map('intval',$week),'recent'=>$recent,
+            'today'=>$this->run('SELECT CURDATE()')->fetchColumn(),
+            'streak'=>(int)$this->run('SELECT current_streak FROM user_streaks WHERE user_id=?',[$id])->fetchColumn(),
+            'total_xp'=>(int)($game['total_xp']??0)];
     }
 
     public function path(int $id,mixed $course): array
     {
         $code=self::course($course);
-        $items=$this->run('SELECT m.id,m.module_title title,m.module_type type,
+        $items=$this->run("SELECT m.id,m.module_title title,m.module_type type,
+            CASE WHEN m.module_type='quiz' THEN m.content END AS quiz_content,
             EXISTS(SELECT 1 FROM user_progress p WHERE p.user_id=? AND p.module_id=m.id) AS complete
-            FROM learning_modules m WHERE m.course_code=?
-            ORDER BY m.id LIMIT 400',[$id,$code])->fetchAll(PDO::FETCH_ASSOC);
+            FROM learning_modules m WHERE m.course_code=? AND m.module_type IN ('lesson','quiz')
+            ORDER BY m.id LIMIT 400",[$id,$code])->fetchAll(PDO::FETCH_ASSOC);
         $coached=(new NuStudyCoach($this->hub))->path($code);
         foreach ($items as &$item) {
             if (isset($coached[$item['id']])) $item['coach_revision']=(int)$coached[$item['id']];
+            if ($item['type']==='quiz' && self::question($item['quiz_content'])===null) $item['needs_review']=true;
+            unset($item['quiz_content']);
         }
         unset($item);
         $streak=(int)$this->run('SELECT current_streak FROM user_streaks WHERE user_id=?',[$id])->fetchColumn();
@@ -201,12 +243,67 @@ final class NuStudyHubMobile
         if (!$row || !in_array($row['module_type'],['lesson','quiz'],true)) {
             throw new NuFailure(404,'HUB_MODULE','This learning activity is unavailable.');
         }
-        $previous=$this->run("SELECT id FROM learning_modules WHERE course_code=? AND id<?
-            AND module_type IN ('lesson','quiz') ORDER BY id DESC LIMIT 1",[$row['course_code'],$module])->fetchColumn();
-        if ($previous && !$this->completed($user,(int)$previous) && !$this->completed($user,$module)) {
-            throw new NuFailure(403,'HUB_PATH_LOCKED','Complete the previous activity first.');
+        if (!$this->completed($user,$module)) {
+            $earlier=$this->run("SELECT id,module_type,CASE WHEN module_type='quiz' THEN content END AS quiz_content
+                FROM learning_modules WHERE course_code=? AND id<? AND module_type IN ('lesson','quiz')
+                ORDER BY id DESC",[$row['course_code'],$module]);
+            while ($previous=$earlier->fetch(PDO::FETCH_ASSOC)) {
+                if ($previous['module_type']==='quiz' && self::question($previous['quiz_content'])===null) continue;
+                if (!$this->completed($user,(int)$previous['id'])) {
+                    throw new NuFailure(403,'HUB_PATH_LOCKED','Complete the previous activity first.');
+                }
+                break;
+            }
         }
         return $row;
+    }
+
+    private static function quizText(string $text): string
+    {
+        return mb_strtolower(trim((string)preg_replace('/\s+/u',' ',html_entity_decode($text,ENT_QUOTES|ENT_HTML5,'UTF-8'))),'UTF-8');
+    }
+
+    private static function question(?string $source): ?array
+    {
+        $data=json_decode($source??'',true);
+        if (!is_array($data)) return null;
+        $question=is_array($data['questions']??null)?(array_values($data['questions'])[0]??null):$data;
+        if (!is_array($question) || !is_array($question['options']??null)) return null;
+        $prompt=$question['question']??$question['question_text']??null;
+        if (!is_string($prompt)||trim($prompt)==='') return null;
+        $normalized=[];
+        $options=[];
+        $labels=[];
+        $positions=[];
+        $index=0;
+        foreach (array_slice($question['options'],0,8,true) as $label=>$option) {
+            $position=$index++;
+            if (is_array($option)) $option=$option['text']??$option['label']??null;
+            if (!is_string($option)||($key=self::quizText($option))===''||isset($normalized[$key])) continue;
+            $option=trim($option);
+            $normalized[$key]=$option;
+            if (is_string($label)&&preg_match('/\A[A-H]\z/iD',$label)) $labels[strtoupper($label)]=$option;
+            $positions[$position]=$option;
+            $options[]=$option;
+        }
+        if (count($options)<2) return null;
+        $indexed=$question['correct_index']??$question['answer_index']??null;
+        $value=$question['answer']??$question['correct_answer']??null;
+        $answer=null;
+        if (is_int($indexed)||(is_string($indexed)&&ctype_digit($indexed))) {
+            $answer=$positions[(int)$indexed]??null;
+        } elseif (is_string($value)) {
+            $answer=$normalized[self::quizText($value)]??null;
+            if ($answer===null && preg_match('/\A(?:option\s+)?([A-H])\s*[.):\-]?\s*\z/iD',trim($value),$match)) {
+                $label=strtoupper($match[1]);
+                $answer=$labels[$label]??$positions[ord($label)-65]??null;
+            }
+        } elseif (is_int($value)) {
+            $answer=$normalized[self::quizText((string)$value)]??$positions[$value]??null;
+        }
+        if ($answer===null) return null;
+        return ['question'=>trim($prompt),'options'=>$options,'answer'=>$answer,
+            'explanation'=>is_string($question['explanation']??null)?trim($question['explanation']):''];
     }
 
     private function completed(int $user,int $module): bool
@@ -218,10 +315,10 @@ final class NuStudyHubMobile
     {
         $row=$this->accessibleModule($id,$module);
         $data=json_decode((string)$row['content'],true);
-        $common=['id'=>$module,'title'=>$row['module_title'],'type'=>$row['module_type'],'completed'=>$this->completed($id,$module)];
+        $common=['id'=>$module,'course'=>$row['course_code'],'title'=>$row['module_title'],'type'=>$row['module_type'],'completed'=>$this->completed($id,$module)];
         if ($row['module_type']==='quiz') {
-            $question=$data['questions'][0]??[];
-            return $common+['question'=>$question['question']??'','options'=>array_slice($question['options']??[],0,8)];
+            $question=self::question($row['content']);
+            return $common+['question'=>$question['question']??'','options'=>$question['options']??[],'needs_review'=>$question===null];
         }
         $keys=array_flip(['explanation','summary','text','why_it_matters','key_points','example','exam_tip','takeaway','quick_recall']);
         return $common+['lesson'=>is_array($data)?array_intersect_key($data,$keys):['explanation'=>$row['content']]];
@@ -270,18 +367,21 @@ final class NuStudyHubMobile
                 $result+=['correct'=>$correct,'explanation'=>$coached['explanation'],
                     'coach_revision'=>$coached['revision'],'coach_answer_index'=>$coached['answer_index']];
             } elseif ($quiz) {
-                $question=json_decode((string)$row['content'],true)['questions'][0]??[];
+                $question=self::question($row['content']);
+                if ($question===null) throw new NuFailure(409,'HUB_QUIZ_REVIEW','This question needs review. Continue with the next available activity.');
                 $response=$body['answer']??null;
-                $answer=$question['answer']??null;
-                $options=array_slice($question['options']??[],0,8);
-                if (!is_string($response)||strlen($response)>1200||!in_array($response,$options,true)||!is_string($answer)||$answer==='') {
+                $answer=$question['answer'];
+                $options=$question['options'];
+                if (!is_string($response)||strlen($response)>6500||!in_array($response,$options,true)) {
                     throw new NuFailure(422,'HUB_ANSWER','Choose an available answer.');
                 }
-                $correct=mb_strtolower(trim($response))===mb_strtolower(trim($answer));
-                $column=$correct?'correct_answers':'wrong_answers';
-                $this->run("UPDATE study_hub_game_state SET {$column}={$column}+1 WHERE user_id=?",[$id]);
-                $this->saveQuizEvidence($id,$row,$question,$options,$response,$correct);
-                $result+=['correct'=>$correct,'explanation'=>$question['explanation']??''];
+                $correct=$response===$answer;
+                if (!$saved) {
+                    $column=$correct?'correct_answers':'wrong_answers';
+                    $this->run("UPDATE study_hub_game_state SET {$column}={$column}+1 WHERE user_id=?",[$id]);
+                    $this->saveQuizEvidence($id,$row,$question,$options,$response,$correct);
+                }
+                $result+=['correct'=>$correct,'explanation'=>$question['explanation'],'correct_answer'=>$answer];
             }
             if ($correct && !$saved) {
                 $this->run("INSERT INTO user_progress(user_id,module_id,status,completed_at) VALUES(?,?,'completed',NOW())",[$id,$module]);
@@ -427,7 +527,7 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             'mistake-rate'=>['POST','rateLegacyMistake','handle_rate_legacy_mistake'],
         ];
         $directActions=['status'=>'GET','connect'=>'POST','courses'=>'GET','path'=>'GET','module'=>'GET','complete'=>'POST','subscribe'=>'POST',
-            'coach-lesson'=>'GET','coach-audio'=>'GET','coach-answer'=>'POST','coach-event'=>'POST'];
+            'coach-lesson'=>'GET','coach-audio'=>'GET','coach-answer'=>'POST','coach-event'=>'POST','progress-report'=>'GET'];
         if (!is_string($operation) || $method!==($directActions[$operation]??$websiteActions[$operation][0]??null)) {
             throw new NuFailure(405,'HUB_ACTION','This action is unavailable in Study Hub.');
         }
@@ -530,6 +630,7 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             $courses=$hub->courses($id);
             json_response(['data'=>['items'=>$courses,'next'=>$hub->nextActivity($id,$courses)]]);
         }
+        if ($operation==='progress-report') json_response(['data'=>$hub->progress($id)]);
         $module=filter_var($_GET['module']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if (in_array($operation,['module','complete'],true) && !$module) {
             throw new NuFailure(422,'HUB_MODULE','Select a learning activity.');
