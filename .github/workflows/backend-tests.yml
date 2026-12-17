@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [codex/mobile-api-central-wallet, codex/green-glass-lite, codex/scholar-academic-foundation]
+    branches: [codex/mobile-api-central-wallet, codex/green-glass-lite, codex/scholar-academic-foundation, codex/animated-study-coach]
 permissions:
   contents: read
 jobs:

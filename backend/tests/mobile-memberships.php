@@ -117,3 +117,160 @@ check((int)$hub->query("SELECT COUNT(*) FROM user_progress WHERE user_id=7")->fe
     'Website progress stores one completion per activity');
 check((int)$hub->query('SELECT current_streak FROM user_streaks WHERE user_id=7')->fetchColumn()===3,
     'Mobile completion continues the existing website streak');
+
+require_once dirname(__DIR__).'/public_html/nu-mobile/study-hub/coach-editor.php';
+$hub->exec(file_get_contents(dirname(__DIR__).'/sql/study-hub-coach-0.10.28.sql'));
+$hub->exec(file_get_contents(dirname(__DIR__).'/sql/study-hub-coach-0.10.28.sql'));
+$hub->exec('ALTER TABLE study_hub_game_state ADD COLUMN hearts INT NOT NULL DEFAULT 5,ADD COLUMN heart_date DATE NULL');
+$hub->exec("INSERT INTO study_hub_users VALUES(8,'Web paid','existing@example.test','fixture','',100);
+    INSERT INTO study_hub_subscriptions VALUES(8,'website-payment-only',DATE_ADD(NOW(),INTERVAL 25 DAY));
+    INSERT INTO study_hub_mobile_links(central_account_id,study_user_id,linked_email) VALUES(2,8,'existing@example.test')");
+$webPaid = new NuStudyHubMobile($hub,2,'existing@example.test');
+check($webPaid->status(null)['active'],'App recognises a website-paid membership without a wallet transaction');
+check($webPaid->subscribe(new NuStudyWallet($wallet,2,12),8,200000,str_repeat('b',32))['active'],
+    'Website-paid member reaches existing access before any wallet debit');
+check((int)$wallet->query("SELECT COUNT(*) FROM nu_cwallet_orders WHERE wallet_user_id=12")->fetchColumn()===0,
+    'Activating existing website access creates no new order');
+$coach = new NuStudyCoach($hub);
+check($coach->sample()===null,'The additive migration ships with coaching disabled and no sample');
+$storage = sys_get_temp_dir().'/nu-coach-fixture-'.bin2hex(random_bytes(8));
+mkdir($storage,0700);
+register_shutdown_function(static function () use ($storage): void {
+    foreach (glob($storage.'/*') ?: [] as $path) unlink($path);
+    rmdir($storage);
+});
+putenv('NU_STUDY_COACH_AUDIO_DIR='.$storage);
+putenv('NU_STUDY_COACH_VOICE_PROFILE=fixture-ng');
+check(NuStudyCoachEditor::azure()===null,'Paid generation requires an explicitly reviewed voice and region');
+$editor = new NuStudyCoachEditor($hub);
+$data = ['source'=>'Test fixture only','introduction'=>'Read the fixture introduction.','explanation'=>'Fixture concept.',
+    'script'=>'Fixture English narration.','transcript'=>'Fixture English narration.','question'=>'Which fixture follows the rule?',
+    'options'=>['The first fixture','The second fixture'],'feedback'=>['The first follows the stated rule.','The second omits the condition. Check the condition first.'],
+    'correct_index'=>0,'recap'=>'Apply the rule to the next fixture.'];
+// MPEG-2 Layer III frame structure only. This clip is a test fixture, never a published course asset.
+$mono48frame = "\xff\xf3\x64\xc0".str_repeat("\0", 140);
+$mono32frame = "\xff\xf3\x44\xc0".str_repeat("\0", 92);
+NuStudyCoachEditor::validateMp3(str_repeat($mono32frame, 12));
+NuStudyCoachEditor::validateMp3(str_repeat($mono48frame, 12));
+check(true,'The server accepts bounded 32 and 48 kbps mono MPEG Layer III frames');
+try {
+    NuStudyCoachEditor::validateMp3(str_repeat(substr_replace($mono48frame,"\x00",3,1),12));
+    throw new RuntimeException('Stereo was accepted.');
+} catch (InvalidArgumentException) { check(true,'Stereo is rejected in the upload path'); }
+try {
+    NuStudyCoachEditor::validateMp3(str_repeat($mono48frame,12)."\x00");
+    throw new RuntimeException('Trailing invalid bytes were accepted.');
+} catch (InvalidArgumentException) { check(true,'Malformed audio is rejected'); }
+try {
+    NuStudyCoachEditor::draftContent($data+[]);
+    NuStudyCoachEditor::draftContent(array_replace($data,['feedback'=>['A reason']]));
+    throw new RuntimeException('Missing per-choice feedback was accepted.');
+} catch (InvalidArgumentException) { check(true,'Each answer needs reviewed feedback before the draft can be saved'); }
+
+for ($i=10;$i<20;$i++) {
+    $hub->prepare("INSERT INTO learning_modules VALUES(?,'GST111',?,'lesson','{}')")->execute([$i,'Test-only lesson '.$i]);
+    $revisions[$i]=$editor->saveDraft($i,$data,1);
+    $editor->approve($revisions[$i],1,$i===10 || $i===11?'recording':'transcript',str_repeat($mono48frame,12));
+}
+check((int)$hub->query('SELECT COUNT(*) FROM study_hub_coach_clips')->fetchColumn()===1,
+    'The same reviewed script and voice reuse one stored recording');
+$editor->configure('GST111',10,true,0);
+$coach = new NuStudyCoach($hub);
+check($coach->sample()['module']===10 && count($coach->path('GST111'))===10 && $coach->path('GST101')===[],
+    'Only the one approved pilot course is coached and it has one sample');
+check($webPaid->path(8,'GST111')['modules'][0]['coach_revision']===$revisions[10],
+    'Existing course path exposes the reviewed revision against the real learning module ID');
+$member = get_premium_status($hub,8);
+$sample = $coach->access($webPaid,null,[],10,true);
+$sampleLesson = $coach->lesson($sample,[],true,null);
+check($sampleLesson['audio']['bytes']===1728 && isset($sampleLesson['transcript']) && !isset($sampleLesson['correct_index'],$sampleLesson['feedback']),
+    'The free sample includes the reviewed transcript and recording reference with answer keys protected');
+try {
+    $coach->access($webPaid,null,[],11,true);
+    throw new RuntimeException('An ordinary lesson was exposed for free.');
+} catch (NuFailure $e) { check($e->reason==='COACH_UNAVAILABLE','The sample flag cannot open a different paid lesson'); }
+try {
+    $coach->access($webPaid,8,['is_premium'=>false],10,false);
+    throw new RuntimeException('An expired membership opened a paid lesson.');
+} catch (NuFailure $e) { check($e->reason==='HUB_MEMBERSHIP','Expired members retain access to the free sample only'); }
+check(NuStudyCoach::offlineSeconds(['is_premium'=>true,'expires_at'=>date('c',time()+60)],false) <= 60 &&
+    NuStudyCoach::offlineSeconds($member,false)===86400, 'Offline access ends at the earlier of membership expiry and 24 hours');
+$question = $coach->access($webPaid,8,$member,10,false);
+$wrong = $coach->grade($question,$revisions[10],1);
+check($wrong['correct']===false && $wrong['explanation']===$data['feedback'][1],'Wrong choice returns the reviewed explanation for that choice');
+$wrongKey=['request_id'=>str_repeat('1',32)];
+$webPaid->complete(8,10,$wrongKey,$wrong);
+$webPaid->complete(8,10,$wrongKey,$wrong);
+check((int)$hub->query("SELECT COUNT(*) FROM study_hub_page_quiz_attempts WHERE user_id=8")->fetchColumn()===1,
+    'Interrupted answer retry stores one website quiz attempt');
+$right=$coach->grade($question,$revisions[10],0);
+$rightKey=['request_id'=>str_repeat('2',32)];
+check($webPaid->complete(8,10,$rightKey,$right)['points_awarded']===15,'A correct coached answer writes original progress and XP');
+$webPaid->complete(8,10,$rightKey,$right);
+$webPaid->complete(8,10,['request_id'=>str_repeat('3',32)],$right);
+check((int)$hub->query("SELECT points FROM leaderboard WHERE user_id=8")->fetchColumn()===15 &&
+    (int)$hub->query("SELECT COUNT(*) FROM user_progress WHERE user_id=8 AND module_id=10")->fetchColumn()===1,
+    'New and replayed request IDs cannot award points twice for the same website module');
+check($webPaid->path(8,'GST111')['modules'][0]['complete']==1,
+    'The site and app read the resulting completion from the same progress table');
+$hub->exec("INSERT INTO user_progress(user_id,module_id,status,completed_at) VALUES(8,11,'completed',NOW())");
+$existing = $coach->access($webPaid,8,$member,11,false);
+check($coach->lesson($existing,$member,false,8)['completed']===true,
+    'Progress previously written by the website is recognised by the app coach');
+$revisedData=array_replace($data,['script'=>'Second reviewed English fixture.','transcript'=>'Second reviewed English fixture.']);
+$edited = $editor->saveDraft(12,$revisedData,1);
+$editor->approve($edited,1,'transcript');
+check($coach->lesson($coach->access($webPaid,8,$member,12,false),$member,false,8)['audio']===null,
+    'A published lesson remains usable without audio');
+try {
+    $coach->grade($coach->published(12),$revisions[12],0);
+    throw new RuntimeException('A stale answer was accepted.');
+} catch (NuFailure $e) { check($e->reason==='COACH_REVISED','A queued answer for a replaced revision cannot overwrite new progress'); }
+$editor->rollback($revisions[12],1);
+check((int)$coach->published(12)['revision']===$revisions[12],'Rollback restores the prior reviewed revision');
+putenv('NU_STUDY_COACH_AZURE_VOICE=en-NG-EzinneNeural');
+putenv('NU_STUDY_COACH_AZURE_REGION=eastus');
+putenv('NU_STUDY_COACH_AZURE_MICROUSD_PER_MILLION=15000000');
+putenv('NU_STUDY_COACH_AZURE_APPROVED_PROFILE=en-NG:fixture-ng:en-NG-EzinneNeural:eastus:S0');
+putenv('NU_STUDY_COACH_AZURE_KEY=fixture-only-no-network');
+$queued = $editor->saveDraft(12,$revisedData,1);
+try {
+    $editor->approve($queued,1,'generate');
+    throw new RuntimeException('The zero cap allowed a job.');
+} catch (InvalidArgumentException $e) { check(str_contains($e->getMessage(),'cap'),'The generation cap blocks new reservations'); }
+check(is_file(NuStudyCoach::audioFile($sample['clip_key'])),'Exceeding the cap leaves existing recordings available');
+$editor->configure('GST111',10,true,1000000);
+$editor->approve($queued,1,'generate');
+$reused=$editor->saveDraft(13,$revisedData,1);
+$editor->approve($reused,1,'generate');
+check((int)$hub->query("SELECT COUNT(*) FROM study_hub_coach_clips WHERE source='azure'")->fetchColumn()===1,
+    'Approved revisions with unchanged narration share one synthesis reservation');
+$calls=0;
+$fake=static function (array $config,string $script) use (&$calls,$mono48frame): string {
+    $calls++;
+    return str_repeat($mono48frame,12);
+};
+check($editor->runOne(NuStudyCoachEditor::azure(),$fake)==='ready' && $editor->runOne(NuStudyCoachEditor::azure(),$fake)==='empty' && $calls===1,
+    'The approved generation job can call the provider only once');
+check((int)$coach->published(12)['revision']===$revisions[12],'Generated audio waits for admin review before replacing the live revision');
+$editor->rollback($queued,1);
+check((int)$coach->published(12)['revision']===$queued,'Admin can activate the reviewed recording');
+check((int)$hub->query('SELECT SUM(completions) FROM study_hub_coach_events')->fetchColumn()===1,
+    'Completion telemetry counts an actual progress change once');
+
+$interrupted = $editor->saveDraft(13,array_replace($data,['script'=>'New fixture to interrupt.']),1);
+$editor->approve($interrupted,1,'generate');
+$uncertain = static function () use (&$calls): string { $calls++; throw new RuntimeException('Fixture connection dropped'); };
+check($editor->runOne(NuStudyCoachEditor::azure(),$uncertain)==='uncertain' &&
+    $editor->runOne(NuStudyCoachEditor::azure(),$fake)==='empty' && $calls===2,
+    'An uncertain provider response keeps its cost reserved and is never sent again automatically');
+
+for ($repeat=0;$repeat<8;$repeat++) {
+    $replayLesson = $coach->lesson($coach->access($webPaid,null,[],10,true),[],true,null);
+    check(NuStudyCoach::audioFile($sample['clip_key'])!==null && $replayLesson['audio']!==null, 'Existing recording is ready for replay');
+}
+check($calls===2 && (int)$hub->query("SELECT COUNT(*) FROM study_hub_coach_clips WHERE source='azure'")->fetchColumn()===2,
+    'Opening and replaying the lesson cannot create jobs or incur generation spend');
+$editor->configure('GST111',10,false,0);
+check((new NuStudyCoach($hub))->sample()===null && $webPaid->status(null)['active'],
+    'Turning off coaching leaves existing website memberships active');

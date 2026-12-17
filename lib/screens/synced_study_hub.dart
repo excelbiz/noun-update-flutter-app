@@ -9,10 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
 import '../core/app_config.dart';
 import '../core/appearance.dart';
+import '../core/study_coach_store.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
 import 'study_review.dart';
+import 'study_coach_lesson.dart';
 
 const _studyAudio = MethodChannel('nounupdate/study_audio');
 bool get _supportsAudio => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -44,18 +46,41 @@ class SyncedStudyHub extends StatefulWidget {
 
 class _SyncedStudyHubState extends State<SyncedStudyHub> {
   late bool _signedIn = widget.signedIn;
+  late final _coach = StudyCoachStore.of(widget.api);
   late Future<Map<String, dynamic>> _account = _fetch();
   bool _busy = false;
   String? _purchaseKey;
 
   Future<Map<String, dynamic>> _fetch() async {
     if (!_signedIn) return {};
-    final account = _payload(await widget.api.getJson('/study-hub/status'));
-    if (account['active'] == true) {
-      final data = _payload(await widget.api.getJson('/study-hub/courses'));
-      return {...account, 'courses': data['items']};
+    final generation = widget.api.sessionGeneration;
+    try {
+      final account = _payload(await widget.api.getJson('/study-hub/status'));
+      if (generation != widget.api.sessionGeneration) return {};
+      if (account['active'] == true) {
+        final data = _payload(await widget.api.getJson('/study-hub/courses'));
+        if (generation != widget.api.sessionGeneration) return {};
+        account['courses'] = data['items'];
+        account['next'] = data['next'];
+      }
+      await _coach.rememberHome(account);
+      return generation == widget.api.sessionGeneration ? account : {};
+    } catch (error) {
+      if (generation == widget.api.sessionGeneration && StudyCoachStore.temporary(error)) {
+        final saved = await _coach.offlineHome();
+        if (saved != null && generation == widget.api.sessionGeneration) return saved;
+      }
+      rethrow;
     }
-    return account;
+  }
+
+  Future<void> _openActivity(Map row, {bool sample = false, bool coached = false}) async {
+    final module = int.tryParse('${row['module']}');
+    if (module == null || module < 1) return;
+    await pushNu(context, coached || row['coach_revision'] != null || sample
+      ? StudyCoachLessonScreen(store: _coach, target: CoachTarget(module, sample: sample))
+      : _StudyModule(api: widget.api, id: module));
+    if (mounted) await _refresh();
   }
 
   Future<void> _refresh() async {
@@ -132,6 +157,9 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
         final status = snapshot.data ?? {};
         final active = status['active'] == true;
         final linked = status['linked'] == true;
+        final offline = status['offline'] == true;
+        final sample = status['coach_sample'];
+        final next = status['next'];
         final expires = DateTime.tryParse('${status['expires_at'] ?? ''}');
         final courses = <String, Map<String, dynamic>>{
           for (final code in widget.courses.where((code) => RegExp(r'^[A-Z]{2,8}[0-9]{3,4}$').hasMatch(code))) code: {},
@@ -151,7 +179,23 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                 icon: Icons.route_outlined,
               ),
               if (!ready || _busy) const LinearProgressIndicator(minHeight: 2),
+              if (ready && !offline && active && next is Map)
+                GlassRow(icon: Icons.play_circle_outline, title: 'Continue studying',
+                  subtitle: '${next['course']} · ${next['title']}', highlight: true, onTap: () => _openActivity(next)),
+              if (ready && !offline && !active && sample is Map)
+                GlassRow(icon: Icons.record_voice_over_outlined, title: 'Try the free Study Coach lesson',
+                  subtitle: '${sample['course']} · ${sample['title']}', highlight: true,
+                  onTap: () => _openActivity(sample, sample: true)),
+              if (offline) ...[
+                const NuTitle('Continue studying', subtitle: 'Downloaded lessons are available while your offline access lasts.'),
+                for (final lesson in records(status['offline_lessons']))
+                  GlassRow(icon: Icons.offline_pin_outlined, title: '${lesson['title']}', subtitle: '${lesson['course']}',
+                    onTap: () => _openActivity(lesson, coached: true, sample: lesson['sample'] == true)),
+                if (records(status['offline_lessons']).isEmpty)
+                  const NuPanel(child: Text('Connect to open a coached lesson and keep it available offline.')),
+              ],
               if (snapshot.hasError) AsyncError(snapshot.error!, _refresh)
+              else if (offline) const SizedBox.shrink()
               else if (ready && !_signedIn)
                 StudyNotice(title: 'Sign in to Study Hub', message: 'Use your NOUN Update account to continue your website lessons and progress.',
                   action: 'Sign in', onTap: _signIn)
@@ -197,6 +241,15 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                   onTap: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api))),
               ],
               const SizedBox(height: 10),
+              if (sample is Map)
+                TextButton.icon(onPressed: () async {
+                  try {
+                    await _coach.clearAudio();
+                    if (context.mounted) nuMessage(context, 'Downloaded coach audio cleared.');
+                  } catch (error) {
+                    if (context.mounted) nuMessage(context, error);
+                  }
+                }, icon: const Icon(Icons.delete_outline), label: const Text('Clear downloaded coach audio')),
               GlassRow(icon: Icons.checklist_rounded, title: 'Daily Study Tools',
                 subtitle: 'Use your daily study plan, recall notes, and revision shortcuts', onTap: widget.onFreeTools),
             ],
@@ -304,6 +357,7 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
             final activity = activities[index - 1];
             final done = complete(activity), available = done || next == index - 1;
             final quiz = activity['type'] == 'quiz';
+            final coached = activity['coach_revision'] != null;
             final id = int.tryParse('${activity['id']}');
             return Padding(
               padding: EdgeInsetsDirectional.only(start: (index % 2) * 14, bottom: 8),
@@ -311,10 +365,12 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
                 icon: done ? Icons.check_circle_outline : available
                     ? quiz ? Icons.psychology_outlined : Icons.play_lesson_outlined : Icons.lock_outline,
                 title: '${activity['title'] ?? (quiz ? 'Knowledge check' : 'Lesson')}',
-                subtitle: done ? 'Completed' : quiz ? 'Knowledge check' : 'Listen or read',
+                subtitle: done ? 'Completed' : quiz ? 'Knowledge check' : coached ? 'Coached lesson' : 'Listen or read',
                 highlight: available && !done,
                 onTap: !available || id == null ? null : () async {
-                  await pushNu(context, _StudyModule(api: widget.api, id: id));
+                  await pushNu(context, coached
+                    ? StudyCoachLessonScreen(store: StudyCoachStore.of(widget.api), target: CoachTarget(id))
+                    : _StudyModule(api: widget.api, id: id));
                   if (mounted) setState(() => _path = _load());
                 },
               ),

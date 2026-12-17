@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -56,6 +58,7 @@ class SessionStore {
   static const _accessTokenKey = 'noun_central_access_token';
   static const _refreshTokenKey = 'noun_central_refresh_token';
   static const _cachedAccount = 'noun_central_offline_account';
+  static const _coachScope = 'noun_study_coach_session_scope';
 
   Future<String?> readAccessToken() => _storage.read(key: _accessTokenKey);
   Future<String?> readRefreshToken() => _storage.read(key: _refreshTokenKey);
@@ -73,6 +76,9 @@ class SessionStore {
   Future<String?> readCachedAccount() => _storage.read(key: _cachedAccount);
   Future<void> cacheAccount(String json) => _storage.write(key: _cachedAccount, value: json);
   Future<void> clearCachedAccount() => _storage.delete(key: _cachedAccount);
+  Future<String?> readCoachScope() => _storage.read(key: _coachScope);
+  Future<void> saveCoachScope(String scope) => _storage.write(key: _coachScope, value: scope);
+  Future<void> clearCoachScope() => _storage.delete(key: _coachScope);
 
   Future<void> clear() => _storage.deleteAll();
 }
@@ -169,8 +175,24 @@ class ApiClient {
     _sessionGeneration++;
     return _writeSession(() async {
       if (_cache != null) await _sessionStore.clearCachedAccount();
+      try { await _sessionStore.clearCoachScope(); } on MissingPluginException { /* No private offline storage on this platform. */ }
       await _sessionStore.saveTokens(accessToken:accessToken,refreshToken:refreshToken);
     });
+  }
+
+  Future<String?> coachCacheScope({bool create = false}) async {
+    final generation = sessionGeneration;
+    String? scope;
+    await _writeSession(() async {
+      if (generation != sessionGeneration || !await hasSession()) return;
+      scope = await _sessionStore.readCoachScope();
+      if (create && scope == null) {
+        final random = Random.secure();
+        scope = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+        await _sessionStore.saveCoachScope(scope!);
+      }
+    });
+    return generation == sessionGeneration ? scope : null;
   }
   /// Device sign-out is always possible, including after expiry or lost connectivity.
   Future<bool> signOut()async{
@@ -680,6 +702,56 @@ class ApiClient {
     }
     return http.Response.bytes(bytes.takeBytes(), response.statusCode, headers: response.headers);
   }
+
+  Future<Uint8List> studyCoachAudio({required int module, required int revision, required bool sample,
+      required int size}) => _friendly(() async {
+    if (module < 1 || revision < 1 || size < 128 || size > 1048576) {
+      throw const ApiException('The coach recording is unavailable.');
+    }
+    final path = '/study-hub/coach-audio?module=$module&revision=$revision${sample ? '&sample=1' : ''}';
+    final generation = sessionGeneration;
+    Future<http.StreamedResponse> send() async {
+      final headers = await _headers(path);
+      if (generation != sessionGeneration || !headers.containsKey('Authorization')) {
+        throw const ApiException('Sign in to listen to the Study Coach.', statusCode: 401);
+      }
+      final request = http.Request('GET', _uri(path))..followRedirects = false;
+      request.headers.addAll(headers);
+      request.headers['Accept'] = 'audio/mpeg, application/json';
+      return _client.send(request).timeout(const Duration(seconds: 24));
+    }
+
+    var response = await send();
+    if (response.statusCode == 401) {
+      final rejection = await _sizedResponse(response, 16000);
+      if (generation == sessionGeneration && await _refreshOnce()) {
+        response = await send();
+      } else {
+        _decode(rejection);
+        throw const ApiException('Sign in to listen to the Study Coach.', statusCode: 401);
+      }
+    }
+    if (response.statusCode != 200) {
+      _decode(await _sizedResponse(response, 16000));
+      throw const ApiException('The coach recording could not be opened.');
+    }
+    if (response.headers['content-type']?.split(';').first.trim().toLowerCase() != 'audio/mpeg' ||
+        (response.contentLength != null && response.contentLength != size)) {
+      await response.stream.listen(null).cancel();
+      throw const ApiException('The coach recording is unavailable.');
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream.timeout(const Duration(seconds: 24))) {
+      if (generation != sessionGeneration || bytes.length + chunk.length > size) {
+        throw const ApiException('The recording download was interrupted.');
+      }
+      bytes.add(chunk);
+    }
+    if (bytes.length != size || generation != sessionGeneration) {
+      throw const ApiException('The recording download was interrupted.');
+    }
+    return bytes.takeBytes();
+  });
 
   static const communityMediaLimit = 12 * 1024 * 1024;
   static final _communityRoom = RegExp(r'^(general|course-[a-z0-9_-]{5,32}|(?:centre|programme)-[a-f0-9]{20}|dm-[a-f0-9]{28})$');

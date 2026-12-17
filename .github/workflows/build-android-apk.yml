@@ -10,6 +10,7 @@ on:
       - main
       - codex/green-glass-lite
       - codex/scholar-academic-foundation
+      - codex/animated-study-coach
 
 permissions:
   contents: read

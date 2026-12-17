@@ -14,6 +14,7 @@ import '../widgets/whatsapp_support.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +22,7 @@ import '../core/api_client.dart';
 import '../core/content_links.dart';
 import '../core/appearance.dart';
 import '../core/study_activity.dart';
+import '../core/study_coach_store.dart';
 import '../core/archive_catalogue.dart';
 import '../core/notification_service.dart';
 import '../core/notification_destination.dart';
@@ -137,6 +139,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     refresh:()=>unawaited(_refreshStatusUpdates()));
  }
  Timer? _notificationPoll;
+ StreamSubscription<List<ConnectivityResult>>? _coachConnection;
  bool _inboxOpen=false;
  PostSource? _updatesSource;
  final amount=TextEditingController(text:'1000');
@@ -163,6 +166,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   unawaited(_published.refresh(widget.preview?PublishedUpdates.homeSources:PostSource.values));
   _loadServices();
   if(!widget.preview){
+   if(widget.apiClient==null){
+    final coach=StudyCoachStore.of(api);
+    unawaited(coach.sync());
+    _coachConnection=Connectivity().onConnectivityChanged.listen((connection){
+     if(connection.any((value)=>value!=ConnectivityResult.none))unawaited(coach.sync());
+    },onError:(Object _){});
+   }
    unawaited(_refreshStatusUpdates(rebuild:false));
    _workspace('guest');
    unawaited(api.hasSession().then((signedIn) async {
@@ -222,6 +232,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  @override void dispose(){
   WidgetsBinding.instance.removeObserver(this);
+  unawaited(_coachConnection?.cancel());
   _notificationPoll?.cancel();
   NotificationService.inboxUpdates.removeListener(_refreshNotifications);
   NotificationService.inboxOpens.removeListener(_handleNotificationTap);
@@ -231,6 +242,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  @override void didChangeAppLifecycleState(AppLifecycleState state){
   if(widget.preview)return;
   if(state==AppLifecycleState.resumed){
+   if(widget.apiClient==null)unawaited(StudyCoachStore.of(api).sync());
    _startNotificationPoll();
    _refreshNotifications();
    unawaited(_refreshStatusUpdates());

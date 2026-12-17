@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__).'/study-commerce/wallet.php';
+require_once __DIR__.'/coach.php';
 
 /** Use the website's own Study Hub connection, profiles, lessons and entitlement functions. */
 final class NuStudyHubMobile
@@ -99,6 +100,8 @@ final class NuStudyHubMobile
     {
         $link=$this->accountLink();
         $data=['linked'=>$link!==null,'email_verified'=>$this->verifiedEmail!==null,'amount_kobo'=>self::PRICE,'days'=>self::DAYS];
+        $sample=(new NuStudyCoach($this->hub))->sample();
+        if ($sample) $data['coach_sample']=$sample;
         if (!$link) return $data;
         $id=(int)$link['id'];
         $this->checkOperational($id,'getPremiumStatus');
@@ -109,6 +112,7 @@ final class NuStudyHubMobile
         study_hub_repair_known_success_entitlement($this->hub,$id);
         $access=get_premium_status($this->hub,$id);
         return $data+['active'=>!empty($access['is_premium']),'expires_at'=>$access['expires_at']??null,
+            'coach_offline_seconds'=>$sample ? NuStudyCoach::offlineSeconds($access, false) : 0,
             'wallet_ready'=>$wallet!==null && $this->priceReady()];
     }
 
@@ -124,14 +128,14 @@ final class NuStudyHubMobile
     public function courses(int $id): array
     {
         $learned=$this->run('SELECT lm.course_code,MAX(et.title) title,COUNT(DISTINCT lm.id) total,
-            COUNT(DISTINCT p.module_id) completed FROM learning_modules lm
+            COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed FROM learning_modules lm
             LEFT JOIN extracted_texts et ON et.course_code=lm.course_code
             LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=lm.id
             GROUP BY lm.course_code HAVING completed>0 ORDER BY lm.course_code LIMIT 80',
             [$id])->fetchAll(PDO::FETCH_ASSOC);
         if (!study_v29_table_exists($this->hub,'study_hub_semester_courses')) return $learned;
         $registered=$this->run("SELECT c.course_code,MAX(et.title) title,COUNT(DISTINCT m.id) total,
-            COUNT(DISTINCT p.module_id) completed FROM study_hub_semester_courses c
+            COUNT(DISTINCT p.module_id) completed,MAX(p.completed_at) last_completed FROM study_hub_semester_courses c
             LEFT JOIN learning_modules m ON m.course_code=c.course_code
             LEFT JOIN extracted_texts et ON et.course_code=c.course_code
             LEFT JOIN user_progress p ON p.user_id=c.user_id AND p.module_id=m.id
@@ -142,6 +146,23 @@ final class NuStudyHubMobile
         return array_values($courses);
     }
 
+    public function nextActivity(int $id, array $courses): ?array
+    {
+        if (!$courses) return null;
+        usort($courses, static fn(array $a, array $b): int => strcmp((string)$b['last_completed'], (string)$a['last_completed']));
+        $codes=array_column($courses, 'course_code');
+        $placeholders=implode(',', array_fill(0, count($codes), '?'));
+        $row=$this->run("SELECT m.id AS module,m.course_code AS course,m.module_title AS title
+            FROM learning_modules m LEFT JOIN user_progress p ON p.user_id=? AND p.module_id=m.id
+            WHERE m.course_code IN ({$placeholders}) AND m.module_type IN ('lesson','quiz') AND p.module_id IS NULL
+            ORDER BY FIELD(m.course_code,{$placeholders}),m.id LIMIT 1", [$id,...$codes,...$codes])->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return null;
+        $row['module']=(int)$row['module'];
+        $revision=(new NuStudyCoach($this->hub))->path($row['course'])[$row['module']]??null;
+        if ($revision) $row['coach_revision']=(int)$revision;
+        return $row;
+    }
+
     public function path(int $id,mixed $course): array
     {
         $code=self::course($course);
@@ -149,11 +170,16 @@ final class NuStudyHubMobile
             EXISTS(SELECT 1 FROM user_progress p WHERE p.user_id=? AND p.module_id=m.id) AS complete
             FROM learning_modules m WHERE m.course_code=?
             ORDER BY m.id LIMIT 400',[$id,$code])->fetchAll(PDO::FETCH_ASSOC);
+        $coached=(new NuStudyCoach($this->hub))->path($code);
+        foreach ($items as &$item) {
+            if (isset($coached[$item['id']])) $item['coach_revision']=(int)$coached[$item['id']];
+        }
+        unset($item);
         $streak=(int)$this->run('SELECT current_streak FROM user_streaks WHERE user_id=?',[$id])->fetchColumn();
         return ['course'=>$code,'modules'=>$items,'streak'=>$streak,'game'=>study_game_state($this->hub,$id)];
     }
 
-    private function accessibleModule(int $user,int $module): array
+    public function accessibleModule(int $user,int $module): array
     {
         $row=$this->run('SELECT id,course_code,module_title,module_type,content FROM learning_modules WHERE id=?',
             [$module])->fetch(PDO::FETCH_ASSOC);
@@ -186,7 +212,7 @@ final class NuStudyHubMobile
         return $common+['lesson'=>is_array($data)?array_intersect_key($data,$keys):['explanation'=>$row['content']]];
     }
 
-    public function complete(int $id,int $module,array $body): array
+    public function complete(int $id,int $module,array $body,?array $coached=null): array
     {
         $key=$body['request_id']??null;
         if (!is_string($key)||!preg_match('/\A[a-f0-9]{32}\z/D',$key)) {
@@ -199,8 +225,13 @@ final class NuStudyHubMobile
                 [$id,$key])->fetch(PDO::FETCH_ASSOC);
             if ($previous) {
                 if ((int)$previous['module_id']!==$module) throw new NuFailure(409,'HUB_REQUEST','Reopen this activity to continue.');
+                $receipt=json_decode($previous['response_json'],true,20,JSON_THROW_ON_ERROR);
+                if (($receipt['coach_revision']??null)!==($coached['revision']??null) ||
+                    ($receipt['coach_answer_index']??null)!==($coached['answer_index']??null)) {
+                    throw new NuFailure(409,'HUB_REQUEST','Reopen this activity to continue.');
+                }
                 $this->hub->commit();
-                return json_decode($previous['response_json'],true,20,JSON_THROW_ON_ERROR);
+                return $receipt;
             }
             $row=$this->accessibleModule($id,$module);
             $saved=$this->completed($id,$module);
@@ -208,7 +239,22 @@ final class NuStudyHubMobile
             $result=['completed'=>$saved,'points_awarded'=>0];
             $correct=true;
             study_game_state($this->hub,$id,true);
-            if ($quiz) {
+            if ($coached!==null) {
+                $coach=new NuStudyCoach($this->hub);
+                $published=$coach->published($module);
+                if (!$published || (int)$published['revision']!==$coached['revision']) {
+                    throw new NuFailure(409,'COACH_REVISED','This lesson was updated. Reopen it to answer the current question.');
+                }
+                $correct=$coached['correct'];
+                // Retries after completion can show feedback without changing a newer revision schedule.
+                if (!$saved) {
+                    $column=$correct?'correct_answers':'wrong_answers';
+                    $this->run("UPDATE study_hub_game_state SET {$column}={$column}+1 WHERE user_id=?",[$id]);
+                    $this->saveQuizEvidence($id,$row,$coached,$coached['options'],$coached['response'],$correct);
+                }
+                $result+=['correct'=>$correct,'explanation'=>$coached['explanation'],
+                    'coach_revision'=>$coached['revision'],'coach_answer_index'=>$coached['answer_index']];
+            } elseif ($quiz) {
                 $question=json_decode((string)$row['content'],true)['questions'][0]??[];
                 $response=$body['answer']??null;
                 $answer=$question['answer']??null;
@@ -232,7 +278,13 @@ final class NuStudyHubMobile
                       last_login_date=CURDATE()',[$id]);
                 study_game_add_xp($this->hub,$id,15);
                 $count=$quiz?'quizzes_completed':'lessons_completed';
-                $this->run("UPDATE study_hub_game_state SET {$count}={$count}+1 WHERE user_id=?",[$id]);
+                if ($coached!==null) {
+                    $this->run('UPDATE study_hub_game_state SET lessons_completed=lessons_completed+1,
+                        hearts=LEAST(5,hearts+1),heart_date=CURDATE() WHERE user_id=?',[$id]);
+                    $coach->event($row['course_code'],'completions');
+                } else {
+                    $this->run("UPDATE study_hub_game_state SET {$count}={$count}+1 WHERE user_id=?",[$id]);
+                }
                 log_user_activity($this->hub,$id,$quiz?'COMPLETED_QUIZ':'COMPLETED_LESSON',$row['course_code']);
                 $result['points_awarded']=15;
                 $result['completed']=true;
@@ -357,7 +409,8 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             'mistake-retry'=>['POST','retryMistake','handle_retry_mistake'],
             'mistake-rate'=>['POST','rateLegacyMistake','handle_rate_legacy_mistake'],
         ];
-        $directActions=['status'=>'GET','connect'=>'POST','courses'=>'GET','path'=>'GET','module'=>'GET','complete'=>'POST','subscribe'=>'POST'];
+        $directActions=['status'=>'GET','connect'=>'POST','courses'=>'GET','path'=>'GET','module'=>'GET','complete'=>'POST','subscribe'=>'POST',
+            'coach-lesson'=>'GET','coach-audio'=>'GET','coach-answer'=>'POST','coach-event'=>'POST'];
         if (!is_string($operation) || $method!==($directActions[$operation]??$websiteActions[$operation][0]??null)) {
             throw new NuFailure(405,'HUB_ACTION','This action is unavailable in Study Hub.');
         }
@@ -389,6 +442,46 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             }
         }
         if ($operation==='status') json_response(['data'=>$hub->status($wallet)]);
+        if (str_starts_with($operation,'coach-')) {
+            $sample=($_GET['sample']??null)==='1';
+            try { $id=$hub->id(); }
+            catch (NuFailure $error) {
+                if (!$sample || !in_array($error->reason,['HUB_LINK_REQUIRED','HUB_VERIFY_EMAIL'],true)) throw $error;
+                $id=null;
+            }
+            $hub->checkOperational($id??0,$operation==='coach-answer'?'recordQuizAttempt':'getCourseData');
+            if ($operation==='coach-answer' || $operation==='coach-event') {
+                nu_mobile_limit_identity_action($authDb,'study-coach',$accountId,90);
+            }
+            $module=filter_var($_GET['module']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if (!$module) throw new NuFailure(422,'HUB_MODULE','Select a coached lesson.');
+            $membership=$id && !$sample ? get_premium_status($studyDb,$id) : [];
+            $coach=new NuStudyCoach($studyDb);
+            $row=$coach->access($hub,$id,$membership,$module,$sample);
+            if ($operation==='coach-lesson') {
+                if ($sample) $coach->event($row['course_code'],'sample_starts');
+                json_response(['data'=>$coach->lesson($row,$membership,$sample,$id)]);
+            }
+            $revision=(int)filter_var($_GET['revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if ($revision!==(int)$row['revision']) {
+                throw new NuFailure(409,'COACH_REVISED','This lesson was updated. Reopen it to continue.');
+            }
+            if ($operation==='coach-audio') {
+                $file=$row['clip_state']==='ready' ? NuStudyCoach::audioFile((string)$row['clip_key']) : null;
+                if (!$file) throw new NuFailure(404,'COACH_AUDIO','The recording is unavailable. You can read the transcript.');
+                $coach->event($row['course_code'],'audio_downloads');
+                NuStudyCoach::stream($file,false);
+            }
+            if ($operation==='coach-event') {
+                $event=match($body['event']??null) {'play'=>'app_plays','return'=>'return_visits',default=>null};
+                if ($event) $coach->event($row['course_code'],$event);
+                json_response(['data'=>['recorded'=>$event!==null]]);
+            }
+            $graded=$coach->grade($row,$revision,$body['answer_index']??null);
+            $result=$sample ? ['correct'=>$graded['correct'],'explanation'=>$graded['explanation'],'points_awarded'=>0]
+                : $hub->complete($id,$module,$body,$graded);
+            json_response(['data'=>$result]);
+        }
         $id=$hub->id();
         $hub->checkOperational($id,$websiteActions[$operation][1]??match($operation) {
             'complete'=>'recordQuizAttempt','subscribe'=>'initializePremiumPayment',default=>'getCourseData',
@@ -416,16 +509,20 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             }
             exit;
         }
+        if ($operation==='courses') {
+            $courses=$hub->courses($id);
+            json_response(['data'=>['items'=>$courses,'next'=>$hub->nextActivity($id,$courses)]]);
+        }
         $module=filter_var($_GET['module']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if (in_array($operation,['module','complete'],true) && !$module) {
             throw new NuFailure(422,'HUB_MODULE','Select a learning activity.');
         }
         $result=match($operation) {
-            'courses'=>$hub->courses($id),'path'=>$hub->path($id,$_GET['code']??null),
+            'path'=>$hub->path($id,$_GET['code']??null),
             'module'=>$hub->module($id,$module),'complete'=>$hub->complete($id,$module,$body),
             default=>throw new NuFailure(405,'HUB_ACTION','This action is unavailable.'),
         };
-        json_response(['data'=>$operation==='courses'?['items'=>$result]:$result]);
+        json_response(['data'=>$result]);
     } catch (NuFailure $error) {
         json_response(['error'=>['code'=>$error->reason,'message'=>$error->getMessage()]],$error->status);
     } catch (Throwable $error) {
