@@ -2,6 +2,8 @@
 
 Use a staging copy of the website and existing Study Hub database to validate this release. The pilot is disabled after migration and contains no example lessons. The website still sets membership and course progress. Existing subscriptions, Central Wallet history and permissions carry over.
 
+An established Study Hub link opens with the student's existing NOUN Update session. A signed-in student linking an existing website profile for the first time uses its Study Hub password. Email confirmation applies when creating a new Study Hub profile. Existing links and contradictory email changes are checked server-side.
+
 ## Install on staging
 
 1. Back up the current files listed in CHANGES.csv and the Study Hub database. Verify the 0.10.27 mobile bridge and `study-hub-mobile-0.10.27.sql` are already installed in the Study Hub database. Run `sql/study-hub-coach-0.10.28.sql` in that same database. It adds five tables and a disabled settings row. It is safe to re-run.
@@ -58,7 +60,7 @@ An admin approval is required before the worker has a job. The worker runs at mo
 
 ## Staging checks before enabling
 
-- With a website-paid account and previously completed activity, connect the same account on the preview APK. Check expiry and progress without charging a wallet. Complete a coached module in the app, refresh the website path, then complete another from the website and check the app.
+- With a website-paid account and previously completed activity, connect the same account on the preview APK. Reopen Study Hub with the same signed-in account and confirm its membership opens without an email prompt. Complete a coached module in the app, refresh the website path, then complete another from the website and check the app. Verify the wallet has no new charge.
 - With an expired account, try the sample and verify the paid module remains closed. Check direct-install Central Wallet and Play existing-access behaviour using a staging account.
 - Play an approved clip for the first time on a low-end Android phone on a slow connection. Check the English voice, transcript, pause/resume, replay, mute, reduced motion, and no preload before tapping Play. Turn connectivity off and replay a saved clip. Clear downloaded audio and confirm the transcript remains.
 - Save an answer during a dropped connection. Reconnect and verify its feedback, the original module completion, one XP award, and the existing Mistake Notebook. Repeat the request after the first response is lost. Confirm a stale attempt for a replaced revision is prompted to reopen the lesson.

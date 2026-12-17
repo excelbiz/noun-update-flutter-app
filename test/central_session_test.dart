@@ -10,6 +10,7 @@ class MemorySession extends SessionStore {
  @override Future<String?> readAccessToken()async=>access;
  @override Future<String?> readRefreshToken()async=>refresh;
  @override Future<void> saveTokens({required String accessToken,required String refreshToken})async{access=accessToken;refresh=refreshToken;}
+ @override Future<void> clearCoachScope()async{}
  @override Future<void> clear()async{access=null;refresh=null;}
 }
 http.Response reply(Map<String,dynamic> data,[int status=200])=>http.Response(jsonEncode(status==200?{'data':data}:{'error':{'message':'Expired','code':'LOGIN_REQUIRED'}}),status);

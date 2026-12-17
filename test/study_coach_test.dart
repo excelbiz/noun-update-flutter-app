@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
 import 'package:noun_update_student_app/core/study_coach_store.dart';
 import 'package:noun_update_student_app/screens/study_coach_lesson.dart';
+import 'package:noun_update_student_app/screens/synced_study_hub.dart';
 
 class _CoachSession extends SessionStore {
   String? token = 'fixture-token';
@@ -36,6 +37,48 @@ Map<String, dynamic> _lesson({Map<String, dynamic>? audio}) => {
 };
 
 void main() {
+  testWidgets('signed-in Study Hub opens a linked membership without an email prompt', (tester) async {
+    final api = ApiClient(sessionStore: _CoachSession(), client: MockClient((request) async {
+      if (request.url.queryParameters['mobile_action'] == 'status') {
+        return _json({'linked':true,'active':true,'email_verified':false,'expires_at':'2030-01-01'});
+      }
+      return _json({'items':[{'course_code':'GST111','completed':1,'total':10}],
+        'next':{'course':'GST111','title':'Fixture concept','module':51}});
+    }));
+    await tester.pumpWidget(MaterialApp(home: SyncedStudyHub(api:api,signedIn:true,courses:const [],
+      onSignIn:() async=>true,onFreeTools:(){},onCourses:(){})));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue studying'), findsOneWidget);
+    expect(find.text('Study Hub membership active'), findsOneWidget);
+    expect(find.text('Verify your email'), findsNothing);
+    expect(find.text('Connect existing profile'), findsNothing);
+  });
+
+  testWidgets('a signed-in student can prove an existing profile without re-verifying email', (tester) async {
+    var linked = false;
+    final api = ApiClient(sessionStore: _CoachSession(), client: MockClient((request) async {
+      final action = request.url.queryParameters['mobile_action'];
+      if (action == 'connect') {
+        expect(jsonDecode(request.body), {'password':'website-only-fixture'});
+        linked = true;
+      }
+      if (action == 'courses') return _json({'items':[]});
+      return _json({'linked':linked,'active':linked,'central_email_verified':false,'can_connect':true,
+        if (linked) 'expires_at':'2030-01-01'});
+    }));
+    await tester.pumpWidget(MaterialApp(home: SyncedStudyHub(api:api,signedIn:true,courses:const [],
+      onSignIn:() async=>true,onFreeTools:(){},onCourses:(){})));
+    await tester.pumpAndSettle();
+    expect(find.text('Verify your email'), findsNothing);
+    await tester.tap(find.text('Connect existing profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'website-only-fixture');
+    await tester.tap(find.widgetWithText(FilledButton,'Connect'));
+    await tester.pumpAndSettle();
+    expect(linked,true);
+    expect(find.text('Study Hub membership active'),findsOneWidget);
+  });
+
   test('private clip is only requested on play and replay reuses it', () async {
     final root = await Directory.systemTemp.createTemp('coach-audio-test');
     addTearDown(() => root.delete(recursive:true));

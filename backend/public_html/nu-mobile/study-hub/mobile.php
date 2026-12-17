@@ -10,7 +10,12 @@ final class NuStudyHubMobile
     public const PRICE = 200000;
     public const DAYS = 30;
 
-    public function __construct(private readonly PDO $hub,private readonly int $accountId,private readonly ?string $verifiedEmail) {}
+    public function __construct(
+        private readonly PDO $hub,
+        private readonly int $accountId,
+        private readonly ?string $email,
+        private readonly bool $emailVerified=false,
+    ) {}
 
     private function run(string $sql,array $args=[]): PDOStatement
     {
@@ -25,16 +30,15 @@ final class NuStudyHubMobile
             JOIN study_hub_users u ON u.id=l.study_user_id WHERE l.central_account_id=?',
             [$this->accountId])->fetch(PDO::FETCH_ASSOC);
         if (!$row) return null;
-        if ($this->verifiedEmail===null || !hash_equals($this->verifiedEmail,(string)$row['linked_email'])
-            || !hash_equals($this->verifiedEmail,strtolower(trim((string)$row['email'])))) {
-            throw new NuFailure(409,'HUB_LINK_CHANGED','The linked Study Hub account needs email verification. Contact NOUN Update support.');
+        if ($this->email===null || !hash_equals($this->email,(string)$row['linked_email'])
+            || !hash_equals($this->email,strtolower(trim((string)$row['email'])))) {
+            throw new NuFailure(409,'HUB_LINK_CHANGED','The linked account email has changed. Contact NOUN Update support to restore your Study Hub link.');
         }
         return $row;
     }
 
     public function id(): int
     {
-        if ($this->verifiedEmail===null) throw new NuFailure(409,'HUB_VERIFY_EMAIL','Verify your Central Account email before connecting Study Hub.');
         $linked=$this->accountLink();
         if (!$linked) throw new NuFailure(409,'HUB_LINK_REQUIRED','Connect your website Study Hub account first.');
         return (int)$linked['id'];
@@ -42,34 +46,40 @@ final class NuStudyHubMobile
 
     public function connect(array $body,string $studentName): void
     {
-        if ($this->verifiedEmail===null) throw new NuFailure(409,'HUB_VERIFY_EMAIL','Verify your Central Account email before connecting Study Hub.');
+        if ($this->email===null) throw new NuFailure(409,'HUB_EMAIL_REQUIRED','Add an email address to your NOUN Update account to connect Study Hub.');
         if ($this->accountLink()) return;
-        $select=$this->run('SELECT id,password_hash FROM study_hub_users WHERE LOWER(email)=? ORDER BY id LIMIT 2',[$this->verifiedEmail]);
-        $matches=$select->fetchAll(PDO::FETCH_ASSOC);
-        if (count($matches)>1) throw new NuFailure(409,'HUB_LINK_REVIEW','Contact support to match your website Study Hub account.');
         $password=$body['password']??null;
         $create=($body['create']??null)===true;
-        if ($matches && (!is_string($password)||strlen($password)>4096||!password_verify($password,(string)$matches[0]['password_hash']))) {
-            throw new NuFailure(401,'HUB_PASSWORD','Enter the password for the Study Hub account registered with this email.');
-        }
-        if (!$matches && !$create) {
-            throw new NuFailure(404,'HUB_ACCOUNT_MISSING','A Study Hub profile is not registered with this verified email. Choose Create Study Hub profile.');
-        }
+        $matches=$this->run('SELECT id FROM study_hub_users WHERE LOWER(TRIM(email))=? ORDER BY id LIMIT 2',
+            [$this->email])->fetchAll(PDO::FETCH_COLUMN);
+        if (count($matches)>1) throw new NuFailure(409,'HUB_LINK_REVIEW','Contact support to match your website Study Hub account.');
         $this->hub->beginTransaction();
         try {
             if ($matches) {
-                $id=(int)$matches[0]['id'];
+                $id=(int)$matches[0];
+                $profile=$this->run('SELECT email,password_hash FROM study_hub_users WHERE id=? FOR UPDATE',[$id])->fetch(PDO::FETCH_ASSOC);
+                if (!$profile || !hash_equals($this->email,strtolower(trim((string)$profile['email'])))) {
+                    throw new NuFailure(409,'HUB_LINK_REVIEW','Study Hub could not confirm the current profile email. Reopen it before connecting.');
+                }
+                // A matching address chooses the profile. The existing Study Hub password proves ownership.
+                if (!is_string($password)||strlen($password)>4096||!password_verify($password,(string)$profile['password_hash'])) {
+                    throw new NuFailure(403,'HUB_PASSWORD','Enter the password for your website Study Hub profile.');
+                }
                 $this->checkOperational($id);
             } else {
+                if (!$create) throw new NuFailure(404,'HUB_ACCOUNT_MISSING','No Study Hub profile uses this account email. Choose Create Study Hub profile if you are new.');
+                if (!$this->emailVerified) {
+                    throw new NuFailure(409,'HUB_VERIFY_EMAIL','Confirm your NOUN Update email before creating a new Study Hub profile. Existing profiles can be connected with their Study Hub password.');
+                }
                 $name=mb_substr(trim($studentName)?:'NOUN Student',0,100);
                 $this->run("INSERT INTO study_hub_users(full_name,email,password_hash,programme,level) VALUES(?,?,?,'',0)",
-                    [$name,$this->verifiedEmail,password_hash(bin2hex(random_bytes(32)),PASSWORD_DEFAULT)]);
+                    [$name,$this->email,password_hash(bin2hex(random_bytes(32)),PASSWORD_DEFAULT)]);
                 $id=(int)$this->hub->lastInsertId();
                 $this->run('INSERT INTO user_streaks(user_id,current_streak,last_login_date) VALUES(?,1,CURDATE())',[$id]);
                 $this->run('INSERT INTO leaderboard(user_id,points) VALUES(?,0)',[$id]);
             }
             $this->run('INSERT INTO study_hub_mobile_links(central_account_id,study_user_id,linked_email) VALUES(?,?,?)',
-                [$this->accountId,$id,$this->verifiedEmail]);
+                [$this->accountId,$id,$this->email]);
             $this->hub->commit();
         } catch (Throwable $error) {
             if ($this->hub->inTransaction()) $this->hub->rollBack();
@@ -99,7 +109,12 @@ final class NuStudyHubMobile
     public function status(?NuStudyWallet $wallet): array
     {
         $link=$this->accountLink();
-        $data=['linked'=>$link!==null,'email_verified'=>$this->verifiedEmail!==null,'amount_kobo'=>self::PRICE,'days'=>self::DAYS];
+        $data=['linked'=>$link!==null,'can_connect'=>$this->email!==null,'central_email_verified'=>$this->emailVerified,
+            'amount_kobo'=>self::PRICE,'days'=>self::DAYS];
+        // The 0.10.27 screen treats false as a block. Let signed-in accounts with a usable
+        // address reach the password-based link flow without calling the address verified.
+        if ($this->emailVerified || $link!==null) $data['email_verified']=true;
+        elseif ($this->email===null) $data['email_verified']=false;
         $sample=(new NuStudyCoach($this->hub))->sample();
         if ($sample) $data['coach_sample']=$sample;
         if (!$link) return $data;
@@ -392,10 +407,12 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
     }
     $accountId=(int)$account['id'];
     $authDb=nu_auth_pdo();
-    $emailQuery=$authDb->prepare('SELECT LOWER(TRIM(email)) FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
+    $emailQuery=$authDb->prepare('SELECT LOWER(TRIM(email)) AS email,email_verified_at IS NOT NULL AS verified FROM nu_accounts WHERE id=?');
     $emailQuery->execute([$accountId]);
-    $email=$emailQuery->fetchColumn();
-    $hub=new NuStudyHubMobile($studyDb,$accountId,is_string($email)&&filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null);
+    $identity=$emailQuery->fetch(PDO::FETCH_ASSOC)?:[];
+    $email=$identity['email']??null;
+    $hub=new NuStudyHubMobile($studyDb,$accountId,is_string($email)&&filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null,
+        !empty($identity['verified']));
     try {
         $operation=$_GET['mobile_action']??'';
         $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -446,7 +463,7 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             $sample=($_GET['sample']??null)==='1';
             try { $id=$hub->id(); }
             catch (NuFailure $error) {
-                if (!$sample || !in_array($error->reason,['HUB_LINK_REQUIRED','HUB_VERIFY_EMAIL'],true)) throw $error;
+                if (!$sample || $error->reason!=='HUB_LINK_REQUIRED') throw $error;
                 $id=null;
             }
             $hub->checkOperational($id??0,$operation==='coach-answer'?'recordQuizAttempt':'getCourseData');

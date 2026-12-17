@@ -13,7 +13,7 @@ BASE = "76a10fdc7c3289a8d2e28deda8f7fe9faac43b40"
 VERSION = "0.10.28"
 FILES = {
     "public_html/admin/mobile/index.php": ("Modified", "Link the coach from Power Space.", "Replace"),
-    "public_html/nu-mobile/study-hub/mobile.php": ("Modified", "Connect coach access, real progress, and review to existing accounts.", "Replace"),
+    "public_html/nu-mobile/study-hub/mobile.php": ("Modified", "Recognise signed-in Study Hub links and sync coach access and progress.", "Replace"),
     "public_html/nu-mobile/study-hub/coach.php": ("New", "Read published lessons, mark reviewed questions, and serve authorised audio.", "Upload"),
     "public_html/nu-mobile/study-hub/coach-editor.php": ("New", "Author approved revisions and reserve generation budget.", "Upload"),
     "public_html/nu-mobile/study-hub/coach-web.php": ("New", "Open the same coach modules with the website Study Hub session.", "Upload"),

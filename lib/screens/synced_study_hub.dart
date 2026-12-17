@@ -199,12 +199,12 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
               else if (ready && !_signedIn)
                 StudyNotice(title: 'Sign in to Study Hub', message: 'Use your NOUN Update account to continue your website lessons and progress.',
                   action: 'Sign in', onTap: _signIn)
-              else if (ready && status['email_verified'] == false)
-                StudyNotice(title: 'Verify your email', message: 'Verify your Central Account email, then refresh to connect your Study Hub profile.',
+              else if (ready && !linked && status['can_connect'] == false)
+                StudyNotice(title: 'Add an account email', message: 'Your NOUN Update account needs an email address to connect a Study Hub profile.',
                   action: 'Refresh access', onTap: _refresh)
               else if (ready && !linked)
                 NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const Text('Connect the Study Hub profile registered with your verified NOUN Update email.'),
+                  const Text('You’re signed in to NOUN Update. Connect your existing Study Hub profile once to bring over your membership and progress.'),
                   FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect existing profile')),
                   TextButton(onPressed: _busy ? null : () => _connect(create: true), child: const Text('Create Study Hub profile')),
                 ]))

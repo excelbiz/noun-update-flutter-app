@@ -91,7 +91,7 @@ $hub->prepare("INSERT INTO learning_modules VALUES(1,'GST101','Lesson','lesson',
     json_encode(['explanation'=>'A real website lesson.']),
     json_encode(['questions'=>[['question'=>'Select the correct concept','options'=>['Correct','Incorrect'],'answer'=>'Correct','explanation'=>'Confirmed in the website lesson.']]])]);
 
-$linked=new NuStudyHubMobile($hub,1,'one@example.test');
+$linked=new NuStudyHubMobile($hub,1,'one@example.test',true);
 try {
     $linked->connect(['password'=>'incorrect'],'Existing student');
     throw new RuntimeException('Invalid Study Hub password was accepted.');
@@ -100,6 +100,21 @@ try {
 }
 $linked->connect(['password'=>'fixture-password'],'Existing student');
 check($linked->id()===7,'Mobile links the original website Study Hub profile');
+$legacyLink=new NuStudyHubMobile($hub,1,'one@example.test',false);
+check($legacyLink->id()===7 && $legacyLink->status(null)['linked'] && !$legacyLink->status(null)['central_email_verified'],
+    'A signed-in account keeps its proven Study Hub link even without the Central email verification flag');
+try {
+    (new NuStudyHubMobile($hub,1,'wrong@example.test'))->id();
+    throw new RuntimeException('A different email accessed an established link.');
+} catch (NuFailure $e) {
+    check($e->reason==='HUB_LINK_CHANGED','A changed account email cannot use a previous Study Hub link');
+}
+try {
+    (new NuStudyHubMobile($hub,9,'unverified@example.test'))->connect(['create'=>true],'Fixture');
+    throw new RuntimeException('An unverified address could provision a new website profile.');
+} catch (NuFailure $e) {
+    check($e->reason==='HUB_VERIFY_EMAIL','Email confirmation is required to claim a new website profile');
+}
 $buyer=new NuStudyWallet($wallet,1,11);
 check($linked->subscribe($buyer,7,200000,str_repeat('a',32))['active'],'₦2,000 wallet debit delivers existing website membership');
 $linked->subscribe($buyer,7,200000,str_repeat('b',32));
@@ -122,10 +137,20 @@ require_once dirname(__DIR__).'/public_html/nu-mobile/study-hub/coach-editor.php
 $hub->exec(file_get_contents(dirname(__DIR__).'/sql/study-hub-coach-0.10.28.sql'));
 $hub->exec(file_get_contents(dirname(__DIR__).'/sql/study-hub-coach-0.10.28.sql'));
 $hub->exec('ALTER TABLE study_hub_game_state ADD COLUMN hearts INT NOT NULL DEFAULT 5,ADD COLUMN heart_date DATE NULL');
-$hub->exec("INSERT INTO study_hub_users VALUES(8,'Web paid','existing@example.test','fixture','',100);
-    INSERT INTO study_hub_subscriptions VALUES(8,'website-payment-only',DATE_ADD(NOW(),INTERVAL 25 DAY));
-    INSERT INTO study_hub_mobile_links(central_account_id,study_user_id,linked_email) VALUES(2,8,'existing@example.test')");
+$hub->prepare("INSERT INTO study_hub_users VALUES(8,'Web paid','existing@example.test',?,'',100)")
+    ->execute([password_hash('website-only-password',PASSWORD_DEFAULT)]);
+$hub->exec("INSERT INTO study_hub_subscriptions VALUES(8,'website-payment-only',DATE_ADD(NOW(),INTERVAL 25 DAY))");
 $webPaid = new NuStudyHubMobile($hub,2,'existing@example.test');
+check($webPaid->status(null)['can_connect'] && !$webPaid->status(null)['linked'] &&
+    !array_key_exists('email_verified',$webPaid->status(null)),
+    'A signed-in account can reach existing-profile linking without a verification prompt in older builds');
+try {
+    $webPaid->connect(['password'=>'incorrect'],'Web paid');
+    throw new RuntimeException('An email match alone could claim a website-paid membership.');
+} catch (NuFailure $e) {
+    check($e->reason==='HUB_PASSWORD' && $e->status===403,'A bad Study Hub password keeps the Central sign-in valid without linking');
+}
+$webPaid->connect(['password'=>'website-only-password'],'Web paid');
 check($webPaid->status(null)['active'],'App recognises a website-paid membership without a wallet transaction');
 check($webPaid->subscribe(new NuStudyWallet($wallet,2,12),8,200000,str_repeat('b',32))['active'],
     'Website-paid member reaches existing access before any wallet debit');
