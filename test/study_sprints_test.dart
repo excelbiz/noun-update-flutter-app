@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:noun_update_student_app/core/api_client.dart';
@@ -13,8 +14,11 @@ import 'package:noun_update_student_app/screens/study_progress.dart';
 import 'package:noun_update_student_app/screens/study_review.dart';
 import 'package:noun_update_student_app/screens/study_sprint.dart';
 import 'package:noun_update_student_app/screens/synced_study_hub.dart';
+import 'package:noun_update_student_app/widgets/study_answer_feedback.dart';
+import 'package:noun_update_student_app/widgets/study_coach_avatar.dart';
 import 'package:noun_update_student_app/widgets/study_review_turtle.dart';
 import 'package:noun_update_student_app/widgets/study_sprint_reader.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response _json(Map<String,dynamic> payload)=>http.Response(jsonEncode(payload),200,
   headers:{'content-type':'application/json'});
@@ -103,11 +107,15 @@ void main(){
     await _tap(tester,'Several unrelated points');
     await _tap(tester,'Check answer');
     expect(find.text('The unrelated points make the topic unclear.'),findsOneWidget);
+    expect(tester.widget<StudyCoachAvatar>(find.byType(StudyCoachAvatar)).mood, CoachMood.disappointed);
+    expect(tester.widget<StudyReviewTurtle>(find.byType(StudyReviewTurtle)).disappointed, isTrue);
     await _tap(tester,'Try again');
     await _tap(tester,'A clear main point');
     await _tap(tester,'Check answer');
     expect(find.text('Knowledge check complete'),findsOneWidget);
     expect(find.text('+15 XP'),findsOneWidget);
+    expect(tester.widget<StudyCoachAvatar>(find.byType(StudyCoachAvatar)).mood, CoachMood.celebrating);
+    expect(tester.widget<StudyReviewTurtle>(find.byType(StudyReviewTurtle)).celebrating, isTrue);
     expect(answers.length,2);
     expect(answers.first['request_id'],isNot(answers.last['request_id']));
   });
@@ -122,6 +130,55 @@ void main(){
     expect(find.textContaining('XP'),findsNothing);
   });
 
+  testWidgets('study sounds can be muted across practice and notebook review', (tester) async {
+    _phone(tester);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    SharedPreferences.setMockInitialValues({});
+    final api = ApiClient(sessionStore: _Session(), client: MockClient((_) async => _json({'items': [
+      {'id': 22, 'due': true, 'question': 'A practice question', 'options': ['One idea', 'Several ideas'], 'has_options': true},
+    ]})));
+    await tester.pumpWidget(_app(const StudySprintScreen.warmUp()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mute study sounds'));
+    await tester.pumpAndSettle();
+    expect((await SharedPreferences.getInstance()).getBool('nu-learning-sounds'), false);
+    await tester.pumpWidget(_app(WebsiteMistakeNotebook(api: api)));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Try one with Dara');
+    expect(find.byTooltip('Turn on study sounds'), findsOneWidget);
+    await tester.tap(find.byTooltip('Turn on study sounds'));
+    await tester.pumpAndSettle();
+    expect((await SharedPreferences.getInstance()).getBool('nu-learning-sounds'), true);
+  });
+
+  testWidgets('both characters move for each answer and settle after the reaction', (tester) async {
+    _phone(tester);
+    for (final correct in [true, false]) {
+      await tester.pumpWidget(_app(Scaffold(body: StudyAnswerFeedback(key: ValueKey(correct), correct: correct,
+        title: 'Practice feedback', message: 'Try another question.', muted: true)), reduceMotion: false));
+      final timi = find.descendant(of: find.byType(StudyCoachAvatar), matching: find.byType(CustomPaint));
+      final dara = find.descendant(of: find.byType(StudyReviewTurtle), matching: find.byType(CustomPaint));
+      final timiPainter = tester.widget<CustomPaint>(timi).painter!;
+      final daraPainter = tester.widget<CustomPaint>(dara).painter!;
+      var timiFrames = 0;
+      var daraFrames = 0;
+      void tickTimi() { timiFrames++; }
+      void tickDara() { daraFrames++; }
+      timiPainter.addListener(tickTimi);
+      daraPainter.addListener(tickDara);
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(timiFrames, greaterThan(0));
+      expect(daraFrames, greaterThan(0));
+      await tester.pumpAndSettle();
+      final settled = (timiFrames, daraFrames);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect((timiFrames, daraFrames), settled);
+      timiPainter.removeListener(tickTimi);
+      daraPainter.removeListener(tickDara);
+    }
+  });
+
   testWidgets('Dara waves and takes the student to the next due notebook question',(tester)async{
     _phone(tester);
     final attempts=<Map<String,dynamic>>[];
@@ -133,8 +190,10 @@ void main(){
             'options':['One main idea','Several unrelated topics'],'has_options':true},
         ]});
         case 'mistake-retry':
-          attempts.add(Map<String,dynamic>.from(jsonDecode(request.body) as Map));
-          return _json({'correct':true,'mastery_pct':60,'explanation':'One main idea gives the paragraph focus.'});
+          final answer = Map<String,dynamic>.from(jsonDecode(request.body) as Map);
+          attempts.add(answer);
+          return _json({'correct':answer['selected_index']==0,'mastery_pct':60,
+            'explanation':'One main idea gives the paragraph focus.'});
       }
       return http.Response('{}',404);
     }));
@@ -153,8 +212,15 @@ void main(){
     await tester.pumpAndSettle();
     await _tap(tester,'Try one with Dara');
     expect(find.text('What makes a paragraph focused?'),findsOneWidget);
+    await _tap(tester,'Several unrelated topics');
+    expect(find.text('Keep practising'),findsOneWidget);
+    expect(tester.widget<StudyReviewTurtle>(turtle).disappointed,isTrue);
+    expect(tester.widget<StudyCoachAvatar>(find.byType(StudyCoachAvatar)).mood,CoachMood.disappointed);
+    expect(find.text('One main idea gives the paragraph focus.'),findsOneWidget);
+    await _tap(tester,'Back to notebook');
+    await _tap(tester,'Try one with Dara');
     await _tap(tester,'One main idea');
-    expect(attempts,[{'id':22,'selected_index':0}]);
+    expect(attempts,[{'id':22,'selected_index':1},{'id':22,'selected_index':0}]);
     expect(find.text('Well remembered'),findsOneWidget);
     expect(tester.widget<StudyReviewTurtle>(turtle).celebrating,isTrue);
     expect(find.textContaining('XP'),findsNothing);

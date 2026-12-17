@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/appearance.dart';
 
-enum CoachMood { idle, speaking, thinking, encouraging, celebrating }
+enum CoachMood { idle, speaking, thinking, encouraging, celebrating, disappointed }
 
 /// Timi is drawn and animated locally, including on an offline lesson.
 class StudyCoachAvatar extends StatefulWidget {
@@ -20,6 +20,7 @@ class StudyCoachAvatar extends StatefulWidget {
 class _StudyCoachAvatarState extends State<StudyCoachAvatar> with SingleTickerProviderStateMixin {
   late final AnimationController _animation = AnimationController(vsync: this);
   bool _reduced = true;
+  CoachMood? _animatedMood;
 
   @override
   void didChangeDependencies() {
@@ -34,17 +35,20 @@ class _StudyCoachAvatarState extends State<StudyCoachAvatar> with SingleTickerPr
   }
 
   void _configure() {
-    _reduced = widget.reducedMotion || MediaQuery.disableAnimationsOf(context) ||
+    final reduced = widget.reducedMotion || MediaQuery.disableAnimationsOf(context) ||
         Appearance.instance.reducedMotion || Appearance.instance.performanceMode;
+    if (_animatedMood == widget.mood && _reduced == reduced) return;
+    _reduced = reduced;
+    _animatedMood = widget.mood;
     if (_reduced) {
-      _animation.stop();
-      _animation.value = 0;
+      _animation.value = 1;
       return;
     }
     _animation.duration = switch (widget.mood) {
       CoachMood.speaking => const Duration(milliseconds: 690),
-      CoachMood.celebrating => const Duration(milliseconds: 1120),
-      _ => const Duration(milliseconds: 2900),
+      CoachMood.celebrating => const Duration(milliseconds: 1540),
+      CoachMood.disappointed => const Duration(milliseconds: 1240),
+      _ => const Duration(milliseconds: 1850),
     };
     if (widget.mood == CoachMood.speaking) {
       _animation.repeat();
@@ -86,10 +90,15 @@ class _TimiPainter extends CustomPainter {
       canvas.drawOval(Rect.fromLTWH(left, top, width, height), paint..color = color);
     void round(Color color, double left, double top, double width, double height, double radius) => canvas.drawRRect(
       RRect.fromRectAndRadius(Rect.fromLTWH(left, top, width, height), Radius.circular(radius)), paint..color = color);
-    final beat = reduced ? 0.0 : math.sin(animation.value * math.pi * 2);
+    final phase = reduced ? 1.0 : animation.value;
+    final beat = math.sin(phase * math.pi * 2);
     final win = mood == CoachMood.celebrating;
+    final missed = mood == CoachMood.disappointed;
     final thinking = mood == CoachMood.thinking;
     final speaking = mood == CoachMood.speaking;
+    final dance = math.sin(6 * math.pi * phase) * math.sin(math.pi * phase);
+    final lookUp = Curves.easeInOut.transform(((phase - .32) / .63).clamp(0.0, 1.0).toDouble());
+    final droop = missed ? .6 + .8 * (1 - lookUp) * math.sin(math.pi * phase) : 0.0;
     canvas.save();
     canvas.scale(size.width / 160, size.height / 160);
     oval(const Color(0x19203325), 35, 139, 87, 10);
@@ -106,10 +115,10 @@ class _TimiPainter extends CustomPainter {
       }
     }
 
-    canvas.translate(0, win ? -beat.abs()*9 : -beat*2.8);
-    if (thinking) {
+    canvas.translate(win ? dance * 10 : 0, win ? -dance.abs() * 17 : droop * 3 - beat * 2.8);
+    if (win || missed || thinking) {
       canvas.translate(81, 76);
-      canvas.rotate(-.10 + .03 * beat);
+      canvas.rotate(win ? dance * .18 : missed ? -.13 * droop : -.10 + .03 * beat);
       canvas.translate(-81, -76);
     }
     shape(_deep, Path()..moveTo(49, 101)..cubicTo(30, 108, 20, 124, 26, 130)
@@ -118,10 +127,21 @@ class _TimiPainter extends CustomPainter {
       ..quadraticBezierTo(25, 124, 59, 111)..close());
     shape(_deep, Path()..moveTo(53, 105)..cubicTo(44, 114, 39, 136, 46, 137)
       ..quadraticBezierTo(56, 141, 73, 117)..close());
-    round(const Color(0xffdc873e), 61, 126, 19, 15, 7);
-    round(const Color(0xffdc873e), 93, 126, 20, 15, 7);
-    round(_gold, 64, 128, 21, 10, 5);
-    round(_gold, 97, 128, 20, 10, 5);
+    final step = win ? dance * 8 : 0.0;
+    round(const Color(0xffdc873e), 61, 126 - step, 19, 15, 7);
+    round(const Color(0xffdc873e), 93, 126 + step, 20, 15, 7);
+    round(_gold, 64, 128 - step, 21, 10, 5);
+    round(_gold, 97, 128 + step, 20, 10, 5);
+    if (win) {
+      canvas.save();
+      canvas.translate(108, 91);
+      canvas.rotate(-.74 - dance * .45);
+      shape(_deep, Path()..moveTo(-6, -5)..cubicTo(9, -18, 27, -12, 34, -6)
+        ..cubicTo(39, 1, 14, 15, -3, 13)..close());
+      shape(_leaf, Path()..moveTo(4, -5)..quadraticBezierTo(21, -12, 31, -6)
+        ..quadraticBezierTo(23, 3, 7, 7)..close());
+      canvas.restore();
+    }
     oval(_deep, 43, 66, 80, 70);
     oval(_leaf, 47, 52, 76, 77);
     oval(_lime, 64, 74, 54, 51);
@@ -135,28 +155,45 @@ class _TimiPainter extends CustomPainter {
     shape(_cream, Path()..moveTo(56, 62)..cubicTo(59, 41, 74, 43, 82, 54)
       ..cubicTo(95, 41, 115, 42, 120, 63)..cubicTo(121, 82, 95, 98, 72, 86)
       ..quadraticBezierTo(54, 81, 56, 62)..close());
-    final blinking = !reduced && !speaking && animation.value > .91;
+    final blinking = !speaking && phase > .73 && phase < .81;
     for (final x in [73.0, 105.0]) {
       if (win) {
         canvas.drawPath(Path()..moveTo(x-6, 64)..quadraticBezierTo(x, 55, x+6, 64),
           paint..color = _ink..style = PaintingStyle.stroke..strokeWidth = 3.2..strokeCap = StrokeCap.round);
         paint.style = PaintingStyle.fill;
       } else {
-        oval(_ink, x-4+(thinking?2:0), 58, 8, blinking?2.5:11);
-        if (!blinking) oval(Colors.white, x-2+(thinking?2:0), 59, 2.5, 3.5);
+        final eye = x + (thinking ? 2 : 0);
+        final eyeY = 58 + droop * 2.4;
+        oval(_ink, eye - 4, eyeY, 8, blinking ? 2.5 : missed ? 8.5 : 11);
+        if (!blinking) oval(Colors.white, eye - 2, eyeY + 1, 2.5, 3.5);
+        if (missed) {
+          final slope = x < 80 ? -1 : 1;
+          canvas.drawPath(Path()..moveTo(x - 6, 54 - slope * 2)..quadraticBezierTo(x, 52, x + 6, 54 + slope * 2),
+            paint..color = _ink..style = PaintingStyle.stroke..strokeWidth = 2.5..strokeCap = StrokeCap.round);
+          paint.style = PaintingStyle.fill;
+        }
       }
     }
     oval(const Color(0xffe7a677), 62, 72, 9, 4);
     oval(const Color(0xffe7a677), 109, 72, 9, 4);
-    final open = speaking ? 5 + 5 * beat.abs() : 3.0;
-    oval(const Color(0xffa95432), 80, 73, 18, open);
-    shape(_gold, Path()..moveTo(78, 70)..quadraticBezierTo(88, 60, 99, 70)
-      ..quadraticBezierTo(100, 77, 88, 77)..quadraticBezierTo(82, 76, 78, 70)..close());
-    oval(const Color(0xffffe8a0), 85, 67, 9, 3);
+    final open = win ? 9 + 9 * dance.abs() : speaking ? 5 + 5 * beat.abs() : 3.0;
+    if (missed) {
+      shape(_gold, Path()..moveTo(78, 77)..quadraticBezierTo(88, 64, 99, 76)
+        ..quadraticBezierTo(98, 82, 88, 76)..quadraticBezierTo(82, 78, 78, 77)..close());
+      canvas.drawPath(Path()..moveTo(81, 77)..quadraticBezierTo(89, 70, 97, 77),
+        paint..color = const Color(0xffa95432)..style = PaintingStyle.stroke..strokeWidth = 1.6..strokeCap = StrokeCap.round);
+      paint.style = PaintingStyle.fill;
+    } else {
+      oval(const Color(0xffa95432), 79, 72, 21, open);
+      if (win) oval(const Color(0xffee936e), 84, 73 + open * .51, 12, open * .38);
+      shape(_gold, Path()..moveTo(78, 70)..quadraticBezierTo(88, 60, 99, 70)
+        ..quadraticBezierTo(100, 77, 88, 77)..quadraticBezierTo(82, 76, 78, 70)..close());
+      oval(const Color(0xffffe8a0), 85, 67, 9, 3);
+    }
 
     canvas.save();
     canvas.translate(58, 94);
-    canvas.rotate(win ? -.48 + .16 * beat : -.10 - .085 * beat);
+    canvas.rotate(win ? .76 + .56 * dance : missed ? -.34 : -.10 - .085 * beat);
     shape(_deep, Path()..moveTo(3, -9)..cubicTo(-8, -19, -20, -7, -16, 6)
       ..quadraticBezierTo(-12, 23, 11, 22)..quadraticBezierTo(24, 12, 16, 3)..close());
     shape(_leaf, Path()..moveTo(1, -7)..cubicTo(-8, -13, -14, -6, -12, 5)

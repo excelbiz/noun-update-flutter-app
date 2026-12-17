@@ -12,11 +12,6 @@ bool _handlerBound=false;
 
 bool get studyVoiceSupported => !kIsWeb && defaultTargetPlatform==TargetPlatform.android;
 
-Future<void> playStudyCue(bool success) async {
-  if(!studyVoiceSupported)return;
-  try { await _audio.invokeMethod<void>('cue',success); } catch (_) {}
-}
-
 List<String> studyPassages(String text,{int limit=425}) {
   final passages=<String>[];
   for(final paragraph in text.split(RegExp(r'\n\s*\n'))){

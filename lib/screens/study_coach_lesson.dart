@@ -10,6 +10,7 @@ import '../core/api_client.dart';
 import '../core/appearance.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_answer_feedback.dart';
 import '../widgets/study_coach_avatar.dart';
 import '../widgets/study_sprint_reader.dart';
 import '../widgets/study_sprint_ui.dart';
@@ -138,7 +139,12 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
       setState(() => _pending = true);
       return;
     }
-    setState(() { _pending = false; _result = result; _requestId = null; });
+    setState(() {
+      _pending = false;
+      _result = result['correct'] is bool || result['error'] != null ? result :
+        {'error': 'Your answer could not be checked. Refresh the lesson and try again.'};
+      _requestId = null;
+    });
     _go(_Step.feedback);
     if (result['correct'] == true && Appearance.instance.hapticFeedback) {
       unawaited(HapticFeedback.lightImpact());
@@ -270,9 +276,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
   CoachMood get _mood {
     if (_voice?.value.isPlaying == true || _deviceReading) return CoachMood.speaking;
     if (_sending || _downloading) return CoachMood.thinking;
-    if (_step == _Step.feedback || _step == _Step.recap) {
-      return _result?['correct'] == true ? CoachMood.celebrating : CoachMood.encouraging;
-    }
+    if (_step == _Step.recap) return CoachMood.encouraging;
     return CoachMood.idle;
   }
 
@@ -404,12 +408,15 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
         TextButton(onPressed: () => _go(_Step.concept), child: const Text('Review the concept')),
       ],
       _Step.feedback => [
-        if(correct)SprintCelebration(title:'Answer correct',message:'${_result?['explanation']??''}',
-          xp:(_result?['points_awarded'] as num? ?? 0).toInt())
-        else Semantics(liveRegion: true, child: _copy(
-          _result?['error'] != null ? 'Answer needs attention' : correct ? 'Answer correct' : 'Try a different approach',
-          _result?['error'] ?? _result?['explanation'] ?? '',
-        )),
+        if (_result?['error'] != null)
+          Semantics(liveRegion: true, child: _copy('Answer needs attention', _result?['error']))
+        else if (correct)
+          StudyAnswerFeedback(correct: true, title: 'Answer correct', message: '${_result?['explanation'] ?? ''}',
+            xp: (_result?['points_awarded'] as num? ?? 0).toInt(), muted: _muted)
+        else
+          StudyAnswerFeedback(correct: false, title: 'Try a different approach',
+            message: 'One missed answer is a chance to practise. Look at the explanation and have another go.',
+            explanation: '${_result?['explanation'] ?? ''}', muted: _muted),
         if (_result?['error'] != null)
           FilledButton(onPressed: _load, child: const Text('Refresh lesson'))
         else if (correct) ...[
@@ -467,7 +474,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
             const ApiException('Connect to the internet to refresh your Study Coach access.'), _load)) :
           lesson == null ? const SizedBox.shrink() :
           ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 10, 16, 26), children: [
-            if(_step!=_Step.feedback || _result?['correct']!=true)
+            if(_step!=_Step.feedback || _result?['error']!=null)
               SprintHero(title:'${lesson.data['title']}',mood:_mood,onCoachTap:()=>_ask(lesson),
                 kicker:'${lesson.data['course']} · ${widget.target.sample?'Free sample':'Coached lesson'}',
                 message:lesson.cached?'Downloaded lesson · available offline':'Read or listen, then practise one idea.'),

@@ -110,7 +110,7 @@ class SprintCelebration extends StatefulWidget {
 }
 
 class _SprintCelebrationState extends State<SprintCelebration> with SingleTickerProviderStateMixin {
-  late final _motion=AnimationController(vsync:this,duration:const Duration(milliseconds:850));
+  late final _motion=AnimationController(vsync:this,duration:const Duration(milliseconds:1200));
   bool _started=false;
 
   @override

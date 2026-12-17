@@ -12,6 +12,7 @@ on:
       - codex/scholar-academic-foundation
       - codex/animated-study-coach
       - codex/study-sprints
+      - codex/study-answer-reactions
 
 permissions:
   contents: read
@@ -172,8 +173,11 @@ jobs:
             --dart-define=ADMOB_TEST_ADS=false \
             --dart-define="ONESIGNAL_APP_ID=$ONESIGNAL_APP_ID"
           mkdir -p play-dist
-          cp build/app/outputs/bundle/release/app-release.aab play-dist/NOUN-Update-0.10.29-Play-Unsigned.aab
-          python tools/check_play_bundle.py play-dist/NOUN-Update-0.10.29-Play-Unsigned.aab
+          VERSION="$(sed -nE 's/^version: ([^+]+)\+.*/\1/p' pubspec.yaml)"
+          test -n "$VERSION"
+          BUNDLE="play-dist/NOUN-Update-$VERSION-Play-Unsigned.aab"
+          cp build/app/outputs/bundle/release/app-release.aab "$BUNDLE"
+          python tools/check_play_bundle.py "$BUNDLE"
           sha256sum play-dist/*.aab > play-dist/SHA256SUMS.txt
 
       - name: Upload the verified Google Play App Bundle

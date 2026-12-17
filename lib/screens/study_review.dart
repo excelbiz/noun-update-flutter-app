@@ -3,8 +3,10 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
+import '../core/study_coach_store.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_answer_feedback.dart';
 import '../widgets/study_review_turtle.dart';
 import '../widgets/study_sprint_ui.dart';
 
@@ -195,11 +197,14 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
     if (_busy || _result != null) return;
     setState(() => _busy = true);
     try {
-      final result = await widget.api.postJson(
+      final result = coachPayload(await widget.api.postJson(
         choice != null ? '/study-hub/mistake-retry' : '/study-hub/mistake-rate',
         {'id': widget.row['id'], if (choice != null) 'selected_index': choice else 'remembered': recalled == true},
-      );
-      if (mounted) setState(() => _result = result);
+      ));
+      if (mounted) setState(() => _result = {
+        ...result,
+        if (result['correct'] == null && recalled != null) 'correct': recalled,
+      });
     } catch (error) {
       if (mounted) nuMessage(context, error);
     } finally {
@@ -215,6 +220,7 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
     final result = _result;
     return NuPage(
       title: 'Revision retry',
+      actions: const [StudySoundButton()],
       child: ListView(padding: const EdgeInsets.all(16), children: [
         NuTitle('${row['question'] ?? 'Review question'}'),
         if (_busy) const LinearProgressIndicator(minHeight: 2),
@@ -228,11 +234,15 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
           FilledButton(onPressed: _busy ? null : () => _rate(recalled: true), child: const Text('I remembered')),
           OutlinedButton(onPressed: _busy ? null : () => _rate(recalled: false), child: const Text('Review again')),
         ] else ...[
-          if(result['correct']==true)
-            SprintCelebration(title:'Well remembered',message:'${result['mastery_pct'] ?? 0}% mastery · review progress synced',
-              character: const StudyReviewTurtle(size: 132, celebrating: true))
-          else NuTitle('Keep practising',subtitle:'${result['mastery_pct'] ?? 0}% mastery · review progress synced'),
-          if ('${result['explanation'] ?? ''}'.trim().isNotEmpty)
+          if (result['correct'] == true)
+            StudyAnswerFeedback(correct: true, title: 'Well remembered',
+              message: '${result['mastery_pct'] ?? 0}% mastery · review progress synced')
+          else if (result['correct'] == false)
+            StudyAnswerFeedback(correct: false, title: 'Keep practising',
+              message: 'Take your time with this one. You can come back to it in the notebook.',
+              explanation: '${result['explanation'] ?? ''}'.trim())
+          else NuTitle('Review saved', subtitle: '${result['mastery_pct'] ?? 0}% mastery · review progress synced'),
+          if (result['correct'] != false && '${result['explanation'] ?? ''}'.trim().isNotEmpty)
             NuPanel(child: Text('${result['explanation']}')),
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to notebook')),
         ],

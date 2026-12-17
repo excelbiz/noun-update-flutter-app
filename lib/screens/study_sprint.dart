@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:html/parser.dart' as html;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
 import '../core/appearance.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
+import '../widgets/study_answer_feedback.dart';
 import '../widgets/study_coach_avatar.dart';
 import '../widgets/study_sprint_reader.dart';
 import '../widgets/study_sprint_ui.dart';
@@ -35,7 +35,6 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
   _SprintStep? _step;
   int? _selected;
   bool _saving=false,_reading=false,_reveal=false;
-  bool _sounds=false;
   String? _receiptKey;
   Map<String,dynamic>? _result;
   Object? _submitError;
@@ -62,24 +61,6 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
     return coachPayload(await widget.api!.getJson('/study-hub/module?module=${widget.module}'));
   }
 
-  @override
-  void initState(){
-    super.initState();
-    unawaited(_loadSound());
-  }
-
-  Future<void> _loadSound() async{
-    try{
-      final value=(await SharedPreferences.getInstance()).getBool('nu-learning-sounds')??true;
-      if(mounted)setState(()=>_sounds=value);
-    }catch(_){}
-  }
-
-  Future<void> _toggleSound() async{
-    setState(()=>_sounds=!_sounds);
-    try{await (await SharedPreferences.getInstance()).setBool('nu-learning-sounds',_sounds);}catch(_){}
-  }
-
   void _move(_SprintStep step){
     setState((){_step=step;_reading=false;_submitError=null;});
     if(_scroll.hasClients)_scroll.jumpTo(0);
@@ -97,7 +78,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
         received=coachPayload(await widget.api!.postJson('/study-hub/complete?module=${widget.module}',{
           'request_id':_receiptKey,if(answer!=null)'answer':answer,
         }));
-        if(received['completed'] is! bool && received['correct'] is! bool){
+        if(answer!=null ? received['correct'] is! bool : received['completed'] is! bool){
           throw const ApiException('The activity did not return a result. Try saving again.');
         }
       }
@@ -106,7 +87,6 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
       _receiptKey=null;
       final passed=received['correct']!=false && received['completed']==true;
       _move(passed?_SprintStep.finished:_SprintStep.feedback);
-      if(_sounds)unawaited(playStudyCue(passed));
       if(passed && Appearance.instance.hapticFeedback)unawaited(HapticFeedback.mediumImpact());
     }catch(error){
       if(mounted)setState(()=>_submitError=error);
@@ -235,8 +215,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
   @override
   Widget build(BuildContext context)=>NuPage(
     title:widget.warmUp?'Quick warm-up':'Study sprint',
-    actions:[IconButton(tooltip:_sounds?'Mute study sounds':'Turn on study sounds',onPressed:_toggleSound,
-      icon:Icon(_sounds?Icons.volume_up_outlined:Icons.volume_off_outlined))],
+    actions:const [StudySoundButton()],
     child:FutureBuilder<Map<String,dynamic>>(future:_lesson,builder:(context,snapshot){
       if(snapshot.hasError)return Center(child:AsyncError(snapshot.error!,()=>setState(()=>_lesson=_load())));
       if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
@@ -254,24 +233,23 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
       final title=_plain(data['title']);
       final held=data['completed']==true;
       final xp=int.tryParse('${_result?['points_awarded']}')??0;
-      final mood=_reading?CoachMood.speaking:_saving?CoachMood.thinking:feedback?CoachMood.encouraging:CoachMood.idle;
+      final mood=_reading?CoachMood.speaking:_saving?CoachMood.thinking:CoachMood.idle;
       return ListView(controller:_scroll,padding:const EdgeInsets.fromLTRB(16,10,16,28),children:[
         if(finish)...[
-          SprintCelebration(title:widget.warmUp?'You started. That counts.':quiz?'Knowledge check complete':'Lesson complete',
+          StudyAnswerFeedback(correct:true,title:widget.warmUp?'You started. That counts.':quiz?'Knowledge check complete':'Lesson complete',
             message:selectedFeedback.isNotEmpty?selectedFeedback:widget.warmUp?'Take that one-idea approach into your next study session.':
               'Your learning path is up to date.',xp:xp),
-        ]else...[
+        ]else if(!feedback)...[
           SprintHero(title:title.isEmpty?(quiz?'Knowledge check':'Course lesson'):title,
             kicker:widget.warmUp?'Study with Timi':(course.isEmpty?'Study with Timi':course),
             message:switch(step){
               _SprintStep.read=>'Read or listen to one passage, then try to recall it.',
               _SprintStep.recall=>'Give your memory a moment to work.',
-              _SprintStep.feedback=>'Use the feedback to guide your next answer.',
               _=>'Take a moment to choose an answer.',
             },mood:mood,onCoachTap:()=>_ask(notes,quiz)),
           const SizedBox(height:14),
-          SprintSteps(count:3,active:feedback?1:step==_SprintStep.recall?1:0,
-            label:feedback?'Feedback':quiz?'Choose an answer':step==_SprintStep.recall?'Recall the idea':'Learn the idea'),
+          SprintSteps(count:3,active:step==_SprintStep.recall?1:0,
+            label:quiz?'Choose an answer':step==_SprintStep.recall?'Recall the idea':'Learn the idea'),
         ],
         const SizedBox(height:12),
         ...switch(step){
@@ -279,12 +257,10 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
           _SprintStep.recall=>_recall(lesson,notes,held),
           _SprintStep.ask=>_question(data,options),
           _SprintStep.feedback=>[
-            Semantics(liveRegion:true,child:SprintPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Text('Have another go',style:Theme.of(context).textTheme.titleLarge),
-              if(selectedFeedback.isNotEmpty)Text(selectedFeedback,style:Theme.of(context).textTheme.bodyLarge),
-              if(correctAnswer.isNotEmpty)Text('The course key points to “$correctAnswer”.'),
-              if(selectedFeedback.isEmpty&&correctAnswer.isEmpty) const Text('Read the question again and try a different choice.'),
-            ]))),
+            StudyAnswerFeedback(correct:false,title:'Have another go',
+              message:'That was a tricky one. Take a breath and try it again.',
+              explanation:[if(selectedFeedback.isNotEmpty)selectedFeedback,
+                if(correctAnswer.isNotEmpty)'The course key points to “$correctAnswer”.'].join('\n\n')),
             FilledButton(onPressed:(){
               _selected=null;_result=null;_move(_SprintStep.ask);
             },child:const Text('Try again')),
