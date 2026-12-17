@@ -127,9 +127,14 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
   Future<List<Map<String, dynamic>>> _load() async =>
       records((await widget.api.getJson('/study-hub/mistakes?limit=40'))['items']);
 
+  void _refresh() {
+    final next = _load();
+    setState(() { _mistakes = next; });
+  }
+
   Future<void> _openRetry(Map<String, dynamic> row) async {
     await pushNu(context, _RetryWebsiteMistake(api: widget.api, row: row));
-    if (mounted) setState(() => _mistakes = _load());
+    if (mounted) _refresh();
   }
 
   Widget _daraCard(Map<String, dynamic>? nextQuestion) {
@@ -163,7 +168,7 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
     child: FutureBuilder<List<Map<String, dynamic>>>(
       future: _mistakes,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, () => setState(() => _mistakes = _load())));
+        if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, _refresh));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final rows = snapshot.data!;
         final nextQuestion = rows.isEmpty ? null : rows.firstWhere((row) => row['due'] == true, orElse: () => rows.first);

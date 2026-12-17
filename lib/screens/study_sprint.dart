@@ -217,7 +217,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
     title:widget.warmUp?'Quick warm-up':'Study sprint',
     actions:const [StudySoundButton()],
     child:FutureBuilder<Map<String,dynamic>>(future:_lesson,builder:(context,snapshot){
-      if(snapshot.hasError)return Center(child:AsyncError(snapshot.error!,()=>setState(()=>_lesson=_load())));
+      if(snapshot.hasError)return Center(child:AsyncError(snapshot.error!,()=>setState((){_lesson=_load();})));
       if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
       final data=snapshot.data!;
       final lesson=data['lesson'] as Map? ?? const {};
@@ -259,8 +259,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
           _SprintStep.feedback=>[
             StudyAnswerFeedback(correct:false,title:'Have another go',
               message:'That was a tricky one. Take a breath and try it again.',
-              explanation:[if(selectedFeedback.isNotEmpty)selectedFeedback,
-                if(correctAnswer.isNotEmpty)'The course key points to “$correctAnswer”.'].join('\n\n')),
+              explanation:selectedFeedback,courseAnswer:correctAnswer),
             FilledButton(onPressed:(){
               _selected=null;_result=null;_move(_SprintStep.ask);
             },child:const Text('Try again')),

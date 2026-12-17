@@ -65,10 +65,10 @@ class _StudySoundButtonState extends State<StudySoundButton> {
 /// A saved answer changes both characters and plays one optional local cue.
 class StudyAnswerFeedback extends StatefulWidget {
   const StudyAnswerFeedback({super.key, required this.correct, required this.title, required this.message,
-    this.explanation = '', this.xp = 0, this.muted = false});
+    this.explanation = '', this.courseAnswer = '', this.xp = 0, this.muted = false});
 
   final bool correct, muted;
-  final String title, message, explanation;
+  final String title, message, explanation, courseAnswer;
   final int xp;
 
   @override
@@ -187,6 +187,10 @@ class _StudyAnswerFeedbackState extends State<StudyAnswerFeedback> with WidgetsB
         if (widget.explanation.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text(widget.explanation, style: theme.textTheme.bodyMedium?.copyWith(height: 1.45)),
+        ],
+        if (widget.courseAnswer.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text('Course answer: ${widget.courseAnswer}', style: theme.textTheme.bodyMedium),
         ],
       ],
     )));
