@@ -415,6 +415,9 @@ class ApiClient {
     final timeout = Duration(seconds: path.startsWith('/course-summary') ? 300
       : path == '/tma-solver/answer' || uri.path == '/study-hub/generate' ? 225 : path.startsWith('/pop-bank/') ? 160 : 60);
     final headers = await _headers(path);
+    if (uri.path.startsWith('/study-hub/coach-') && generation != sessionGeneration) {
+      throw const ApiException('Your Study Hub session changed.', statusCode: 401, code: 'SESSION_CHANGED');
+    }
     if (idempotencyKey != null) {
       headers['Idempotency-Key'] = idempotencyKey;
     }
@@ -428,6 +431,9 @@ class ApiClient {
     if (response.statusCode == 401 && _central(path) && !path.startsWith('/auth/') && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       final retryHeaders = await _headers(path);
+      if (uri.path.startsWith('/study-hub/coach-') && generation != sessionGeneration) {
+        throw const ApiException('Your Study Hub session changed.', statusCode: 401, code: 'SESSION_CHANGED');
+      }
       if (idempotencyKey != null) retryHeaders['Idempotency-Key'] = idempotencyKey;
       response = await _client.post(_uri(path), headers: retryHeaders,
         body: jsonEncode(body)).timeout(timeout);

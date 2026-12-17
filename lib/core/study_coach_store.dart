@@ -137,7 +137,14 @@ class StudyCoachStore extends ChangeNotifier {
     final expires = _expiry(data['active'] == true ? data['coach_offline_seconds'] : (available ? _maxLease : 0), now);
     try {
       final dir = await _space(create: available);
-      if (dir != null) await _remember(dir, 'home', {...data, 'wallet_ready': false}, now, expires);
+      if (dir != null) {
+        await _remember(dir, 'home', {...data, 'wallet_ready': false}, now, expires);
+        if (data['active'] != true) {
+          await for (final file in dir.list(followLinks: false)) {
+            if (file is File && RegExp(r'lesson_[1-9][0-9]*_member\.json$').hasMatch(file.path)) await file.delete();
+          }
+        }
+      }
     } on FileSystemException { /* The live Study Hub is still usable. */ }
   }
 
@@ -150,7 +157,7 @@ class StudyCoachStore extends ChangeNotifier {
     final name = RegExp(r'^lesson_[1-9][0-9]*_(member|sample)\.json$');
     await for (final file in dir.list(followLinks: false)) {
       final leaf = file.uri.pathSegments.last;
-      if (!name.hasMatch(leaf)) continue;
+      if (!name.hasMatch(leaf) || (leaf.endsWith('_member.json') && saved.data['active'] != true)) continue;
       final lesson = await _cached(dir, leaf.substring(0, leaf.length - 5));
       if (lesson != null) offline.add({...lesson.data, 'sample': leaf.endsWith('_sample.json')});
     }
@@ -302,18 +309,22 @@ class StudyCoachStore extends ChangeNotifier {
     final generation = api.sessionGeneration;
     final dir = await _space();
     if (dir == null) return;
+    final deferred = <String>{};
     try {
       while (generation == api.sessionGeneration) {
         final state = await _read(dir, 'answers');
-        final pending = state['pending'] as List? ?? [];
+        final pending = (state['pending'] as List? ?? []).where((item) => !deferred.contains(item['request_id'])).toList();
         if (pending.isEmpty || generation != api.sessionGeneration) break;
         final attempt = Map<String, dynamic>.from(pending.first as Map);
         Map<String, dynamic> result;
         try {
           result = await _sendAnswer(attempt);
         } on ApiException catch (error) {
-          if (temporary(error) || error.statusCode == 401 || error.statusCode == 429 ||
-              error.code == 'HUB_MEMBERSHIP') break;
+          if (temporary(error) || error.statusCode == 401 || error.statusCode == 429) break;
+          if (error.code == 'HUB_MEMBERSHIP') {
+            deferred.add(attempt['request_id'] as String);
+            continue;
+          }
           result = {'error': studentMessage(error), 'answer_index': attempt['answer_index']};
         }
         if (generation != api.sessionGeneration) break;

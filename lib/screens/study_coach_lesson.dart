@@ -74,11 +74,12 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
       if (!mounted) return;
       final saved = await widget.store.answerState(widget.target, loaded.revision);
       if (!mounted) return;
+      final queued = saved?['pending'] == true;
       setState(() {
         _lesson = loaded;
         _result = null;
-        _selected = saved?['pending'] == true ? saved?['answer_index'] as int? : null;
-        _pending = saved?['pending'] == true;
+        _selected = queued ? (saved?['answer_index'] as int?) : null;
+        _pending = queued;
         _step = _pending ? _Step.practice : _Step.introduction;
         _requestId = null;
         _audioError = null;
@@ -89,7 +90,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
         _leaseTimer = Timer(remaining, () {
           if (!mounted) return;
           unawaited(_dropVoice());
-          if (loaded.cached) setState(() => _sessionExpired = true);
+          setState(() => _sessionExpired = true);
         });
       }
       unawaited(widget.store.recordVisit(widget.target, loaded));
