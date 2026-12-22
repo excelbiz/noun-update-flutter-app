@@ -110,6 +110,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     if (code.isEmpty && signedIn && requireCourse) {
       nuMessage(context, 'Enter a course code to find saved POP papers.');
     }
+    FocusManager.instance.primaryFocus?.unfocus();
     final next = _load(code, difficulty);
     setState(() { searchedCourse = code; papers = next; preparationError = null; });
   }
@@ -167,42 +168,43 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       if (widget.courses.isNotEmpty)
         Wrap(spacing: 5, children: [
           for (final code in widget.courses.take(8))
-            ActionChip(label: Text(code), onPressed: () { course.text = code; search(); }),
+            ActionChip(label: Text(code), onPressed: preparing ? null : () { course.text = code; search(); }),
         ]),
       TextField(controller: course, textCapitalization: TextCapitalization.characters,
-        maxLength: 32, textInputAction: TextInputAction.search, onSubmitted: (_) => search(),
+        maxLength: 32, readOnly: preparing, textInputAction: TextInputAction.search, onSubmitted: (_) => search(),
+        onChanged: (_) => setState(() {}),
         decoration: const InputDecoration(labelText: 'Course code', hintText: 'e.g. MTH301',
           counterText: '', prefixIcon: Icon(Icons.search_rounded))),
       const SizedBox(height: 9),
-      DropdownButtonFormField<String>(
-        initialValue: difficulty,
-        decoration: const InputDecoration(labelText: 'Difficulty'),
-        items: [for (final option in _difficulties.entries)
-          DropdownMenuItem(value: option.key, child: Text(option.value))],
-        onChanged: (value) { setState(() => difficulty = value ?? ''); search(requireCourse: false); }),
-      const SizedBox(height: 10),
-      GlassAction(label: preparing?'Preparing your paper…':'Start written practice',icon:Icons.edit_note,
-        onPressed:preparing||signingIn?null:prepare),
-      if(preparing) const LinearProgressIndicator(semanticsLabel:'Preparing POP practice paper'),
-      if(preparationError!=null) StudyError(feature:'Written practice',error:preparationError!,retry:prepare),
-      TextButton.icon(onPressed:preparing?null:search, icon:const Icon(Icons.search),label:const Text('Find saved POP papers')),
-      const NuTitle('POP practice papers'),
-      if (!signedIn && widget.onSignIn != null)
-        GlassAction(label: 'Sign in to find website practice papers', icon: Icons.login,
-          onPressed: signingIn ? null : signIn),
       FutureBuilder<_PopSearch>(future: papers, builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
-        if (snapshot.data?.mockCourse case final String code) {
+        final ready = snapshot.connectionState == ConnectionState.done;
+        final mockCourse = snapshot.data?.mockCourse;
+        if (ready && mockCourse != null && mockCourse == exactCourseCode(course.text)) {
           final openMock = widget.onMock;
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            StudyNotice(title: '$code is an e-exam course', message: 'Practise this course in Mock E-Exam.'),
-            if (openMock != null) GlassAction(label: 'Open Mock E-Exam', icon: Icons.computer_outlined,
-              onPressed: () => openMock(code)),
-          ]);
+          return StudyNotice(title: '$mockCourse is an e-exam course', message: 'Practise this course in Mock E-Exam.',
+            action: openMock == null ? null : 'Open Mock E-Exam',
+            onTap: openMock == null ? null : () => openMock(mockCourse));
         }
         final rows = snapshot.data?.items ?? [];
-        if (snapshot.hasError || rows.isEmpty) return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          DropdownButtonFormField<String>(
+            initialValue: difficulty,
+            decoration: const InputDecoration(labelText: 'Difficulty'),
+            items: [for (final option in _difficulties.entries)
+              DropdownMenuItem(value: option.key, child: Text(option.value))],
+            onChanged: preparing ? null : (value) { setState(() => difficulty = value ?? ''); search(requireCourse: false); }),
+          const SizedBox(height: 10),
+          GlassAction(label: preparing ? 'Preparing your paper…' : 'Start written practice', icon: Icons.edit_note,
+            onPressed: preparing || signingIn ? null : prepare),
+          if (preparing) const LinearProgressIndicator(semanticsLabel: 'Preparing POP practice paper'),
+          if (preparationError != null) StudyError(feature: 'Written practice', error: preparationError!, retry: prepare),
+          TextButton.icon(onPressed: preparing ? null : search, icon: const Icon(Icons.search), label: const Text('Find saved POP papers')),
+          const NuTitle('POP practice papers'),
+          if (!signedIn && widget.onSignIn != null)
+            GlassAction(label: 'Sign in to find website practice papers', icon: Icons.login,
+              onPressed: signingIn ? null : signIn),
+          if (!ready) const LinearProgressIndicator()
+          else if (snapshot.hasError || rows.isEmpty) ...[
             if (snapshot.hasError)
               StudyError(feature: popTitle, error: snapshot.error!, retry: search)
             else StudyNotice(
@@ -217,10 +219,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
               subtitle: 'Find available exam papers while more written practice is published.',
               onTap: () => pushNu(context, NativePastQuestions(api: widget.api, course: course.text, courses: widget.courses)),
             ),
-          ]);
-
-        return Column(children: [
-          for (final row in rows)
+          ] else for (final row in rows)
             GlassRow(icon: Icons.description_outlined,
               title: '${row['course_code']} · ${row['title']}',
               subtitle: '${_difficulties[row['difficulty']] ?? 'Practice'} · ${row['question_count']} written questions',

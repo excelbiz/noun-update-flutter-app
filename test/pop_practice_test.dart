@@ -130,9 +130,11 @@ void main() {
       initialCourse: 'GST302', onMock: (code) => mock = code)));
     await tester.pumpAndSettle();
     expect(find.text('GST302 is an e-exam course'), findsOneWidget);
+    expect(find.text('Start written practice'), findsNothing);
     final button = find.text('Open Mock E-Exam');
     await tester.ensureVisible(button);
-    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button.hitTestable());
     expect(mock, 'GST302');
     expect(api.requests, ['/pop-bank?course=GST302']);
   });
