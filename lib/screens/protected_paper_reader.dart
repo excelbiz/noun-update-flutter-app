@@ -199,8 +199,12 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
       }
       if (!mounted || !_sameAccount) return;
       setState(() => _bookmark = remove ? null : page);
-      nuMessage(context, remove ? 'Bookmark removed.'
-          : position == null ? 'Page $page marked for this reading session.' : 'Bookmarked page $page.');
+      final message = remove ? 'Bookmark removed.'
+          : position == null ? 'Page $page marked for this reading session.' : 'Bookmarked page $page.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(message), behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 72), duration: const Duration(seconds: 2),
+      ));
     } catch (_) {
       if (mounted && _sameAccount) nuMessage(context, 'Could not save your page bookmark.');
     } finally {
