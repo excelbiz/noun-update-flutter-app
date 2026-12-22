@@ -125,6 +125,8 @@ final class NuWebsitePopBank
             if ($saved!==null) return self::forStudent($saved,false);
             $hour = (string)intdiv(time(),3600);
             try {
+                // A paid generation request is useful only if the site can store the exact paper.
+                $this->rows('SELECT id,course_code,difficulty,paper_json,created_at FROM nu_mobile_pop_papers LIMIT 0');
                 $limit = $this->database->prepare('INSERT INTO nu_mobile_pop_preparation_limits(account_id,window_hour,requests)
                     VALUES(?,?,1) ON DUPLICATE KEY UPDATE requests=IF(window_hour=VALUES(window_hour),requests+1,1),window_hour=VALUES(window_hour)');
                 if (!$limit || !$limit->execute([(string)$accountId,$hour])) {
@@ -132,8 +134,8 @@ final class NuWebsitePopBank
                 }
                 $limit->close();
             } catch (RuntimeException $error) {
-                if ($error->getCode()!==1146) throw $error;
-                throw new NuFailure(503,'POP_PREPARATION_SETUP','New POP papers need the updated POP grading tables on the website.');
+                if (!in_array((int)$error->getCode(),[1054,1146],true)) throw $error;
+                throw new NuFailure(503,'POP_PREPARATION_SETUP','New POP papers need the website’s exam tables. Check POP Exam Practice in Power Space → Study Setup.');
             }
             $requests = (int)($this->rows('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=?',(string)$accountId)[0]['requests']??0);
             if ($requests>4) throw new NuFailure(429,'POP_PREPARATION_LIMIT','You can still open saved papers. Try preparing a new one later.');

@@ -13,9 +13,9 @@ Future<String?> saveStudentPdf(String title, {String? filePath, Uint8List? bytes
   final saver = FileSaver.instance;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     try {
-      await saver.saveToDownloads(name: boundedName, filePath: filePath, bytes: bytes,
+      final saved = await saver.saveToDownloads(name: boundedName, filePath: filePath, bytes: bytes,
         fileExtension: 'pdf', mimeType: MimeType.pdf, subfolder: 'NOUN Update');
-      return 'Downloads/NOUN Update';
+      if (saved != null && saved.isNotEmpty) return 'Downloads/NOUN Update';
     } on PlatformException {
       // The system picker also works on older Android without a storage grant.
     } on UnsupportedError {

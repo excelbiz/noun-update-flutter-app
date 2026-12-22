@@ -113,6 +113,10 @@ file_put_contents($root.'/nu-mobile/config.local.php','<?php return '.var_export
 ],true).';');
 file_put_contents($root.'/includes/central-auth.php', <<<'PHP'
 <?php
+if (($_GET['fixture_buffered_pdf']??'')==='1') {
+    ob_start();
+    echo 'Unrelated website include output';
+}
 const NU_AUTH_COOKIE='nu_test_auth';
 function nu_auth_pdo(): PDO {return new PDO('mysql:host=127.0.0.1;dbname=nu_mobile_study_auth_test','root','test-only-password');}
 function nu_current_account(bool $touch): ?array {
@@ -161,7 +165,7 @@ function request(string $route,?array $data=null,?string $token='a',array $query
         'header'=>implode("\r\n",$headers),'content'=>$data===null?'':json_encode($data,JSON_THROW_ON_ERROR)]]);
     $res=file_get_contents('http://'.$address.'/api/'.($public?'v1':'central').'/index.php?'.http_build_query(['route'=>$route]+$query),false,$ctx);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$matches);
-    if(str_starts_with((string)$res,'%PDF-')||str_starts_with((string)$res,"\xff\xd8\xff"))return [(int)($matches[1]??0),$res];
+    if(str_starts_with((string)$res,'%PDF-')||str_starts_with((string)$res,"\xff\xd8\xff"))return [(int)($matches[1]??0),$res,$http_response_header];
     return [(int)($matches[1]??0),json_decode((string)$res,true,32,JSON_THROW_ON_ERROR)];
 }
 
@@ -298,6 +302,16 @@ try{
     check(array_column($materialPaper['questions'],'marks')===[25,15,15,15,15,15]
         &&$materialPaper['difficulty']==='hard'&&$materialPaper['cacheStatus']['savedThisRequest']===6,
         'The website engine generates the correct written exam from course text and saves each question');
+    try {
+        decode_structured_output(['status'=>'incomplete','output_text'=>'{"questions":[]}']);
+        throw new RuntimeException('An incomplete provider response must not be published.');
+    } catch (NuFailure $error) {
+        check($error->reason==='POP_GENERATOR_PAPER','An incomplete model response reports a generation failure before saving');
+    }
+    $content->exec('RENAME TABLE nu_mobile_pop_papers TO nu_mobile_pop_papers_fixture');
+    [$status,$json]=request('/pop-bank/prepare',['course_code'=>'CIT411','difficulty'=>'hard']);
+    check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','Missing paper storage is detected before a paid generation request');
+    $content->exec('RENAME TABLE nu_mobile_pop_papers_fixture TO nu_mobile_pop_papers');
     $content->exec('DROP TABLE nu_mobile_pop_preparation_limits');
     [$status,$json]=request('/pop-bank/status');
     check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','POP readiness identifies missing grading setup');
@@ -421,9 +435,13 @@ try{
     check($status===200&&str_starts_with($bytes,"\xff\xd8\xff"),'The buyer receives a rendered page from the private master');
     [$status,$packet]=request($reader.'/page/1',null,'a',['revision'=>$revision,'format'=>'json']);
     check($status===200&&base64_decode($packet['data']['jpeg'],true)===$bytes,'Protected exam summaries also open over JSON');
-    [$status,$secureCopy]=request($reader.'/export',['matric_number'=>'NOU233316694']);
+    [$status,$secureCopy,$headers]=request($reader.'/export',['matric_number'=>'NOU233316694'],'a',['fixture_buffered_pdf'=>'1']);
     check($status===200&&str_starts_with($secureCopy,'%PDF-')&&str_contains($secureCopy,'/Encrypt')
         &&$debits()===5,'An existing summary purchase can save a password-protected PDF without a second debit');
+    check(in_array('X-Noun-Pdf-Sha256: '.hash('sha256',$secureCopy),$headers,true)
+        &&in_array('Content-Length: '.strlen($secureCopy),$headers,true)
+        &&str_ends_with(rtrim($secureCopy),'%%EOF'),
+        'The encrypted export discards buffered website output and sends the exact PDF length and checksum');
     [$status]=request($reader.'/export',['matric_number'=>'NOU233316694'],'b');
     check($status===404,'The encrypted export also checks the buyer’s entitlement');
     [$status]=request($reader.'/read',null,'b');

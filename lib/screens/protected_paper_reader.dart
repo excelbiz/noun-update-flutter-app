@@ -12,7 +12,6 @@ import '../core/app_support.dart';
 import '../core/appearance.dart';
 import '../core/pdf_download.dart';
 import '../core/protected_document.dart';
-import '../core/premium_service.dart';
 import '../widgets/whatsapp_support.dart';
 import '../widgets/native_ui.dart';
 
@@ -53,11 +52,11 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final String _lease = 'reader-${++_nextLease}';
   late final int _account;
-  late final String? _scope = PremiumService.instance.accountId;
   SharedPreferences? _prefs;
+  String? _position;
   bool _resuming = true;
+  bool _savingBookmark = false;
   int? _bookmark;
-  String get _position => 'nu-protected-position-v1.$_scope.${widget.path}';
   SupportContext _support([Object? error]) => SupportContext(
     category: widget._paper == null ? SupportCategory.summaries : SupportCategory.papers,
     origin: widget._paper == null ? 'summary_reader' : 'premium_paper_reader',
@@ -119,12 +118,20 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
     }
     _revision = revision;
     _contents = documentSections(data['contents'], pages);
-    if (_resuming && _scope != null) {
+    if (_resuming) {
       try {
-        _prefs = await SharedPreferences.getInstance();
-        _page = _prefs?.getInt(_position) ?? 1;
-        final bookmarked = _prefs?.getInt('$_position.bookmark');
-        if (bookmarked != null && bookmarked >= 1 && bookmarked <= pages) _bookmark = bookmarked;
+        final scope = await widget.api.accountScope();
+        if (scope != null && mounted && _sameAccount) {
+          final prefs = await SharedPreferences.getInstance();
+          if (mounted && _sameAccount) {
+            final position = 'nu-protected-position-v1.$scope.${widget.path}';
+            _prefs = prefs;
+            _position = position;
+            _page = prefs.getInt(position) ?? 1;
+            final bookmarked = prefs.getInt('$position.bookmark');
+            if (bookmarked != null && bookmarked >= 1 && bookmarked <= pages) _bookmark = bookmarked;
+          }
+        }
       } catch (_) {
         // Reading remains available when local progress storage is unavailable.
       }
@@ -172,18 +179,32 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
   }
 
   Future<void> _savePosition(int page) async {
-    try { await _prefs?.setInt(_position, page); } catch (_) {}
+    final position = _position;
+    if (position == null || !_sameAccount) return;
+    try { await _prefs?.setInt(position, page); } catch (_) {}
   }
 
   Future<void> _markPage() async {
+    if (_savingBookmark || !_sameAccount) return;
     final remove = _bookmark == _page;
     final page = _page;
+    final prefs = _prefs;
+    final position = _position;
+    setState(() => _savingBookmark = true);
     try {
-      final key = '$_position.bookmark';
-      if (remove) { await _prefs?.remove(key); } else { await _prefs?.setInt(key, page); }
-      if (mounted) setState(() => _bookmark = remove ? null : page);
+      if (prefs != null && position != null) {
+        final key = '$position.bookmark';
+        final saved = remove ? await prefs.remove(key) : await prefs.setInt(key, page);
+        if (!saved) throw StateError('Bookmark storage failed');
+      }
+      if (!mounted || !_sameAccount) return;
+      setState(() => _bookmark = remove ? null : page);
+      nuMessage(context, remove ? 'Bookmark removed.'
+          : position == null ? 'Page $page marked for this reading session.' : 'Bookmarked page $page.');
     } catch (_) {
-      if (mounted) nuMessage(context, 'Could not save your page bookmark.');
+      if (mounted && _sameAccount) nuMessage(context, 'Could not save your page bookmark.');
+    } finally {
+      if (mounted) setState(() => _savingBookmark = false);
     }
   }
 
@@ -427,6 +448,7 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
                   ),
                   PopupMenuButton<String>(
                     tooltip: 'Page bookmark',
+                    enabled: !_savingBookmark,
                     icon: Icon(_bookmark == _page ? Icons.bookmark : Icons.bookmark_border),
                     onSelected: (action) {
                       if (action == 'save') unawaited(_markPage());

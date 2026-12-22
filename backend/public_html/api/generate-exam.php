@@ -32,7 +32,9 @@ function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeou
 
     $endpoint = 'https://api.openai.com/v1/responses';
     $apiKey = openai_api_key();
-    $lastError = 'Unknown OpenAI API error.';
+    $httpCode = 0;
+    $transportError = 0;
+    $providerCode = '';
 
     for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
         $requestId = null;
@@ -57,45 +59,36 @@ function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeou
         ]);
 
         $raw = curl_exec($ch);
-        $curlError = curl_error($ch);
+        $transportError = curl_errno($ch);
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
-        if ($raw === false) {
-            $lastError = 'OpenAI network error: ' . ($curlError ?: 'request failed');
-        } else {
-            $decoded = json_decode($raw, true);
-            if ($httpCode >= 200 && $httpCode < 300 && is_array($decoded)) {
-                return [
-                    'data' => $decoded,
-                    'request_id' => $requestId,
-                    'http_code' => $httpCode,
-                ];
-            }
-
-            $apiMessage = is_array($decoded)
-                ? (string)($decoded['error']['message'] ?? $decoded['message'] ?? '')
-                : '';
-            $lastError = $apiMessage !== ''
-                ? $apiMessage
-                : 'OpenAI API request failed with HTTP ' . $httpCode . '.';
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        if ($httpCode >= 200 && $httpCode < 300 && is_array($decoded)) {
+            return ['data'=>$decoded, 'request_id'=>$requestId, 'http_code'=>$httpCode];
         }
+        $providerCode = $decoded['error']['code'] ?? '';
+        if (!is_string($providerCode) || !preg_match('/\A[a-z0-9_]{1,60}\z/i',$providerCode)) $providerCode = '';
 
         // Retry transient rate-limit/server errors once.
-        if ($attempt < $maxAttempts && in_array($httpCode, [408, 409, 429, 500, 502, 503, 504], true)) {
+        if ($attempt < $maxAttempts && $providerCode!=='insufficient_quota'
+            && in_array($httpCode, [408, 409, 429, 500, 502, 503, 504], true)) {
             usleep(500000 * $attempt);
             continue;
         }
 
-        if ($requestId) {
-            error_log('OpenAI request failed. Request ID: ' . $requestId . ' Error: ' . $lastError);
-        } else {
-            error_log('OpenAI request failed. Error: ' . $lastError);
-        }
+        $reference = is_string($requestId) && preg_match('/\A[a-z0-9_-]{1,100}\z/i',$requestId) ? ' request='.$requestId : '';
+        error_log('[NOUN POP] Provider failure HTTP='.$httpCode.' curl='.$transportError.' code='.$providerCode.$reference);
         break;
     }
 
-    throw new RuntimeException($lastError);
+    throw match (true) {
+        $providerCode==='insufficient_quota' => new NuFailure(503,'POP_GENERATOR_QUOTA','The website question service has reached its usage limit. Please try later.'),
+        in_array($httpCode,[400,401,403,404],true) => new NuFailure(503,'POP_GENERATOR_SETUP','The website question service has rejected its configuration. Please contact NOUN Update support.'),
+        $httpCode===429 => new NuFailure(503,'POP_GENERATOR_BUSY','The website question service is busy. Please try again shortly.'),
+        $transportError===28 || in_array($httpCode,[408,504],true) => new NuFailure(504,'POP_GENERATOR_TIMEOUT','The website took too long to prepare the paper. Check saved papers, then try again.'),
+        default => new NuFailure(502,'POP_GENERATOR_UNAVAILABLE','The website question service is temporarily unavailable. Please try again shortly.'),
+    };
 }
 
 function extract_openai_output_text(array $response): string
@@ -130,6 +123,9 @@ function extract_openai_output_text(array $response): string
 
 function decode_structured_output(array $apiData): array
 {
+    if (($apiData['status']??null)==='incomplete') {
+        throw new NuFailure(502,'POP_GENERATOR_PAPER','The website question service stopped before completing the paper. Please try again.');
+    }
     $text = extract_openai_output_text($apiData);
     try {
         $decoded = json_decode($text, true, 512, JSON_THROW_ON_ERROR);
@@ -767,8 +763,9 @@ function nu_generate_pop_paper(mysqli $mysqli, string $courseCode, string $diffi
         throw new NuFailure(422, 'POP_MATERIAL_MISSING', 'Add the extracted course material before generating a practice paper for this course.');
     }
 
-    $materialContext = build_material_context($courseMaterial, 90000);
-    $model = trim((string)cfg('OPENAI_GENERATION_MODEL', 'gpt-5.6-terra'));
+    $materialContext = build_material_context($courseMaterial, $mobile ? 60000 : 90000);
+    $model = trim((string)cfg('OPENAI_GENERATION_MODEL', '')) ?: 'gpt-5.6-terra';
+    $answerLength = $mobile ? 'Keep each model answer focused and under 250 words. Use at most six marking points per question.' : '';
 
     $prompt = <<<PROMPT
 Create a National Open University of Nigeria (NOUN) Pen-on-Paper practice examination for:
@@ -787,6 +784,7 @@ The paper must imitate the academic structure of a typical NOUN POP paper while 
 5. Make questions appropriate for {$difficulty} difficulty and university level.
 6. For every question, provide a detailed model answer grounded in the supplied material.
 7. For every question, provide marking_points. The marks in marking_points for Question 1 MUST sum to 25. For each other question they MUST sum to 15.
+{$answerLength}
 8. Grading guidance should explain what deserves full, partial and low marks.
 9. Do not mention the model answer or marking scheme inside the visible question text.
 
@@ -809,13 +807,13 @@ PROMPT;
             ],
         ],
         'reasoning' => ['effort' => 'low'],
-        'max_output_tokens' => 12000,
+        'max_output_tokens' => $mobile ? 7500 : 12000,
         'store' => false,
     ];
 
     try {
         $api = $request === null
-            ? call_openai_responses($payload, $mobile ? 1 : 2, $mobile ? 110 : 150)
+            ? call_openai_responses($payload, $mobile ? 1 : 2, $mobile ? 80 : 150)
             : $request($payload);
         $structured = decode_structured_output($api['data']);
     } catch (NuFailure $error) {

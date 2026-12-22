@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -165,6 +166,27 @@ class ApiClient {
   Future<bool> hasSession() async {
     final token = await _sessionStore.readAccessToken();
     return token != null && token.isNotEmpty;
+  }
+
+  Future<String?> accountScope() async {
+    final generation = sessionGeneration;
+    if (!await hasSession() || generation != sessionGeneration) return null;
+    String? idFrom(Object? profile) {
+      final id = profile is Map ? profile['id']?.toString() : null;
+      return id != null && RegExp(r'^[1-9][0-9]*$').hasMatch(id) ? id : null;
+    }
+
+    final cached = await _sessionStore.readCachedAccount();
+    if (generation != sessionGeneration) return null;
+    if (cached != null) {
+      try {
+        final id = idFrom(jsonDecode(cached));
+        if (id != null) return id;
+      } on FormatException { /* Ask the account endpoint for a fresh identity. */ }
+    }
+    final response = await getJson('/app/bootstrap');
+    final data = response['data'];
+    return generation == sessionGeneration && data is Map ? idFrom(data['profile']) : null;
   }
 
   Future<void> clearSession(){
@@ -665,9 +687,15 @@ class ApiClient {
         throw const ApiException('The protected download could not be opened.');
       }
       const maxSize = 54 * 1024 * 1024;
+      const incomplete = ApiException('The PDF transfer was incomplete. Try downloading it again.',
+        code: 'READER_DOWNLOAD_INCOMPLETE');
+      final digest = response.headers['x-noun-pdf-sha256']?.trim().toLowerCase();
       final encoding = response.headers['content-encoding']?.trim().toLowerCase();
-      final expected = encoding == null || encoding == 'identity' ? response.contentLength : null;
+      // The server digest refers to the PDF itself, even if a hosting proxy changes its wire encoding.
+      final expected = digest == null && (encoding == null || encoding == 'identity')
+          ? response.contentLength : null;
       if (response.headers['content-type']?.split(';').first.trim().toLowerCase() != 'application/pdf' ||
+          (digest != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) ||
           (expected != null && (expected < 5 || expected > maxSize))) {
         await response.stream.listen(null).cancel();
         throw const ApiException('The server did not send a protected PDF.');
@@ -682,6 +710,7 @@ class ApiClient {
           }
           return chunk;
         }));
+        await file.flush();
       } finally {
         await file.close();
       }
@@ -691,13 +720,19 @@ class ApiClient {
         final trailerSize = min(size, 1024);
         await input.setPosition(size - trailerSize);
         final trailer = await input.read(trailerSize);
-        if ((expected != null && expected != size) || session != _sessionGeneration ||
+        if ((expected != null && expected != size) ||
             ascii.decode(prefix, allowInvalid: true) != '%PDF-' ||
-            !ascii.decode(trailer, allowInvalid: true).trimRight().endsWith('%%EOF')) {
-          throw const ApiException('The download is incomplete. Please try again.');
+            !RegExp(r'%%EOF[\x00\x09\x0a\x0c\x0d\x20]*$').hasMatch(ascii.decode(trailer, allowInvalid: true))) {
+          throw incomplete;
         }
       } finally {
         await input.close();
+      }
+      if (digest != null && (await sha256.bind(destination.openRead()).first).toString() != digest) {
+        throw incomplete;
+      }
+      if (session != _sessionGeneration) {
+        throw const ApiException('Your account changed. Reopen the document to download it.', code: 'SESSION_CHANGED');
       }
     } on TimeoutException {
       throw const ApiException('The protected download timed out. Try again on a steady connection.');

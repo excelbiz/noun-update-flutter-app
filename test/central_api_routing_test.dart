@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -125,5 +126,28 @@ void main() {
     expect(await file.readAsString(), complete);
     truncate = true;
     await expectLater(api.exportProtectedPdf('/premium-papers/11','NOU233316694',file), throwsA(isA<ApiException>()));
+  });
+
+  test('the PDF checksum verifies protected summaries and past questions through a proxy', () async {
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token':'central-token'});
+    final folder = await Directory.systemTemp.createTemp('nu-verified-pdf-test-');
+    addTearDown(() => folder.delete(recursive: true));
+    final file = File('${folder.path}/protected.pdf');
+    const complete = '%PDF-1.7\nProtected test PDF\n%%EOF\n\x00';
+    final digest = sha256.convert(utf8.encode(complete)).toString();
+    var corrupt = false;
+    final api = ApiClient(client: MockClient((request) async {
+      expect(request.headers['Authorization'], 'Bearer central-token');
+      return http.Response.bytes(utf8.encode(corrupt ? complete.replaceFirst('test', 'lost') : complete), 200, headers: {
+        'content-type': 'application/pdf', 'content-length': '82', 'x-noun-pdf-sha256': digest,
+      });
+    }));
+    for (final reader in ['/downloads/4', '/premium-papers/11']) {
+      await api.exportProtectedPdf(reader, 'NOU233316694', file);
+      expect(await file.readAsString(), complete);
+    }
+    corrupt = true;
+    await expectLater(api.exportProtectedPdf('/downloads/4', 'NOU233316694', file),
+      throwsA(isA<ApiException>().having((error) => error.code, 'code', 'READER_DOWNLOAD_INCOMPLETE')));
   });
 }

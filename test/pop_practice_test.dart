@@ -30,18 +30,31 @@ class _PopApi extends ApiClient {
 }
 
 class _GradingApi extends ApiClient {
-  _GradingApi(this.paper);
+  _GradingApi(this.paper, {this.dropReply = false});
   final Map<String, dynamic> paper;
+  final bool dropReply;
   Map<String,dynamic>? preparation;
   Map<String,dynamic>? submission;
+  int prepareCalls = 0;
 
   @override
-  Future<Map<String,dynamic>> getJson(String path) async => {'data': {'items': []}};
+  Future<Map<String,dynamic>> getJson(String path) async {
+    if (dropReply && preparation != null) {
+      if (path == '/pop-bank/${paper['id']}') return {'data': paper};
+      final query = Uri.parse(path).queryParameters;
+      if (query['course'] == preparation!['course_code'] && query['difficulty'] == preparation!['difficulty']) {
+        return {'data': {'items': [paper]}};
+      }
+    }
+    return {'data': {'items': []}};
+  }
 
   @override
   Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey})async{
     if (path=='/pop-bank/prepare') {
+      prepareCalls++;
       preparation=body;
+      if (dropReply) throw const ApiException('Gateway timeout.', statusCode: 504);
       return {'data':paper};
     }
     expect(path,'/pop-bank/cache-mth301-moderate/grade');
@@ -137,6 +150,24 @@ void main() {
     await tester.tap(button.hitTestable());
     expect(mock, 'GST302');
     expect(api.requests, ['/pop-bank?course=GST302']);
+  });
+  testWidgets('POP opens a saved paper after a gateway timeout without starting generation twice', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _GradingApi({
+      'id': 'site-mth301-moderate-0123456789abcdefabcd', 'course_code': 'MTH301', 'difficulty': 'moderate',
+      'revision': '0123456789abcdefabcd', 'duration_minutes': 90,
+      'questions': [for (var index = 0; index < 6; index++)
+        {'prompt': 'Question ${index + 1}', 'model_answer': 'Model answer', 'marks': index == 0 ? 25 : 15}],
+    }, dropReply: true);
+    await tester.pumpWidget(MaterialApp(home: NativePopPractice(api: api, scope: '101', initialCourse: 'MTH301')));
+    await tester.pumpAndSettle();
+    final start = find.text('Start written practice');
+    await tester.ensureVisible(start);
+    await tester.pumpAndSettle();
+    await tester.tap(start.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Start examination'), findsOneWidget);
+    expect(api.prepareCalls, 1);
   });
   for (final mode in [Brightness.light, Brightness.dark]) {
     testWidgets('POP written paper resumes, reviews and stays native in ${mode.name}', (tester) async {

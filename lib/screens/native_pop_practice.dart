@@ -115,6 +115,35 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     setState(() { searchedCourse = code; papers = next; preparationError = null; });
   }
 
+  Future<Map<String, dynamic>> _preparePaper(String code, String level, int session) async {
+    try {
+      return unpack(await widget.api.postJson('/pop-bank/prepare', {
+        'course_code': code, 'difficulty': level,
+      }));
+    } on ApiException catch (error) {
+      final mayHaveFinished = const {'POP_PREPARING', 'POP_GENERATOR_TIMEOUT', 'NETWORK_UNAVAILABLE'}.contains(error.code)
+          || (error.code == null && const {502, 503, 504}.contains(error.statusCode));
+      if (!mayHaveFinished || !mounted || session != widget.api.sessionGeneration) rethrow;
+
+      // A proxy can drop the response even when the website has finished saving the paper.
+      // Recover it using the read-only bank before asking the student to try generation again.
+      try {
+        final query = Uri(queryParameters: {'course': code, 'difficulty': level}).query;
+        final bank = unpack(await widget.api.getJson('/pop-bank?$query'));
+        if (mounted && session == widget.api.sessionGeneration) {
+          for (final row in records(bank['items'])) {
+            final id = row['id'];
+            if (id is String && _paperId.hasMatch(id) && row['difficulty'] == level
+                && exactCourseCode(row['course_code']) == code) {
+              return unpack(await widget.api.getJson('/pop-bank/$id'));
+            }
+          }
+        }
+      } on ApiException { /* Retain the original preparation error. */ }
+      rethrow;
+    }
+  }
+
   Future<void> prepare() async {
     if (preparing) return;
     final code=exactCourseCode(course.text);
@@ -122,11 +151,11 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     if (!signedIn) await signIn();
     if (!mounted || !signedIn || preparing) return;
     final session=widget.api.sessionGeneration;
+    final level = difficulty.isEmpty ? 'moderate' : difficulty;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {preparing=true;preparationError=null;});
     try {
-      final data=unpack(await widget.api.postJson('/pop-bank/prepare',{
-        'course_code':code,'difficulty':difficulty.isEmpty?'moderate':difficulty,
-      }));
+      final data = await _preparePaper(code, level, session);
       if (!mounted || session!=widget.api.sessionGeneration) return;
       final id=data['id'], revision=data['revision'];
       if (id is! String || !_paperId.hasMatch(id) || revision is! String || !_paperId.hasMatch(revision)

@@ -289,12 +289,33 @@ function nu_mobile_pdf_password(array $body): string
 
 function nu_mobile_send_encrypted_pdf(array $file): never
 {
-    header('Cache-Control: private, no-store, no-transform');
-    header('Content-Type: application/pdf');
-    header('Content-Disposition: attachment; filename="NOUN-Update-protected.pdf"');
-    header('Content-Length: '.$file['size']);
-    fpassthru($file['stream']);
-    fclose($file['stream']);
+    $stream=$file['stream'];
+    $size=$file['size'];
+    $invalid=new NuFailure(502,'PDF_EXPORT_INVALID','The server could not prepare a complete protected PDF. Please try again.');
+    try {
+        if ($size<11 || !rewind($stream) || fread($stream,5)!=='%PDF-') throw $invalid;
+        if (fseek($stream,-min($size,1024),SEEK_END)!==0) throw $invalid;
+        $tail=stream_get_contents($stream);
+        if (!is_string($tail) || !preg_match('/%%EOF[\x00\x09\x0a\x0c\x0d\x20]*\z/',$tail)) throw $invalid;
+        rewind($stream);
+        $hash=hash_init('sha256');
+        if (hash_update_stream($hash,$stream)!==$size || !rewind($stream)) throw $invalid;
+
+        // Website includes or PHP's output handlers can emit bytes before the PDF body.
+        @ini_set('zlib.output_compression','0');
+        while (ob_get_level()>0 && (ob_get_status()['flags']&PHP_OUTPUT_HANDLER_REMOVABLE)) {
+            if (!ob_end_clean()) break;
+        }
+        if (headers_sent() || (ob_get_length()>0 && !@ob_clean())) throw $invalid;
+        header('Cache-Control: private, no-store, no-transform');
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: attachment; filename="NOUN-Update-protected.pdf"');
+        header('Content-Length: '.$size);
+        header('X-Noun-Pdf-Sha256: '.hash_final($hash));
+        if (fpassthru($stream)!==$size) error_log('[MOBILE PDF] Protected export interrupted.');
+    } finally {
+        fclose($stream);
+    }
     exit;
 }
 
