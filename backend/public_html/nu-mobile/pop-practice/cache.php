@@ -76,18 +76,15 @@ final class NuWebsitePopBank
         return ['question_bank'=>true,'preparation_storage'=>true,'grading_storage'=>true];
     }
 
-    private function eligible(string $code, array $components = []): bool
+    private function format(string $code, array $components = []): string
     {
         $formats = array_column($components,'format','component_key');
-        if (($formats['theory']??null)==='pop') return true;
-        if (isset($formats['theory'])) return false;
-        if ($components && !isset($formats['assessment'])) return false;
-        // Preserve the existing website bank's eligibility when the rulebook
-        // has no rule. The mobile classification API never uses this check.
-        if (in_array($code,['JIL100','JIL111','JIL112','JIL211','CLL203','CLL231','CLL232','CLL233','CLL234'],true)) return true;
-        if (in_array($code,['GST302','NOU707','NOU807'],true)) return false;
-        return (bool)preg_match('/^[A-Z]{2,5}[0-9]{3}$/D',$code)
-            && !preg_match('/^[A-Z]{3}[1-2][0-9]{2}$/D',$code);
+        if (isset($formats['theory'])) return $formats['theory'];
+        if ($components && !isset($formats['assessment'])) return 'other';
+        // Use the website's POP eligibility rule when no published theory rule applies.
+        if (in_array($code,['JIL100','JIL111','JIL112','JIL211','CLL203','CLL231','CLL232','CLL233','CLL234'],true)) return 'pop';
+        if (in_array($code,['GST302','NOU707','NOU807'],true) || preg_match('/^[A-Z]{3}[1-2][0-9]{2}$/D',$code)) return 'e_exam';
+        return preg_match('/^[A-Z]{2,5}[0-9]{3}$/D',$code) ? 'pop' : 'other';
     }
 
     private function rows(string $sql, string ...$params): array
@@ -140,7 +137,7 @@ final class NuWebsitePopBank
             }
             $requests = (int)($this->rows('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=?',(string)$accountId)[0]['requests']??0);
             if ($requests>4) throw new NuFailure(429,'POP_PREPARATION_LIMIT','You can still open saved papers. Try preparing a new one later.');
-            $generated=$generate ? $generate($code,$level) : NuWebsitePopEngine::prepare($code,$level);
+            $generated=$generate ? $generate($code,$level) : NuWebsitePopEngine::prepare($this->database,$code,$level);
             if (is_array($generated)) return $this->rememberGenerated($code,$level,$generated);
             return $this->paper($id);
         } finally {
@@ -223,6 +220,12 @@ final class NuWebsitePopBank
         if ($difficulty !== '' && !in_array($difficulty,self::DIFFICULTIES,true)) {
             throw new NuFailure(422,'INVALID_DIFFICULTY','Choose a valid difficulty.');
         }
+        if ($code!=='') {
+            $classified = $this->classify ? ($this->classify)([$code]) : [];
+            if ($this->format($code,$classified[$code]??[])==='e_exam') {
+                return ['items'=>[], 'exam_mode'=>'e_exam'];
+            }
+        }
 
         $scheme = self::SCHEME;
         $courseKey="CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci";
@@ -268,13 +271,13 @@ final class NuWebsitePopBank
         $items = [];
         foreach ($snapshots as $paper) {
             $key=nu_exact_course_code($paper['course_code']??null);
-            if ($key===null || !$this->eligible($key,$classifications[$key]??[])) continue;
+            if ($key===null || $this->format($key,$classifications[$key]??[])!=='pop') continue;
             $index=$key.'-'.$paper['difficulty'];
             $items[$index]??=array_intersect_key($paper,array_flip(['id','course_code','title','difficulty','level','question_count']));
         }
         foreach ($rows as $row) {
             $key = nu_exact_course_code($row['course_code']);
-            if ($key!==null && $this->eligible($key,$classifications[$key]??[])) {
+            if ($key!==null && $this->format($key,$classifications[$key]??[])==='pop') {
                 $items[$key.'-'.$row['difficulty']] ??= $this->metadata($key,$row['difficulty'],$row['title']);
             }
         }
@@ -283,14 +286,12 @@ final class NuWebsitePopBank
 
     public function paper(string $id, bool $marking = false): array
     {
-        if (preg_match('/\Asite-[a-z0-9]{5,32}-(?:easy|moderate|hard)-[a-f0-9]{20}\z/',$id)) {
+        if (preg_match('/\Asite-[a-z0-9_-]{5,32}-(?:easy|moderate|hard)-[a-f0-9]{20}\z/',$id)) {
             $paper=$this->recentGenerated('id=?',[$id],1)[0]??null;
             if ($paper===null) throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
             $code=$paper['course_code'];
             $classifications=!$marking && $this->classify ? ($this->classify)([$code]) : [];
-            if (!$marking && !$this->eligible($code,$classifications[$code]??[])) {
-                throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
-            }
+            if (!$marking) $this->requireWrittenCourse($code,$classifications[$code]??[]);
             return self::forStudent($paper,$marking);
         }
         if (!preg_match('/^cache-([a-z0-9_-]{5,32})-(easy|moderate|hard)$/D',$id,$match)
@@ -299,15 +300,13 @@ final class NuWebsitePopBank
         }
         if (!$marking) {
             $classifications = $this->classify ? ($this->classify)([$code]) : [];
-            if (!$this->eligible($code,$classifications[$code]??[])) {
-                throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
-            }
+            $this->requireWrittenCourse($code,$classifications[$code]??[]);
         }
         $difficulty = $match[2];
         $course = $this->rows("SELECT title,units FROM extracted_texts
             WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci=CONVERT(? USING utf8mb4)
             ORDER BY title LIMIT 1", $code)[0] ?? null;
-        if (!$course) throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP course is unavailable.');
+        if (!$course) throw new NuFailure(404,'POP_COURSE_NOT_FOUND','This course is not in the POP course material library.');
         $paper = $this->metadata($code,$difficulty,(string)$course['title']);
         $cached = $this->rows("SELECT question_text,model_answer,marking_scheme FROM ai_question_cache
             WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_general_ci=CONVERT(? USING utf8mb4)
@@ -317,5 +316,14 @@ final class NuWebsitePopBank
         if ($draft === null) throw new NuFailure(404,'POP_CACHE_INCOMPLETE','This course and difficulty do not have a complete saved practice paper yet.');
         return $paper + ['questions'=>$draft['questions'],'instructions'=>$draft['instructions'],'revision'=>$draft['id'],
             'duration_minutes'=>max(30,min(240,(int)$course['units']*30))];
+    }
+
+    private function requireWrittenCourse(string $code, array $components): void
+    {
+        $format=$this->format($code,$components);
+        if ($format==='e_exam') {
+            throw new NuFailure(422,'POP_E_EXAM',"$code is an e-exam course. Open Mock E-Exam to practise.");
+        }
+        if ($format!=='pop') throw new NuFailure(404,'POP_PAPER_NOT_FOUND','Written POP practice is unavailable for this course.');
     }
 }

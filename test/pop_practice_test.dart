@@ -53,6 +53,16 @@ class _GradingApi extends ApiClient {
   }
 }
 
+class _EExamApi extends ApiClient {
+  final requests = <String>[];
+
+  @override
+  Future<Map<String, dynamic>> getJson(String path) async {
+    requests.add(path);
+    return {'data': {'items': [], 'exam_mode': 'e_exam'}};
+  }
+}
+
 class _StudyCheckApi extends ApiClient {
   final paths = <String>[];
 
@@ -112,6 +122,19 @@ void main() {
     await tester.tap(find.widgetWithText(ActionChip,'MTH301'));
     await tester.pumpAndSettle();
     expect(api.paths, ['/pop-bank?course=MTH301']);
+  });
+  testWidgets('a course classified as e-exam links to its mock instead of POP papers', (tester) async {
+    final api = _EExamApi();
+    String? mock;
+    await tester.pumpWidget(MaterialApp(home: NativePopPractice(api: api, scope: '101',
+      initialCourse: 'GST302', onMock: (code) => mock = code)));
+    await tester.pumpAndSettle();
+    expect(find.text('GST302 is an e-exam course'), findsOneWidget);
+    final button = find.text('Open Mock E-Exam');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    expect(mock, 'GST302');
+    expect(api.requests, ['/pop-bank?course=GST302']);
   });
   for (final mode in [Brightness.light, Brightness.dark]) {
     testWidgets('POP written paper resumes, reviews and stays native in ${mode.name}', (tester) async {

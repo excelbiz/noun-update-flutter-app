@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:typed_data';
-import 'package:file_saver/file_saver.dart';
 import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +10,7 @@ import '../core/app_support.dart';
 import '../widgets/whatsapp_support.dart';
 import '../core/content_links.dart';
 import '../core/offline_materials.dart';
+import '../core/pdf_download.dart';
 import '../core/study_state_store.dart';
 import '../core/study_activity.dart';
 import '../widgets/resource_bookmark.dart';
@@ -151,9 +151,8 @@ class _NativePdfState extends State<NativePdf>{
    if(print){
     await Printing.layoutPdf(name:'$name.pdf',onLayout:(_)async=>bytes);
    }else{
-    final destination=await FileSaver.instance.saveAs(
-      name:name,bytes:bytes,fileExtension:'pdf',mimeType:MimeType.pdf);
-    if(mounted&&destination!=null&&destination.isNotEmpty)nuMessage(context,'PDF saved.');
+    final destination=await saveStudentPdf(name,bytes:bytes);
+    if(mounted&&destination!=null)nuMessage(context,'PDF saved to $destination.');
    }
   }catch(_){if(mounted)nuMessage(context,print?'Printing could not start.':'The PDF could not be saved.');}
   finally{if(mounted)setState(()=>exporting=false);}

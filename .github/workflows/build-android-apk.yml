@@ -13,6 +13,7 @@ on:
       - codex/animated-study-coach
       - codex/study-sprints
       - codex/study-answer-reactions
+      - codex/mobile-exam-and-download-fixes
 
 permissions:
   contents: read

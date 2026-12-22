@@ -4,13 +4,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:file_saver/file_saver.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/api_client.dart';
 import '../core/app_support.dart';
 import '../core/appearance.dart';
+import '../core/pdf_download.dart';
 import '../core/protected_document.dart';
 import '../core/premium_service.dart';
 import '../widgets/whatsapp_support.dart';
@@ -156,19 +156,11 @@ class _ProtectedPaperReaderState extends State<ProtectedPaperReader>
       final file = File('${temporary.path}/download.pdf');
       await widget.api.exportProtectedPdf(widget.path, matric, file);
       if (!mounted || _account != widget.api.sessionGeneration) return;
-      final name = widget.title
-          .replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '')
-          .trim();
-      final location = await FileSaver.instance.saveAs(
-        name: name.isEmpty ? 'NOUN Update' : name,
-        filePath: file.path,
-        fileExtension: 'pdf',
-        mimeType: MimeType.pdf,
-      );
-      if (mounted && location != null && location.isNotEmpty) {
+      final location = await saveStudentPdf(widget.title, filePath: file.path);
+      if (mounted && _sameAccount && location != null) {
         nuMessage(
           context,
-          'Protected PDF saved. Use your uppercase matric number without spaces or slashes to open it.',
+          'Saved to $location. Use your uppercase matric number without spaces or slashes to open the PDF.',
         );
       }
     } catch (error) {

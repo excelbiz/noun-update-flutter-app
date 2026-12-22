@@ -214,7 +214,11 @@ class _PremiumPapersState extends State<PremiumPapers> {
     final price = paper['price_kobo'] as num?;
     final ready = _supportsReader && paper['view_ready'] == true;
     final forSale = _supportsReader && paper['view_for_sale']==true && price!=null;
-    final status = ready ? 'Read in app' : forSale ? '${naira(price)} in-app reading'
+    final status = ready ? switch (paper['downloadable']) {
+        true => 'Read or download PDF',
+        false => 'In-app reading access',
+        _ => 'Read in app',
+      } : forSale ? '${naira(price)} in-app reading'
         : !_supportsReader ? 'Protected reading is available on Android' : 'Temporarily unavailable';
     return GlassRow(
       icon: ready ? Icons.lock_outline : Icons.description_outlined,

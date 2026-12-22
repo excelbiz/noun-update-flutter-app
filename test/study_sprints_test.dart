@@ -115,7 +115,7 @@ void main(){
     expect(find.text('Knowledge check complete'),findsOneWidget);
     expect(find.text('+15 XP'),findsOneWidget);
     expect(tester.widget<StudyCoachAvatar>(find.byType(StudyCoachAvatar)).mood, CoachMood.celebrating);
-    expect(tester.widget<StudyReviewTurtle>(find.byType(StudyReviewTurtle)).celebrating, isTrue);
+    expect(find.byType(StudyReviewTurtle), findsNothing);
     expect(answers.length,2);
     expect(answers.first['request_id'],isNot(answers.last['request_id']));
   });

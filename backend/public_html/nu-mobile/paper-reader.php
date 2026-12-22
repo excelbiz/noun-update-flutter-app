@@ -289,7 +289,7 @@ function nu_mobile_pdf_password(array $body): string
 
 function nu_mobile_send_encrypted_pdf(array $file): never
 {
-    header('Cache-Control: private, no-store');
+    header('Cache-Control: private, no-store, no-transform');
     header('Content-Type: application/pdf');
     header('Content-Disposition: attachment; filename="NOUN-Update-protected.pdf"');
     header('Content-Length: '.$file['size']);

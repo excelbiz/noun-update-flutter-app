@@ -6,10 +6,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/_bootstrap.php';
-
-apply_cors();
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+require_once __DIR__ . '/../nu-mobile/core.php';
+require_once __DIR__ . '/../nu-mobile/academic/course-code.php';
 
 const EXAM_FORMAT_VERSION = 'noun_pop_v2';
 const EXAM_QUESTION_COUNT = 6;
@@ -21,15 +19,15 @@ function openai_api_key(): string
 {
     $key = trim((string)cfg('OPENAI_API_KEY', ''));
     if ($key === '' || $key === 'YOUR_OPENAI_API_KEY') {
-        throw new RuntimeException('OpenAI API key is not configured on the server.');
+        throw new NuFailure(503, 'POP_GENERATOR_SETUP', 'The website question generator needs an AI service configuration.');
     }
     return $key;
 }
 
-function call_openai_responses(array $payload, int $maxAttempts = 2): array
+function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeout = 150): array
 {
     if (!function_exists('curl_init')) {
-        throw new RuntimeException('PHP cURL extension is required for OpenAI API requests.');
+        throw new NuFailure(503, 'POP_GENERATOR_SETUP', 'The website cannot connect to its question-generation service.');
     }
 
     $endpoint = 'https://api.openai.com/v1/responses';
@@ -44,7 +42,7 @@ function call_openai_responses(array $payload, int $maxAttempts = 2): array
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             CURLOPT_CONNECTTIMEOUT => 12,
-            CURLOPT_TIMEOUT => 150,
+            CURLOPT_TIMEOUT => $timeout,
             CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'Authorization: Bearer ' . $apiKey,
@@ -144,11 +142,6 @@ function decode_structured_output(array $apiData): array
     }
 
     return $decoded;
-}
-
-function course_code_is_valid(string $courseCode): bool
-{
-    return (bool)preg_match('/^[A-Z]{2,5}\d{3}$/', $courseCode);
 }
 
 function normalise_marking_points(array $points, int $targetMarks): array
@@ -691,33 +684,18 @@ PROMPT;
     ]);
 }
 
-function handle_generation(): void
+/** Build a paper using the website's course materials and configured question generator. */
+function nu_generate_pop_paper(mysqli $mysqli, string $courseCode, string $difficulty,
+    bool $mobile = false, ?Closure $request = null): array
 {
-    $courseCode = strtoupper(trim((string)($_GET['course'] ?? '')));
-    $difficulty = strtolower(trim((string)($_GET['difficulty'] ?? '')));
-
-    if ($courseCode === '' || $difficulty === '') {
-        json_response(['error' => 'Missing required parameters: course and difficulty.'], 400);
-    }
-    if (!course_code_is_valid($courseCode)) {
-        json_response(['error' => 'Invalid course code format.'], 400);
-    }
-    if (!in_array($difficulty, ['easy', 'moderate', 'hard'], true)) {
-        json_response(['error' => 'Difficulty must be easy, moderate or hard.'], 400);
-    }
-
-    try {
-        $mysqli = db_connection();
-    } catch (Throwable $e) {
-        error_log('DB connection error: ' . $e->getMessage());
-        json_response(['error' => 'The course database is temporarily unavailable.'], 503);
+    if (nu_exact_course_code($courseCode) !== $courseCode || !in_array($difficulty, ['easy','moderate','hard'], true)) {
+        throw new NuFailure(422, 'INVALID_POP_REQUEST', 'Select a valid course and difficulty.');
     }
 
     $courseStmt = $mysqli->prepare("SELECT title, units FROM extracted_texts
         WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(? USING utf8mb4) LIMIT 1");
     if (!$courseStmt) {
-        $mysqli->close();
-        json_response(['error' => 'Could not prepare the course lookup.'], 500);
+        throw new NuFailure(503, 'POP_COURSE_DATABASE', 'The POP course database is temporarily unavailable.');
     }
     $courseStmt->bind_param('s', $courseCode);
     $courseStmt->execute();
@@ -725,8 +703,7 @@ function handle_generation(): void
     $courseStmt->close();
 
     if (!$courseInfo) {
-        $mysqli->close();
-        json_response(['error' => 'Course not found in the database.'], 404);
+        throw new NuFailure(404, 'POP_COURSE_NOT_FOUND', 'This course is not in the POP course material library.');
     }
 
     $courseTitle = trim((string)($courseInfo['title'] ?? '')) ?: $courseCode;
@@ -758,8 +735,7 @@ function handle_generation(): void
     if ($cacheInfo['ready']) {
         $cachedExam = random_exam_from_pool($cachePool);
         if ($cachedExam !== null) {
-            $mysqli->close();
-            json_response([
+            return [
                 'courseCode' => $courseCode,
                 'courseTitle' => $courseTitle,
                 'units' => $courseUnits,
@@ -771,15 +747,15 @@ function handle_generation(): void
                 'source' => 'cache',
                 'difficulty' => $difficulty,
                 'cacheStatus' => $cacheInfo,
-            ]);
+            ];
         }
     }
 
     $materialStmt = $mysqli->prepare("SELECT extracted_text FROM extracted_texts
-        WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(? USING utf8mb4) LIMIT 1");
+        WHERE CONVERT(UPPER(REPLACE(course_code,' ','')) USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(? USING utf8mb4)
+        AND TRIM(extracted_text)<>'' ORDER BY CHAR_LENGTH(extracted_text) DESC LIMIT 1");
     if (!$materialStmt) {
-        $mysqli->close();
-        json_response(['error' => 'Could not prepare the course-material lookup.'], 500);
+        throw new NuFailure(503, 'POP_COURSE_DATABASE', 'The POP course material library is temporarily unavailable.');
     }
     $materialStmt->bind_param('s', $courseCode);
     $materialStmt->execute();
@@ -788,8 +764,7 @@ function handle_generation(): void
 
     $courseMaterial = trim((string)($materialRow['extracted_text'] ?? ''));
     if ($courseMaterial === '') {
-        $mysqli->close();
-        json_response(['error' => 'The course exists, but its extracted course material is empty.'], 422);
+        throw new NuFailure(422, 'POP_MATERIAL_MISSING', 'Add the extracted course material before generating a practice paper for this course.');
     }
 
     $materialContext = build_material_context($courseMaterial, 90000);
@@ -839,32 +814,32 @@ PROMPT;
     ];
 
     try {
-        $api = call_openai_responses($payload);
+        $api = $request === null
+            ? call_openai_responses($payload, $mobile ? 1 : 2, $mobile ? 110 : 150)
+            : $request($payload);
         $structured = decode_structured_output($api['data']);
+    } catch (NuFailure $error) {
+        throw $error;
     } catch (Throwable $e) {
-        error_log('OpenAI exam generation failed: ' . $e->getMessage());
-        $mysqli->close();
-        json_response(['error' => 'The AI question-generation service is temporarily unavailable. Please try again.'], 502);
+        error_log('[NOUN POP] Generation request failed: '.get_class($e).' '.$e->getCode());
+        throw new NuFailure(502, 'POP_GENERATOR_UNAVAILABLE', 'Question generation is temporarily unavailable. Try this course and difficulty again shortly.');
     }
 
     $rawQuestions = $structured['questions'] ?? null;
     if (!is_array($rawQuestions) || count($rawQuestions) !== EXAM_QUESTION_COUNT) {
-        $mysqli->close();
-        json_response(['error' => 'The AI returned an incomplete examination. Please generate again.'], 502);
+        throw new NuFailure(502, 'POP_GENERATOR_PAPER', 'Question generation returned an incomplete exam. Try preparing it again.');
     }
 
     $generatedQuestions = [];
     foreach (array_values($rawQuestions) as $index => $q) {
         if (!is_array($q)) {
-            $mysqli->close();
-            json_response(['error' => 'The AI returned an invalid question structure.'], 502);
+            throw new NuFailure(502, 'POP_GENERATOR_PAPER', 'Question generation returned an invalid exam. Try preparing it again.');
         }
 
         $text = trim((string)($q['text'] ?? ''));
         $answer = trim((string)($q['answer'] ?? ''));
         if ($text === '' || $answer === '') {
-            $mysqli->close();
-            json_response(['error' => 'The AI returned a blank question or model answer.'], 502);
+            throw new NuFailure(502, 'POP_GENERATOR_PAPER', 'Question generation returned a blank answer or question. Try preparing it again.');
         }
 
         $role = $index === 0 ? 'compulsory' : 'optional';
@@ -890,9 +865,7 @@ PROMPT;
         error_log('[NOUN POP] Question cache write failed. MySQL error '.$error->getCode());
     }
 
-    $mysqli->close();
-
-    json_response([
+    return [
         'courseCode' => $courseCode,
         'courseTitle' => $courseTitle,
         'units' => $courseUnits,
@@ -904,8 +877,40 @@ PROMPT;
         'source' => 'openai',
         'difficulty' => $difficulty,
         'cacheStatus' => $updatedCacheInfo,
-    ]);
+    ];
 }
+
+function handle_generation(): void
+{
+    $course = nu_exact_course_code($_GET['course'] ?? null);
+    $difficulty = is_string($_GET['difficulty'] ?? null) ? strtolower(trim($_GET['difficulty'])) : '';
+    if ($course === null || !in_array($difficulty, ['easy','moderate','hard'], true)) {
+        json_response(['error' => 'Select a valid course code and difficulty.'], 400);
+    }
+    $mysqli = null;
+    try {
+        $mysqli = db_connection();
+        $paper = nu_generate_pop_paper($mysqli, $course, $difficulty);
+        $status = 200;
+    } catch (NuFailure $error) {
+        $paper = ['error' => $error->getMessage(), 'code' => $error->reason];
+        $status = $error->status;
+    } catch (Throwable $error) {
+        error_log('[NOUN POP] Course generation error '.get_class($error).' '.$error->getCode());
+        $paper = ['error' => 'The course database is temporarily unavailable.'];
+        $status = 503;
+    } finally {
+        $mysqli?->close();
+    }
+    json_response($paper, $status);
+}
+
+// The mobile API calls the generator directly with its existing database connection.
+if (defined('NU_POP_GENERATOR_LIBRARY')) return;
+
+apply_cors();
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 if ($method === 'POST') {

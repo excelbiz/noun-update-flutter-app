@@ -334,6 +334,18 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Future<void> _login()async{if(!mounted)return;final ok=await _push<bool>(NativeAuth(api));if(ok==true)await _loadAccount();}
  Future<bool> _signInForStudy()async{
   if(!mounted)return false;
+  if(await api.hasSession()){
+   if(!mounted)return false;
+   if(profile!=null)return true;
+   await _loadAccount();
+   if(!mounted)return false;
+   if(profile!=null)return true;
+   if(await api.hasSession()){
+    if(mounted)nuMessage(context,accountError??'Your account details could not load. Please try again.');
+    return false;
+   }
+  }
+  if(!mounted)return false;
   final ok=await _push<bool>(NativeAuth(api));
   if(!mounted||ok!=true)return false;
   await _loadAccount();
@@ -426,6 +438,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    StudentRoute.mock=>NativeMockSetup(api:api,signedIn:profile!=null,onLogin:_signInForStudy,onWallet:_openWallet,initialCourse:s['course'] as String?),
    StudentRoute.popPractice=>NativePopPractice(api:api,scope:workspace.scope,courses:workspace.courses,
      initialCourse:s['course'] as String?,
+     onMock:(code)=>_service({'id':'mock','label':'Mock E-Exam','course':code}),
      onSignIn:() async => await _signInForStudy() ? workspace.scope : null),
    StudentRoute.cgpa=>const NativeCgpa(),StudentRoute.premium=>PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount),
    StudentRoute.projectWriter=>AppConfig.playStoreEdition ? NativeUnavailable(title) : ProjectWriter(api:api),
@@ -951,7 +964,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(await _signInForStudy()&&mounted)await _push(AccountDeletionPage(api:api));
  }
  Future<void> _openReferrals()async{
-  if(await _signInForStudy()&&mounted)await _push(ReferralPage(api:api));
+  final hasSession=await api.hasSession();
+  if(!mounted||(!hasSession&&!await _signInForStudy()))return;
+  if(mounted)await _push(ReferralPage(api:api));
  }
  Widget _glassProfile(double dockInset){
   final student=profile;

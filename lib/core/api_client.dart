@@ -641,6 +641,7 @@ class ApiClient {
       final request = http.Request('POST', _uri(path))..followRedirects = false;
       request.headers.addAll(await _headers(path));
       request.headers['Accept'] = 'application/pdf, application/json';
+      request.headers['Accept-Encoding'] = 'identity';
       request.body = jsonEncode({'matric_number': matric});
       if (!request.headers.containsKey('Authorization') || session != _sessionGeneration) {
         throw const ApiException('Sign in to download this purchase.', statusCode: 401);
@@ -664,7 +665,8 @@ class ApiClient {
         throw const ApiException('The protected download could not be opened.');
       }
       const maxSize = 54 * 1024 * 1024;
-      final expected = response.contentLength;
+      final encoding = response.headers['content-encoding']?.trim().toLowerCase();
+      final expected = encoding == null || encoding == 'identity' ? response.contentLength : null;
       if (response.headers['content-type']?.split(';').first.trim().toLowerCase() != 'application/pdf' ||
           (expected != null && (expected < 5 || expected > maxSize))) {
         await response.stream.listen(null).cancel();
@@ -686,8 +688,12 @@ class ApiClient {
       final input = await destination.open();
       try {
         final prefix = await input.read(5);
+        final trailerSize = min(size, 1024);
+        await input.setPosition(size - trailerSize);
+        final trailer = await input.read(trailerSize);
         if ((expected != null && expected != size) || session != _sessionGeneration ||
-            ascii.decode(prefix, allowInvalid: true) != '%PDF-') {
+            ascii.decode(prefix, allowInvalid: true) != '%PDF-' ||
+            !ascii.decode(trailer, allowInvalid: true).trimRight().endsWith('%%EOF')) {
           throw const ApiException('The download is incomplete. Please try again.');
         }
       } finally {

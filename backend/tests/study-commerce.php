@@ -43,7 +43,7 @@ $content->exec("INSERT INTO files VALUES(3,'GST101 Exam Summary',1000,'http://ww
     (4,'Missing exam PDF',100,'../file_storage/missing.pdf'),
     (5,'Mapped exam PDF',100,'https://external.example/legacy.pdf')");
 $content->exec('CREATE TABLE extracted_texts (course_code VARCHAR(20),extracted_text TEXT,title VARCHAR(255),units SMALLINT DEFAULT 3) ENGINE=InnoDB');
-$content->prepare('INSERT INTO extracted_texts (course_code,extracted_text,title) VALUES (?,?,\'GST\'),(?,?,\'CIT\'),(\'JIL100\',\'Written source\',\'Law\'),(\'NOU807\',\'Excluded source\',\'Excluded\')')
+$content->prepare('INSERT INTO extracted_texts (course_code,extracted_text,title) VALUES (?,?,\'GST\'),(?,?,\'CIT\'),(\'JIL100\',\'Written source\',\'Law\'),(\'BIO411\',\'Written source\',\'Biology\'),(\'NOU807\',\'Excluded source\',\'Excluded\')')
     ->execute(['GST101',str_repeat('Fixture lesson. ',10),'CIT411',str_repeat('Second fixture lesson. ',10)]);
 $content->exec('CREATE TABLE ai_question_cache (
     course_code VARCHAR(20) CHARACTER SET latin1,difficulty VARCHAR(10) CHARACTER SET latin1,question_text TEXT,model_answer TEXT,marking_scheme TEXT)');
@@ -82,8 +82,20 @@ file_put_contents($root.'/api/_bootstrap.php', <<<'PHP'
 function db_connection(): mysqli {
     return new mysqli('127.0.0.1','root','test-only-password','nu_mobile_study_content_test');
 }
+function cfg(string $key, mixed $default = null): mixed { return $default; }
+function current_noun_session(): string { return '2026_2'; }
+function noun_pop_duration_minutes(int $units): int { return $units*30; }
 PHP);
-file_put_contents($root.'/api/generate-exam.php',"<?php throw new RuntimeException('The connection check must not run the grader.');");
+file_put_contents($root.'/api/generate-exam.php', <<<'PHP'
+<?php
+if (!defined('NU_POP_GENERATOR_LIBRARY')) throw new RuntimeException('Mobile generation must call this library directly.');
+function nu_generate_pop_paper(mysqli $db, string $code, string $difficulty, bool $mobile): array {
+    if (!$mobile || $code!=='CIT411' || $difficulty!=='easy') throw new RuntimeException('Unexpected fixture generation.');
+    return ['courseCode'=>$code,'courseTitle'=>'Written theory','difficulty'=>$difficulty,'durationMinutes'=>90,
+        'questions'=>array_map(static fn(int $i)=>['text'=>'Direct question '.$i,'answer'=>'Direct model answer '.$i,
+            'compulsory'=>$i===0,'marks'=>$i===0?25:15,'marking_scheme'=>['_question_role'=>$i===0?'compulsory':'optional']],range(0,5))];
+}
+PHP);
 file_put_contents($root.'/file_storage/published.pdf',"%PDF-1.4\nExam summary fixture\n");
 file_put_contents($root.'/files/paper.pdf',"%PDF-1.4\nApproved past paper\n");
 file_put_contents($temp.'/papers.json',json_encode(['papers'=>[
@@ -192,6 +204,18 @@ try{
     [$status,$json]=request('/pop-bank',null,'a',['course'=>'CIT 411','difficulty'=>'moderate']);
     check($status===200&&array_column($json['data']['items'],'course_code')===['CIT411']
         &&$json['data']['items'][0]['title']==='CIT','POP search groups legacy course-code formatting and looks up its title');
+    [$status,$json]=request('/pop-bank',null,'a',['course'=>'NOU807']);
+    check($status===200&&$json['data']['exam_mode']==='e_exam'&&$json['data']['items']===[],
+        'E-exam searches return a course format even when a legacy written cache exists');
+    [$status,$json]=request('/pop-bank/prepare',['course_code'=>'NOU807','difficulty'=>'hard']);
+    check($status===422&&$json['error']['code']==='POP_E_EXAM',
+        'An e-exam request is routed away before any new paper can be generated');
+    [$status,$json]=request('/pop-bank/prepare',['course_code'=>'CIT411','difficulty'=>'easy']);
+    $directPaper=$json['data']??[];
+    check($status===200&&$directPaper['difficulty']==='easy'&&count($directPaper['questions'])===6,
+        'A missing paper is generated at the requested difficulty in the authenticated server process');
+    [$status,$json]=request('/pop-bank/prepare',['course_code'=>'CIT411','difficulty'=>'easy']);
+    check($status===200&&$json['data']==$directPaper,'The next request opens the prepared paper from storage');
     [$status,$json]=request('/pop-bank/cache-jil100-moderate');
     check($status===200&&array_column($json['data']['questions'],'marks')===[25,15,15,15,15,15]
         &&is_string($json['data']['revision']),'Website POP paper uses the cached questions and original written marks');
@@ -255,6 +279,25 @@ try{
         'The app opens and grades the exact website paper even when the legacy cache was not filled');
     check(in_array($snapshot['id'],array_column($bank->catalogue('CIT411','hard')['items'],'id'),true)&&$snapshotCalls===1,
         'Generated website papers appear in mobile searches without another generation request');
+    copy($base.'/public_html/api/generate-exam.php',$root.'/api/generator-test-library.php');
+    define('NU_POP_GENERATOR_LIBRARY',true);
+    require $root.'/api/generator-test-library.php';
+    $fixtureQuestions=[];
+    for ($i=0;$i<6;$i++) {
+        $fixtureQuestions[]=['text'=>'Material question '.$i,'answer'=>'A material-based model answer.',
+            'marking_points'=>[['criterion'=>'Explain the concept','marks'=>10],['criterion'=>'Apply the concept','marks'=>15]],
+            'grading_guidance'=>['full_marks'=>'Complete','partial_marks'=>'Partially complete','low_marks'=>'Missing']];
+    }
+    $materialPaper=nu_generate_pop_paper($bank->connection(),'BIO411','hard',true,
+        static function(array $payload) use($fixtureQuestions): array {
+            if (!str_contains($payload['input'],'DIFFICULTY: hard')||!str_contains($payload['input'],'Written source')) {
+                throw new RuntimeException('The generator must use the requested difficulty and actual course material.');
+            }
+            return ['data'=>['output_text'=>json_encode(['questions'=>$fixtureQuestions],JSON_THROW_ON_ERROR)]];
+        });
+    check(array_column($materialPaper['questions'],'marks')===[25,15,15,15,15,15]
+        &&$materialPaper['difficulty']==='hard'&&$materialPaper['cacheStatus']['savedThisRequest']===6,
+        'The website engine generates the correct written exam from course text and saves each question');
     $content->exec('DROP TABLE nu_mobile_pop_preparation_limits');
     [$status,$json]=request('/pop-bank/status');
     check($status===503&&$json['error']['code']==='POP_PREPARATION_SETUP','POP readiness identifies missing grading setup');

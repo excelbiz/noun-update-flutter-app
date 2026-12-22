@@ -124,6 +124,7 @@ function nu_mobile_premium_papers(PDO $accounts, int $accountId, string $route, 
                 'title' => $row['title'] ?? $row['course_code'], 'semester' => $row['semester'],
                 'price_kobo' => (int)$row['price_minor'], 'pages' => (int)$row['page_count'],
                 'questions' => (int)$row['question_count'], 'purchased' => $owned,
+                'downloadable' => $row['website_purchase']!==null,
                 'view_ready' => $owned && $reader->available(),
                 'view_for_sale' => !$owned && $viewSales && (int)$row['price_minor']>0,
             ];

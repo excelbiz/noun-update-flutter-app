@@ -65,9 +65,9 @@ class _StudySoundButtonState extends State<StudySoundButton> {
 /// A saved answer changes both characters and plays one optional local cue.
 class StudyAnswerFeedback extends StatefulWidget {
   const StudyAnswerFeedback({super.key, required this.correct, required this.title, required this.message,
-    this.explanation = '', this.courseAnswer = '', this.xp = 0, this.muted = false});
+    this.explanation = '', this.courseAnswer = '', this.xp = 0, this.muted = false, this.includeDara = true});
 
-  final bool correct, muted;
+  final bool correct, muted, includeDara;
   final String title, message, explanation, courseAnswer;
   final int xp;
 
@@ -166,11 +166,11 @@ class _StudyAnswerFeedbackState extends State<StudyAnswerFeedback> with WidgetsB
   Widget build(BuildContext context) {
     final won = widget.correct;
     final friends = LayoutBuilder(builder: (context, size) {
-      final characterSize = math.min(138.0, size.maxWidth / 2);
+      final characterSize = math.min(138.0, size.maxWidth / (widget.includeDara ? 2 : 1));
       return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         StudyCoachAvatar(mood: won ? CoachMood.celebrating : CoachMood.disappointed,
           size: characterSize, reducedMotion: sprintReducedMotion(context)),
-        StudyReviewTurtle(celebrating: won, disappointed: !won, size: characterSize),
+        if (widget.includeDara) StudyReviewTurtle(celebrating: won, disappointed: !won, size: characterSize),
       ]);
     });
     if (won) {

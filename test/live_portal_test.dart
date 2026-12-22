@@ -74,6 +74,16 @@ class GlassVisualApi extends DirectoryApi{
   }
 }
 
+class _ReferralDirectoryApi extends DirectoryApi {
+  _ReferralDirectoryApi(super.services) : super(signedIn: true);
+
+  @override
+  Future<Map<String, dynamic>> getJson(String path) async {
+    if (path == '/referrals') return {'data': {'code': 'FE82453000AB', 'invite_count': 1, 'history': []}};
+    return super.getJson(path);
+  }
+}
+
 class ServiceBundle extends CachingAssetBundle {
   ServiceBundle(this.json);
   final String json;
@@ -872,6 +882,28 @@ void main() {
     await capture(tester,key,'green-glass-wallet-light');
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Refer & Earn opens on the existing account without showing sign-in again', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token': 'fixture-token'});
+    SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});
+    await Appearance.instance.load();
+    await Appearance.instance.change(mode: ThemeMode.light);
+    tester.view.physicalSize = const Size(420, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(NounUpdateApp(home: LivePortal(apiClient: _ReferralDirectoryApi(services),
+      serviceBundle: ServiceBundle(jsonEncode(services)))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Profile').last);
+    await tester.pumpAndSettle();
+    final referral = find.text('Refer & Earn');
+    await tester.scrollUntilVisible(referral, 160, scrollable: find.byType(Scrollable).first);
+    await tester.tap(referral.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Invite a NOUN student'), findsOneWidget);
+    expect(find.text('FE82453000AB'), findsOneWidget);
+    expect(find.byType(NativeAuth), findsNothing);
   });
   testWidgets('Appearance applies immediately and survives a reload',(tester)async{
     SharedPreferences.setMockInitialValues({Appearance.storageKey: jsonEncode({'featureIntroductions': false})});await Appearance.instance.load();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -104,5 +105,25 @@ void main() {
       expect(request.followRedirects,isFalse);
       expect(request.headers['Authorization'],'Bearer central-token');
     }
+  });
+  test('protected downloads accept the decoded PDF from a compressing proxy and reject incomplete files', () async {
+    FlutterSecureStorage.setMockInitialValues({'noun_central_access_token':'central-token'});
+    final folder = await Directory.systemTemp.createTemp('nu-protected-download-test-');
+    addTearDown(() => folder.delete(recursive:true));
+    final file = File('${folder.path}/protected.pdf');
+    const complete = '%PDF-1.7\nProtected test PDF\n%%EOF\n';
+    var truncate = false;
+    final api = ApiClient(client: MockClient((request) async {
+      expect(request.url.queryParameters['route'], '/premium-papers/11/export');
+      expect(request.headers['Authorization'], 'Bearer central-token');
+      expect(request.headers['Accept-Encoding'], 'identity');
+      return http.Response(truncate ? '%PDF-1.7\n' : complete, 200, headers: {
+        'content-type': 'application/pdf', 'content-encoding': 'gzip', 'content-length': '82',
+      });
+    }));
+    await api.exportProtectedPdf('/premium-papers/11','NOU233316694',file);
+    expect(await file.readAsString(), complete);
+    truncate = true;
+    await expectLater(api.exportProtectedPdf('/premium-papers/11','NOU233316694',file), throwsA(isA<ApiException>()));
   });
 }

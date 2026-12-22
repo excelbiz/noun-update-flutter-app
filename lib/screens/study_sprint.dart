@@ -236,7 +236,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
       final mood=_reading?CoachMood.speaking:_saving?CoachMood.thinking:CoachMood.idle;
       return ListView(controller:_scroll,padding:const EdgeInsets.fromLTRB(16,10,16,28),children:[
         if(finish)...[
-          StudyAnswerFeedback(correct:true,title:widget.warmUp?'You started. That counts.':quiz?'Knowledge check complete':'Lesson complete',
+          StudyAnswerFeedback(correct:true,includeDara:!quiz,title:widget.warmUp?'You started. That counts.':quiz?'Knowledge check complete':'Lesson complete',
             message:selectedFeedback.isNotEmpty?selectedFeedback:widget.warmUp?'Take that one-idea approach into your next study session.':
               'Your learning path is up to date.',xp:xp),
         ]else if(!feedback)...[

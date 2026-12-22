@@ -14,14 +14,16 @@ import 'pop_written_exam.dart';
 const popTitle = 'POP Exam Practice';
 const _difficulties = {'': 'Any difficulty', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
 final _paperId = RegExp(r'^[a-z0-9][a-z0-9_-]{1,79}$');
+typedef _PopSearch = ({List<Map<String, dynamic>> items, String? mockCourse});
 
 class NativePopPractice extends StatefulWidget {
-  const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const [], this.onSignIn, this.initialCourse});
+  const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const [], this.onSignIn, this.initialCourse, this.onMock});
   final ApiClient api;
   final String scope;
   final List<String> courses;
   final String? initialCourse;
   final Future<String?> Function()? onSignIn;
+  final ValueChanged<String>? onMock;
 
   @override
   State<NativePopPractice> createState() => _NativePopPracticeState();
@@ -34,7 +36,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   bool signingIn = false, preparing = false;
   Object? preparationError;
   bool get signedIn => RegExp(r'^\d+$').hasMatch(scope);
-  late Future<List<Map<String, dynamic>>> papers;
+  late Future<_PopSearch> papers;
 
   @override
   void initState() {
@@ -45,8 +47,8 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     papers = _load(searchedCourse, '');
   }
 
-  Future<List<Map<String, dynamic>>> _load(String code, String level) async {
-    if (signedIn && code.isEmpty) return [];
+  Future<_PopSearch> _load(String code, String level) async {
+    if (signedIn && code.isEmpty) return (items: [], mockCourse: null);
     final query = Uri(queryParameters: {
       if (code.isNotEmpty) 'course': code,
       if (level.isNotEmpty) 'difficulty': level,
@@ -58,11 +60,13 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     if (signedIn) {
       try {
         final bank = unpack(await widget.api.getJson('/pop-bank$suffix'));
+        if (code.isNotEmpty && bank['exam_mode'] == 'e_exam') return (items: [], mockCourse: code);
         final rows = records(bank['items']).where(matches).toList();
         if (rows.isNotEmpty) {
-          return [for (final row in rows) {...row, 'from_bank': true}];
+          return (items: [for (final row in rows) {...row, 'from_bank': true}], mockCourse: null);
         }
       } on ApiException catch (error) {
+        if (error.code == 'POP_E_EXAM' && code.isNotEmpty) return (items: [], mockCourse: code);
         if (error.statusCode == 503) { bankFailure = error; }
         else if (error.statusCode != 404 && error.code != 'NOT_AVAILABLE') { rethrow; }
       }
@@ -71,11 +75,11 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       final body = unpack(await widget.api.getJson('/pop-practice$suffix'));
       final rows = records(body['items']).where(matches).toList();
       if (rows.isEmpty && bankFailure != null) throw bankFailure;
-      return rows;
+      return (items: rows, mockCourse: null);
     } on ApiException catch (error) {
       if (error.statusCode == 404 || error.code == 'POP_NOT_PUBLISHED') {
         if (bankFailure != null) throw bankFailure;
-        return [];
+        return (items: [], mockCourse: null);
       }
       rethrow;
     }
@@ -132,7 +136,16 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       await pushNu(context,PopWrittenExam(api:widget.api,scope:scope,paper:data));
       if(mounted && session==widget.api.sessionGeneration) search();
     } catch (error) {
-      if (mounted && session==widget.api.sessionGeneration) setState(()=>preparationError=error);
+      if (mounted && session==widget.api.sessionGeneration) {
+        setState(() {
+          if (error is ApiException && error.code == 'POP_E_EXAM') {
+            searchedCourse = code;
+            papers = Future<_PopSearch>.value((items: [], mockCourse: code));
+          } else {
+            preparationError = error;
+          }
+        });
+      }
     } finally {
       if (mounted && preparing) setState(()=>preparing=false);
     }
@@ -150,7 +163,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     child: ListView(padding: const EdgeInsets.fromLTRB(15, 10, 15, 28), children: [
       const GlassHero(title: 'Practise a written exam', subtitle: 'Prepare a paper, type answers and review your marks',
         icon: Icons.edit_note_rounded),
-      const NuTitle('Find a practice paper', subtitle: 'Choose a POP course and difficulty to open a written exam.'),
+      const NuTitle('Find a practice paper', subtitle: 'Choose a course and difficulty. We’ll prepare a written paper if one isn’t saved.'),
       if (widget.courses.isNotEmpty)
         Wrap(spacing: 5, children: [
           for (final code in widget.courses.take(8))
@@ -177,9 +190,17 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       if (!signedIn && widget.onSignIn != null)
         GlassAction(label: 'Sign in to find website practice papers', icon: Icons.login,
           onPressed: signingIn ? null : signIn),
-      FutureBuilder<List<Map<String, dynamic>>>(future: papers, builder: (context, snapshot) {
+      FutureBuilder<_PopSearch>(future: papers, builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
-        final rows = snapshot.data ?? [];
+        if (snapshot.data?.mockCourse case final String code) {
+          final openMock = widget.onMock;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            StudyNotice(title: '$code is an e-exam course', message: 'Practise this course in Mock E-Exam.'),
+            if (openMock != null) GlassAction(label: 'Open Mock E-Exam', icon: Icons.computer_outlined,
+              onPressed: () => openMock(code)),
+          ]);
+        }
+        final rows = snapshot.data?.items ?? [];
         if (snapshot.hasError || rows.isEmpty) return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (snapshot.hasError)

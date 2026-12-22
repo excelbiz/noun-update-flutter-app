@@ -27,7 +27,7 @@ final class NuPopGrading
         $revision = $body['revision'] ?? null;
         $answers = $body['answers'] ?? null;
         if (!is_string($key) || !preg_match('/^[a-f0-9]{32}$/D',$key)
-            || !is_string($revision) || !preg_match('/^[a-z0-9-]{2,80}$/D',$revision)
+            || !is_string($revision) || !preg_match('/^[a-z0-9_-]{2,80}$/D',$revision)
             || !is_array($answers) || !array_is_list($answers) || count($answers) !== 6) {
             throw new NuFailure(422,'POP_SUBMISSION','Send the six answer slots for this paper.');
         }

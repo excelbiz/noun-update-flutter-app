@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [codex/mobile-api-central-wallet, codex/green-glass-lite, codex/scholar-academic-foundation, codex/animated-study-coach, codex/study-sprints]
+    branches: [codex/mobile-api-central-wallet, codex/green-glass-lite, codex/scholar-academic-foundation, codex/animated-study-coach, codex/study-sprints, codex/mobile-exam-and-download-fixes]
 permissions:
   contents: read
 jobs:
@@ -97,15 +97,15 @@ jobs:
         run: php backend/tests/tma-mobile.php
 
       - name: Package changed server files and release source
-        run: python tools/package_study_sprints_29.py
+        run: python tools/package_mobile_fixes_31.py
 
       - name: Upload cPanel delta and source backup
         uses: actions/upload-artifact@v7
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.29-cPanel-Changes.zip
-            NOUN-Update-0.10.29-Changed-Files.csv
-            NOUN-Update-0.10.29-Source.zip
+            NOUN-Update-0.10.31-cPanel-Changes.zip
+            NOUN-Update-0.10.31-Changed-Files.csv
+            NOUN-Update-0.10.31-Source.zip
           if-no-files-found: error
           retention-days: 14

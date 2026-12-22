@@ -20,6 +20,11 @@ class _ReferralPageState extends State<ReferralPage> {
 
   Future<Map<String, dynamic>> _load() => widget.api.getJson('/referrals').then(unpack);
 
+  void _retry() {
+    final request = _load();
+    setState(() { _status = request; });
+  }
+
   Future<void> _claim() async {
     final code = _code.text.trim().toUpperCase();
     if (!RegExp(r'^[A-F0-9]{12}$').hasMatch(code) || _busy) {
@@ -51,7 +56,7 @@ class _ReferralPageState extends State<ReferralPage> {
     child: FutureBuilder<Map<String, dynamic>>(
       future: _status,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, () => setState(() => _status = _load())));
+        if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, _retry));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final data = snapshot.data!;
         final invite = data['code'] as String;

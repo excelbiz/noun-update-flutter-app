@@ -4,58 +4,49 @@ declare(strict_types=1);
 /** Server-side adapter for the site's existing POP generator and grader. */
 final class NuWebsitePopEngine
 {
-    public static function prepare(string $course, string $difficulty): array
+    public static function prepare(mysqli $database, string $course, string $difficulty): array
     {
-        return self::request(['course'=>$course,'difficulty'=>$difficulty], null);
+        $generator = dirname(__DIR__, 2).'/api/generate-exam.php';
+        if (!is_readable($generator)) {
+            throw new NuFailure(503,'POP_GENERATOR_SETUP','The POP question generator needs to be set up on the website.');
+        }
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        if (!defined('NU_POP_GENERATOR_LIBRARY')) define('NU_POP_GENERATOR_LIBRARY', true);
+        require_once $generator;
+        return nu_generate_pop_paper($database,$course,$difficulty,true);
     }
 
     public static function grade(array $questions): array
     {
-        return self::request([], ['questions'=>$questions]);
-    }
-
-    private static function request(array $query, ?array $payload): array
-    {
-        $grading = $payload !== null;
-        if (!function_exists('curl_init')) self::unavailable($grading);
+        if (!function_exists('curl_init')) self::gradingUnavailable();
         if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-        $url = 'https://nounupdate.com/api/generate-exam.php'.($query?'?'.http_build_query($query):'');
-        $client = curl_init($url);
+        $client = curl_init('https://nounupdate.com/api/generate-exam.php');
         $response = '';
-        $limit = $grading ? 64000 : 500000;
         $options = [
             CURLOPT_HTTPHEADER=>['Accept: application/json','Content-Type: application/json','Origin: https://nounupdate.com'],
             CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS, CURLOPT_FOLLOWLOCATION=>false,
             CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>145,
-            CURLOPT_WRITEFUNCTION=>static function ($handle, string $chunk) use (&$response,$limit): int {
-                if (strlen($response)+strlen($chunk)>$limit) return 0;
+            CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>json_encode(['questions'=>$questions],JSON_THROW_ON_ERROR),
+            CURLOPT_WRITEFUNCTION=>static function ($handle, string $chunk) use (&$response): int {
+                if (strlen($response)+strlen($chunk)>64000) return 0;
                 $response.=$chunk;
                 return strlen($chunk);
             },
         ];
-        if ($grading) $options += [CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>json_encode($payload,JSON_THROW_ON_ERROR)];
         curl_setopt_array($client,$options);
         $ok = curl_exec($client);
         $status = (int)curl_getinfo($client,CURLINFO_RESPONSE_CODE);
         curl_close($client);
         $data = $ok===true ? json_decode($response,true,24) : null;
-        if (!$grading && $status===404 && is_array($data)) {
-            throw new NuFailure(404,'POP_COURSE_NOT_FOUND','This course is not in the website POP question bank.');
-        }
-        if (!$grading && $status===422 && is_array($data)) {
-            throw new NuFailure(422,'POP_MATERIAL_MISSING','This course has no extracted course material for generating POP practice yet.');
-        }
         if ($status!==200 || !is_array($data) || isset($data['error'])) {
-            error_log('[POP MOBILE] '.($grading?'Grader':'Generator').' HTTP '.$status);
-            self::unavailable($grading);
+            error_log('[POP MOBILE] Grader HTTP '.$status);
+            self::gradingUnavailable();
         }
         return $data;
     }
 
-    private static function unavailable(bool $grading): never
+    private static function gradingUnavailable(): never
     {
-        throw $grading
-            ? new NuFailure(502,'POP_GRADER_UNAVAILABLE','Grading could not finish. Your answers are still in the app.')
-            : new NuFailure(502,'POP_GENERATOR_UNAVAILABLE','The practice paper could not be prepared. Try again shortly.');
+        throw new NuFailure(502,'POP_GRADER_UNAVAILABLE','Grading could not finish. Your answers are still in the app.');
     }
 }
