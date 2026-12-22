@@ -6,8 +6,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/_bootstrap.php';
-require_once __DIR__ . '/../nu-mobile/core.php';
-require_once __DIR__ . '/../nu-mobile/academic/course-code.php';
+if (!class_exists(NuFailure::class, false)) require_once __DIR__ . '/../nu-mobile/core.php';
+if (!function_exists('nu_exact_course_code')) require_once __DIR__ . '/../nu-mobile/academic/course-code.php';
 
 const EXAM_FORMAT_VERSION = 'noun_pop_v2';
 const EXAM_QUESTION_COUNT = 6;

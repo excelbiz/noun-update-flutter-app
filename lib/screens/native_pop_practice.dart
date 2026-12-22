@@ -48,7 +48,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   }
 
   Future<_PopSearch> _load(String code, String level) async {
-    if (signedIn && code.isEmpty) return (items: [], mockCourse: null);
+    if (signedIn && code.isEmpty) return (items: const <Map<String, dynamic>>[], mockCourse: null);
     final query = Uri(queryParameters: {
       if (code.isNotEmpty) 'course': code,
       if (level.isNotEmpty) 'difficulty': level,
@@ -60,13 +60,13 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     if (signedIn) {
       try {
         final bank = unpack(await widget.api.getJson('/pop-bank$suffix'));
-        if (code.isNotEmpty && bank['exam_mode'] == 'e_exam') return (items: [], mockCourse: code);
+        if (code.isNotEmpty && bank['exam_mode'] == 'e_exam') return (items: const <Map<String, dynamic>>[], mockCourse: code);
         final rows = records(bank['items']).where(matches).toList();
         if (rows.isNotEmpty) {
           return (items: [for (final row in rows) {...row, 'from_bank': true}], mockCourse: null);
         }
       } on ApiException catch (error) {
-        if (error.code == 'POP_E_EXAM' && code.isNotEmpty) return (items: [], mockCourse: code);
+        if (error.code == 'POP_E_EXAM' && code.isNotEmpty) return (items: const <Map<String, dynamic>>[], mockCourse: code);
         if (error.statusCode == 503) { bankFailure = error; }
         else if (error.statusCode != 404 && error.code != 'NOT_AVAILABLE') { rethrow; }
       }
@@ -79,7 +79,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     } on ApiException catch (error) {
       if (error.statusCode == 404 || error.code == 'POP_NOT_PUBLISHED') {
         if (bankFailure != null) throw bankFailure;
-        return (items: [], mockCourse: null);
+        return (items: const <Map<String, dynamic>>[], mockCourse: null);
       }
       rethrow;
     }
@@ -140,7 +140,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
         setState(() {
           if (error is ApiException && error.code == 'POP_E_EXAM') {
             searchedCourse = code;
-            papers = Future<_PopSearch>.value((items: [], mockCourse: code));
+            papers = Future<_PopSearch>.value((items: const <Map<String, dynamic>>[], mockCourse: code));
           } else {
             preparationError = error;
           }
