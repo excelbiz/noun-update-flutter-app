@@ -441,7 +441,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
                   .round()
                   .clamp(360, Appearance.instance.dataSaver ? 480 : 1080);
           final attachment = widget.attachment;
-          final provider = attachment == null
+          final ImageProvider<Object> provider = attachment == null
             ? NetworkImage(item.media.toString()) : MemoryImage(await attachment(item));
           if (!mounted || generation != _generation || _failed) return;
           final image = ResizeImage(provider, width: width);

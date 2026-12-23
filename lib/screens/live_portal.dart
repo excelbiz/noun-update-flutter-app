@@ -722,7 +722,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  void _openStatusViews()=>_push(CommunityStatusViews(api:api,accountId:profile?['id']?.toString(),
   official:_statusFeed,officialFirst:widget.preview,
-  onSignIn:()async=>await _signInForStudy()?profile?['id']?.toString():null,
+  onSignIn:() async { if (!await _signInForStudy()) return null; return profile?['id']?.toString(); },
   onCommunity:()async{await _push(_communityPage());}),introduction:guideForService('statuses'));
  Widget _dashboardStatus()=>DashboardShortcut(label:'Status Views',icon:Icons.donut_large_rounded,onTap:_openStatusViews);
  void _openReminders()=>_push(BasicReminders(

@@ -56,7 +56,7 @@ class _DailyRevisionPlanState extends State<DailyRevisionPlan> {
         final next = widget.nextActivity;
         return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
           if (plan?['offline'] == true) const Text('Saved plan · reconnect to update what is due.'),
-          if (exam && date != null && course != null) ...[
+          if (exam) ...[
             GlassRow(icon: Icons.event_outlined,title:'Next exam · $course',
               subtitle:MaterialLocalizations.of(context).formatFullDate(date.toLocal()),onTap:()=>widget.onCourse(course)),
             if (widget.onExamPractice != null) OutlinedButton.icon(onPressed: widget.onExamPractice,
