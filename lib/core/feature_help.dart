@@ -135,7 +135,7 @@ const featureHelp = [
     'POP Exam Practice',
     'Practise written exam answers and see your marks after submitting.',
     [
-      'Choose your course and open an available written practice paper.',
+      'Choose a course and difficulty, then tap Generate new paper or open a saved paper.',
       'Type your answers in the spaces provided and check the timer.',
       'Submit your answers to see your marks and percentage.',
     ],

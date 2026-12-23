@@ -82,17 +82,18 @@ file_put_contents($root.'/api/_bootstrap.php', <<<'PHP'
 function db_connection(): mysqli {
     return new mysqli('127.0.0.1','root','test-only-password','nu_mobile_study_content_test');
 }
-function cfg(string $key, mixed $default = null): mixed { return $default; }
+function cfg(string $key, mixed $default = null): mixed { return $key==='AI_CACHE_TARGET_SETS' ? 1 : $default; }
 function current_noun_session(): string { return '2026_2'; }
 function noun_pop_duration_minutes(int $units): int { return $units*30; }
 PHP);
 file_put_contents($root.'/api/generate-exam.php', <<<'PHP'
 <?php
 if (!defined('NU_POP_GENERATOR_LIBRARY')) throw new RuntimeException('Mobile generation must call this library directly.');
-function nu_generate_pop_paper(mysqli $db, string $code, string $difficulty, bool $mobile): array {
-    if (!$mobile || $code!=='CIT411' || $difficulty!=='easy') throw new RuntimeException('Unexpected fixture generation.');
-    return ['courseCode'=>$code,'courseTitle'=>'Written theory','difficulty'=>$difficulty,'durationMinutes'=>90,
-        'questions'=>array_map(static fn(int $i)=>['text'=>'Direct question '.$i,'answer'=>'Direct model answer '.$i,
+function nu_generate_pop_paper(mysqli $db,string $code,string $difficulty,bool $mobile,?Closure $transport=null,bool $fresh=false,array $earlierPrompts=[]): array {
+    if (!$mobile || $code!=='CIT411' || $difficulty!==($fresh?'moderate':'easy')) throw new RuntimeException('Unexpected fixture generation.');
+    $prefix=$fresh?'Fresh scenario '.count($earlierPrompts):'Direct';
+    return ['courseCode'=>$code,'courseTitle'=>'Written theory','difficulty'=>$difficulty,'durationMinutes'=>90,'source'=>'openai',
+        'questions'=>array_map(static fn(int $i)=>['text'=>$prefix.' question '.$i,'answer'=>'Direct model answer '.$i,
             'compulsory'=>$i===0,'marks'=>$i===0?25:15,'marking_scheme'=>['_question_role'=>$i===0?'compulsory':'optional']],range(0,5))];
 }
 PHP);
@@ -220,6 +221,34 @@ try{
         'A missing paper is generated at the requested difficulty in the authenticated server process');
     [$status,$json]=request('/pop-bank/prepare',['course_code'=>'CIT411','difficulty'=>'easy']);
     check($status===200&&$json['data']==$directPaper,'The next request opens the prepared paper from storage');
+    $freshKey=str_repeat('c',32);
+    $freshBody=['course_code'=>'CIT411','difficulty'=>'moderate','request_key'=>$freshKey];
+    [$status]=request('/pop-bank/generate',$freshBody,null);
+    check($status===401,'Fresh POP generation requires a signed-in student');
+    [$status]=request('/pop-bank/generate',['course_code'=>'CIT411','difficulty'=>'moderate'],'b');
+    check($status===422,'Fresh POP requires a request key even when a saved paper exists');
+    [$status,$json]=request('/pop-bank/generate',array_replace($freshBody,['course_code'=>'NOU807']),'b');
+    check($status===422&&$json['error']['code']==='POP_E_EXAM','Fresh generation preserves e-exam routing');
+    [$status,$json]=request('/pop-bank/generate',$freshBody,'b');
+    $firstFresh=$json['data']??[];
+    check($status===200&&str_starts_with($firstFresh['id'],'fresh-')&&$firstFresh['difficulty']==='moderate'
+        &&count($firstFresh['questions'])===6&&$firstFresh['questions'][0]['prompt']==='Fresh scenario 0 question 0',
+        'A fresh request generates six questions even when the same course and difficulty already have a complete cache');
+    [$status,$json]=request('/pop-bank/generate',$freshBody,'b');
+    check($status===200&&$json['data']==$firstFresh,'A retry with the same generation key returns the exact saved paper');
+    $recovery=['course'=>'CIT411','difficulty'=>'moderate','request_key'=>$freshKey];
+    [$status,$json]=request('/pop-bank/generate',null,'b',$recovery);
+    check($status===200&&$json['data']==$firstFresh,'Read-only recovery opens the specific paper for the original generation request');
+    [$status]=request('/pop-bank/generate',null,'a',$recovery);
+    check($status===404,'A generation receipt is scoped to the signed-in account');
+    [$status,$json]=request('/pop-bank/generate',array_replace($freshBody,['request_key'=>str_repeat('d',32)]),'b');
+    check($status===200&&$json['data']['id']!==$firstFresh['id']
+        &&$json['data']['questions'][0]['prompt']==='Fresh scenario 6 question 0',
+        'A new generation request creates a distinct paper despite a recent mobile paper');
+    [$status,$json]=request('/pop-bank/'.$firstFresh['id'],null,'b');
+    check($status===200&&$json['data']==$firstFresh,'An earlier generated paper remains available after creating another');
+    $generationCount=(int)$content->query('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=14')->fetchColumn();
+    check($generationCount===2,'Replaying and recovering a generation request does not spend another preparation allowance');
     [$status,$json]=request('/pop-bank/cache-jil100-moderate');
     check($status===200&&array_column($json['data']['questions'],'marks')===[25,15,15,15,15,15]
         &&is_string($json['data']['revision']),'Website POP paper uses the cached questions and original written marks');
@@ -312,6 +341,31 @@ try{
     check(count($providerRequests)===2&&$providerRequests[0]['model']==='gpt-5.6-terra'
         &&$providerRequests[1]===array_replace($providerRequests[0],['model'=>'gpt-6-luna']),
         'The POP generator recovers from model_not_found with one available fallback and the same paper requirements');
+    $prepared=nu_generate_pop_paper($bank->connection(),'BIO411','hard',true,
+        static fn()=>throw new RuntimeException('A normal warmed paper should use its cache.'));
+    check($prepared['source']==='cache','Normal website preparation still reuses a warmed cache');
+    $newQuestions=array_map(static fn(array $question):array=>array_replace($question,
+        ['text'=>'New application of '.$question['text']]),$fixtureQuestions);
+    $freshFromMaterial=nu_generate_pop_paper($bank->connection(),'BIO411','hard',true,
+        static function(array $payload) use($newQuestions):array {
+            if (!str_contains($payload['input'],'DIFFICULTY: hard')||!str_contains($payload['input'],'Material question 0')
+                ||!str_contains($payload['input'],'Older archived scenario')) {
+                throw new RuntimeException('Fresh generation must preserve difficulty and avoid earlier prompts.');
+            }
+            return ['http_code'=>200,'curl_errno'=>0,'request_id'=>'fixture-fresh-paper',
+                'data'=>['output_text'=>json_encode(['questions'=>$newQuestions],JSON_THROW_ON_ERROR)]];
+        },fresh:true,earlierPrompts:['Older archived scenario']);
+    check($freshFromMaterial['source']==='openai'&&$freshFromMaterial['cacheStatus']['savedThisRequest']===0
+        &&array_column($freshFromMaterial['questions'],'text')===array_column($newQuestions,'text'),
+        'Fresh POP produces six new prompts without changing the shared cache used by open papers');
+    try {
+        nu_generate_pop_paper($bank->connection(),'BIO411','hard',true,
+            static fn():array=>['http_code'=>200,'curl_errno'=>0,'request_id'=>'fixture-repeated-paper',
+                'data'=>['output_text'=>json_encode(['questions'=>$fixtureQuestions],JSON_THROW_ON_ERROR)]],fresh:true);
+        throw new RuntimeException('Repeating known prompts must not count as a fresh paper.');
+    } catch (NuFailure $error) {
+        check($error->reason==='POP_GENERATOR_REPEAT','A repeated prompt is rejected before a fresh paper is saved');
+    }
     $reasoningRequests=[];
     call_openai_responses($providerRequests[0],1,80,static function(array $request) use(&$reasoningRequests): array {
         $reasoningRequests[]=$request;

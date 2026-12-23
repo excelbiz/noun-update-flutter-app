@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Server-side adapter for the site's existing POP generator and grader. */
 final class NuWebsitePopEngine
 {
-    public static function prepare(mysqli $database, string $course, string $difficulty): array
+    public static function prepare(mysqli $database, string $course, string $difficulty, bool $fresh=false, array $earlierPrompts=[]): array
     {
         $generator = dirname(__DIR__, 2).'/api/generate-exam.php';
         if (!is_readable($generator)) {
@@ -13,6 +13,7 @@ final class NuWebsitePopEngine
         if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
         if (!defined('NU_POP_GENERATOR_LIBRARY')) define('NU_POP_GENERATOR_LIBRARY', true);
         require_once $generator;
+        if ($fresh) return nu_generate_pop_paper($database,$course,$difficulty,true,fresh:true,earlierPrompts:$earlierPrompts);
         return nu_generate_pop_paper($database,$course,$difficulty,true);
     }
 

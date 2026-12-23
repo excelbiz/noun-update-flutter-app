@@ -15,6 +15,7 @@ const popTitle = 'POP Exam Practice';
 const _difficulties = {'': 'Any difficulty', 'easy': 'Easy', 'moderate': 'Moderate', 'hard': 'Hard'};
 final _paperId = RegExp(r'^[a-z0-9][a-z0-9_-]{1,79}$');
 typedef _PopSearch = ({List<Map<String, dynamic>> items, String? mockCourse});
+typedef _PopGeneration = ({String course, String difficulty, String requestKey, int session});
 
 class NativePopPractice extends StatefulWidget {
   const NativePopPractice({super.key, required this.api, required this.scope, this.courses = const [], this.onSignIn, this.initialCourse, this.onMock});
@@ -35,6 +36,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
   late String scope;
   bool signingIn = false, preparing = false;
   Object? preparationError;
+  _PopGeneration? pendingGeneration;
   bool get signedIn => RegExp(r'^\d+$').hasMatch(scope);
   late Future<_PopSearch> papers;
 
@@ -115,36 +117,28 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     setState(() { searchedCourse = code; papers = next; preparationError = null; });
   }
 
-  Future<Map<String, dynamic>> _preparePaper(String code, String level, int session) async {
+  Future<Map<String, dynamic>> _requestNewPaper(_PopGeneration request) async {
     try {
-      return unpack(await widget.api.postJson('/pop-bank/prepare', {
-        'course_code': code, 'difficulty': level,
+      return unpack(await widget.api.postJson('/pop-bank/generate', {
+        'course_code': request.course, 'difficulty': request.difficulty, 'request_key': request.requestKey,
       }));
     } on ApiException catch (error) {
       final mayHaveFinished = const {'POP_PREPARING', 'POP_GENERATOR_TIMEOUT', 'NETWORK_UNAVAILABLE'}.contains(error.code)
           || (error.code == null && const {502, 503, 504}.contains(error.statusCode));
-      if (!mayHaveFinished || !mounted || session != widget.api.sessionGeneration) rethrow;
+      if (!mayHaveFinished || !mounted || request.session != widget.api.sessionGeneration) rethrow;
 
-      // A proxy can drop the response even when the website has finished saving the paper.
-      // Recover it using the read-only bank before asking the student to try generation again.
+      // A dropped response can be recovered by its request key, even when other papers are saved.
       try {
-        final query = Uri(queryParameters: {'course': code, 'difficulty': level}).query;
-        final bank = unpack(await widget.api.getJson('/pop-bank?$query'));
-        if (mounted && session == widget.api.sessionGeneration) {
-          for (final row in records(bank['items'])) {
-            final id = row['id'];
-            if (id is String && _paperId.hasMatch(id) && row['difficulty'] == level
-                && exactCourseCode(row['course_code']) == code) {
-              return unpack(await widget.api.getJson('/pop-bank/$id'));
-            }
-          }
-        }
+        final query = Uri(queryParameters: {
+          'course': request.course, 'difficulty': request.difficulty, 'request_key': request.requestKey,
+        }).query;
+        return unpack(await widget.api.getJson('/pop-bank/generate?$query'));
       } on ApiException { /* Retain the original preparation error. */ }
       rethrow;
     }
   }
 
-  Future<void> prepare() async {
+  Future<void> generatePaper() async {
     if (preparing) return;
     final code=exactCourseCode(course.text);
     if (code==null) {nuMessage(context,'Enter a course code such as MTH301.');return;}
@@ -152,16 +146,23 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     if (!mounted || !signedIn || preparing) return;
     final session=widget.api.sessionGeneration;
     final level = difficulty.isEmpty ? 'moderate' : difficulty;
+    final previous = pendingGeneration;
+    final request = previous != null && previous.course == code && previous.difficulty == level && previous.session == session
+        ? previous : (course: code, difficulty: level, requestKey: newPopRequestKey(), session: session);
+    pendingGeneration = request;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {preparing=true;preparationError=null;});
     try {
-      final data = await _preparePaper(code, level, session);
+      final data = await _requestNewPaper(request);
       if (!mounted || session!=widget.api.sessionGeneration) return;
       final id=data['id'], revision=data['revision'];
-      if (id is! String || !_paperId.hasMatch(id) || revision is! String || !_paperId.hasMatch(revision)
+      if (id is! String || !id.startsWith('fresh-') || !_paperId.hasMatch(id)
+          || exactCourseCode(data['course_code']) != code || data['difficulty'] != level
+          || revision is! String || !_paperId.hasMatch(revision)
           || records(data['questions']).length!=6 || data['duration_minutes'] is! int) {
-        throw const ApiException('The prepared paper is incomplete.');
+        throw const ApiException('The website did not return a complete new paper for this course.');
       }
+      pendingGeneration = null;
       setState(()=>preparing=false);
       await pushNu(context,PopWrittenExam(api:widget.api,scope:scope,paper:data));
       if(mounted && session==widget.api.sessionGeneration) search();
@@ -169,6 +170,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
       if (mounted && session==widget.api.sessionGeneration) {
         setState(() {
           if (error is ApiException && error.code == 'POP_E_EXAM') {
+            pendingGeneration = null;
             searchedCourse = code;
             papers = Future<_PopSearch>.value((items: const <Map<String, dynamic>>[], mockCourse: code));
           } else {
@@ -193,7 +195,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
     child: ListView(padding: const EdgeInsets.fromLTRB(15, 10, 15, 28), children: [
       const GlassHero(title: 'Practise a written exam', subtitle: 'Prepare a paper, type answers and review your marks',
         icon: Icons.edit_note_rounded),
-      const NuTitle('Find a practice paper', subtitle: 'Choose a course and difficulty. We’ll prepare a written paper if one isn’t saved.'),
+      const NuTitle('Choose a course', subtitle: 'Choose a difficulty and generate six new written questions.'),
       if (widget.courses.isNotEmpty)
         Wrap(spacing: 5, children: [
           for (final code in widget.courses.take(8))
@@ -201,7 +203,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
         ]),
       TextField(controller: course, textCapitalization: TextCapitalization.characters,
         maxLength: 32, readOnly: preparing, textInputAction: TextInputAction.search, onSubmitted: (_) => search(),
-        onChanged: (_) => setState(() {}),
+        onChanged: (_) => setState(() => preparationError = null),
         decoration: const InputDecoration(labelText: 'Course code', hintText: 'e.g. MTH301',
           counterText: '', prefixIcon: Icon(Icons.search_rounded))),
       const SizedBox(height: 9),
@@ -223,12 +225,12 @@ class _NativePopPracticeState extends State<NativePopPractice> {
               DropdownMenuItem(value: option.key, child: Text(option.value))],
             onChanged: preparing ? null : (value) { setState(() => difficulty = value ?? ''); search(requireCourse: false); }),
           const SizedBox(height: 10),
-          GlassAction(label: preparing ? 'Preparing your paper…' : 'Start written practice', icon: Icons.edit_note,
-            onPressed: preparing || signingIn ? null : prepare),
-          if (preparing) const LinearProgressIndicator(semanticsLabel: 'Preparing POP practice paper'),
-          if (preparationError != null) StudyError(feature: 'Written practice', error: preparationError!, retry: prepare),
+          GlassAction(label: preparing ? 'Generating your paper…' : 'Generate new paper', icon: Icons.edit_note,
+            onPressed: preparing || signingIn ? null : generatePaper),
+          if (preparing) const LinearProgressIndicator(semanticsLabel: 'Generating POP practice paper'),
+          if (preparationError != null) StudyError(feature: 'New practice paper', error: preparationError!, retry: generatePaper),
           TextButton.icon(onPressed: preparing ? null : search, icon: const Icon(Icons.search), label: const Text('Find saved POP papers')),
-          const NuTitle('POP practice papers'),
+          const NuTitle('Saved POP papers'),
           if (!signedIn && widget.onSignIn != null)
             GlassAction(label: 'Sign in to find website practice papers', icon: Icons.login,
               onPressed: signingIn ? null : signIn),
@@ -239,7 +241,7 @@ class _NativePopPracticeState extends State<NativePopPractice> {
             else StudyNotice(
               title: signedIn && searchedCourse.isEmpty ? 'Choose a POP course' : 'No written practice papers found',
               message: signedIn
-                  ? 'Choose a course and start written practice to prepare a paper in the app.'
+                  ? 'Choose a course to generate a paper in the app.'
                   : 'Sign in to use the POP question bank.',
             ),
             const SizedBox(height: 8),

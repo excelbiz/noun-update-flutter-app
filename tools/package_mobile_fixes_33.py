@@ -1,4 +1,4 @@
-"""Package the 0.10.32 server replacements and matching Flutter source."""
+"""Package the 0.10.33 server replacements and matching Flutter source."""
 import argparse
 import csv
 import io
@@ -6,13 +6,14 @@ from pathlib import Path
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
 
-VERSION = "0.10.32"
-BASE = "b815d30d8466e0cb70f539381e5e50f71ec900a7"
-INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.32.md"
+VERSION = "0.10.33"
+BASE = "229be5eada4ad5d403efd41a8bf3d2e45486e598"
+INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.33.md"
 FILES = {
-    "public_html/api/generate-exam.php": "Use the existing website generator with clearer service errors and a shorter mobile request.",
-    "public_html/nu-mobile/pop-practice/cache.php": "Verify that the website can store a new paper before generation.",
-    "public_html/nu-mobile/paper-reader.php": "Send the complete password-protected PDF and its checksum for both libraries.",
+    "public_html/api/generate-exam.php": "Generate six new questions from course material at the requested difficulty.",
+    "public_html/nu-mobile/pop-practice/website-engine.php": "Pass fresh-paper requests to the website generator.",
+    "public_html/nu-mobile/pop-practice/cache.php": "Save each new paper and recover it by its generation request key.",
+    "public_html/api/central/index.php": "Accept and recover authenticated mobile generation requests.",
 }
 
 

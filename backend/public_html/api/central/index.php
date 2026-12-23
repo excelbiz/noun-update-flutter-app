@@ -253,8 +253,9 @@ try {
         nu_mobile_premium_papers($pdo,$accountId,$route,$root,$nuConfig,$body);
     }
     $preparePop = $method==='POST' && $route==='/pop-bank/prepare';
+    $generatePop = $route==='/pop-bank/generate' && in_array($method,['GET','POST'],true);
     $popStatus = $method==='GET' && $route==='/pop-bank/status';
-    if ($preparePop || $popStatus || ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper))) {
+    if ($preparePop || $generatePop || $popStatus || ($method==='GET' && preg_match('#^/pop-bank(?:/([a-z0-9_-]{2,80}))?$#D',$route,$paper))) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/workspace/service.php';
         require_once $root.'/nu-mobile/pop-practice/cache.php';
@@ -282,6 +283,14 @@ try {
                     failure(503,'POP_GENERATOR_SETUP','The website POP generator and grader are unavailable.');
                 }
                 response(['data'=>$status]);
+            }
+            if ($generatePop) {
+                if ($method==='GET') {
+                    response(['data'=>$bank->recoverFresh($accountId,$_GET['course']??null,$_GET['difficulty']??null,$_GET['request_key']??null)]);
+                }
+                $requestKey=$body['request_key']??null;
+                if (!is_string($requestKey)) failure(422,'INVALID_POP_REQUEST','Start a new paper from POP Exam Practice.');
+                response(['data'=>$bank->prepare($accountId,$body['course_code']??null,$body['difficulty']??null,requestKey:$requestKey)]);
             }
             if ($preparePop) response(['data'=>$bank->prepare($accountId,$body['course_code']??null,$body['difficulty']??null)]);
             response(['data'=>isset($paper[1])?$bank->paper($paper[1]):$bank->catalogue(

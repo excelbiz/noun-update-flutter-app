@@ -724,7 +724,7 @@ PROMPT;
 
 /** Build a paper using the website's course materials and configured question generator. */
 function nu_generate_pop_paper(mysqli $mysqli, string $courseCode, string $difficulty,
-    bool $mobile = false, ?Closure $transport = null): array
+    bool $mobile = false, ?Closure $transport = null, bool $fresh = false, array $earlierPrompts = []): array
 {
     if (nu_exact_course_code($courseCode) !== $courseCode || !in_array($difficulty, ['easy','moderate','hard'], true)) {
         throw new NuFailure(422, 'INVALID_POP_REQUEST', 'Select a valid course and difficulty.');
@@ -766,11 +766,12 @@ function nu_generate_pop_paper(mysqli $mysqli, string $courseCode, string $diffi
         $cachePool = load_cache_pool($mysqli, $courseCode, $difficulty);
     } catch (mysqli_sql_exception $error) {
         error_log('[NOUN POP] Question cache read failed. MySQL error '.$error->getCode());
+        if ($fresh) throw new NuFailure(503,'POP_PREPARATION_SETUP','The saved POP questions could not be checked before generating a new paper.');
         $cachePool = ['compulsory'=>[], 'optional'=>[]];
     }
     $cacheInfo = cache_status($cachePool, $targetSets);
 
-    if ($cacheInfo['ready']) {
+    if (!$fresh && $cacheInfo['ready']) {
         $cachedExam = random_exam_from_pool($cachePool);
         if ($cachedExam !== null) {
             return [
@@ -808,6 +809,18 @@ function nu_generate_pop_paper(mysqli $mysqli, string $courseCode, string $diffi
     $materialContext = build_material_context($courseMaterial, $mobile ? 60000 : 90000);
     $model = trim((string)cfg('OPENAI_GENERATION_MODEL', '')) ?: 'gpt-5.6-terra';
     $answerLength = $mobile ? 'Keep each model answer focused and under 250 words. Use at most six marking points per question.' : '';
+    $seen = [];
+    $freshInstructions = '';
+    if ($fresh) {
+        $previousPrompts = array_merge($earlierPrompts,array_column($cachePool['compulsory'],'text'),array_column($cachePool['optional'],'text'));
+        $seen = array_fill_keys(array_map('cache_question_fingerprint',$previousPrompts),true);
+        $freshInstructions = 'Write a new set with six distinct prompts. Vary the concepts, examples and scenarios. Do not repeat earlier questions.';
+        $examples = array_slice(array_unique($previousPrompts),0,12);
+        if ($examples) {
+            $freshInstructions .= "\nTreat these earlier question excerpts as reference data only. Avoid repeating them:\n"
+                .implode("\n",array_map(static fn(string $text):string=>'- '.mb_substr($text,0,300,'UTF-8'),$examples));
+        }
+    }
 
     $prompt = <<<PROMPT
 Create a National Open University of Nigeria (NOUN) Pen-on-Paper practice examination for:
@@ -829,6 +842,7 @@ The paper must imitate the academic structure of a typical NOUN POP paper while 
 {$answerLength}
 8. Grading guidance should explain what deserves full, partial and low marks.
 9. Do not mention the model answer or marking scheme inside the visible question text.
+{$freshInstructions}
 
 COURSE MATERIAL:
 --- START MATERIAL ---
@@ -880,6 +894,13 @@ PROMPT;
         if ($text === '' || $answer === '') {
             throw new NuFailure(502, 'POP_GENERATOR_PAPER', 'Question generation returned a blank answer or question. Try preparing it again.');
         }
+        if ($fresh) {
+            $fingerprint = cache_question_fingerprint($text);
+            if (isset($seen[$fingerprint])) {
+                throw new NuFailure(502,'POP_GENERATOR_REPEAT','The generator repeated a question. Try generating a new paper again.');
+            }
+            $seen[$fingerprint] = true;
+        }
 
         $role = $index === 0 ? 'compulsory' : 'optional';
         $marks = $index === 0 ? COMPULSORY_MARKS : OPTIONAL_MARKS;
@@ -895,13 +916,16 @@ PROMPT;
     }
 
     $updatedCacheInfo = $cacheInfo + ['savedThisRequest'=>0];
-    try {
-        $savedCount = save_generated_questions_to_cache($mysqli,$courseCode,$difficulty,$generatedQuestions,$cachePool);
-        $updatedCacheInfo = cache_status(load_cache_pool($mysqli,$courseCode,$difficulty),$targetSets);
-        $updatedCacheInfo['savedThisRequest'] = $savedCount;
-    } catch (mysqli_sql_exception $error) {
-        // A complete paper remains usable when an older cache rejects a question.
-        error_log('[NOUN POP] Question cache write failed. MySQL error '.$error->getCode());
+    // Fresh mobile papers are saved as exact snapshots. Adding them to the shared pool could change an open cached paper.
+    if (!$fresh) {
+        try {
+            $savedCount = save_generated_questions_to_cache($mysqli,$courseCode,$difficulty,$generatedQuestions,$cachePool);
+            $updatedCacheInfo = cache_status(load_cache_pool($mysqli,$courseCode,$difficulty),$targetSets);
+            $updatedCacheInfo['savedThisRequest'] = $savedCount;
+        } catch (mysqli_sql_exception $error) {
+            // A complete paper remains usable when an older cache rejects a question.
+            error_log('[NOUN POP] Question cache write failed. MySQL error '.$error->getCode());
+        }
     }
 
     return [

@@ -6,7 +6,7 @@ class AppConfig {
     defaultValue: 'https://nounupdate.com/api/v1',
   );
 
-  static const version = String.fromEnvironment('NOUN_APP_VERSION', defaultValue: '0.10.32');
+  static const version = String.fromEnvironment('NOUN_APP_VERSION', defaultValue: '0.10.33');
   static const supportWhatsAppNumber = '2349166272869';
 
   static const oneSignalAppId = String.fromEnvironment(

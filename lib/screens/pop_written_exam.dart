@@ -10,6 +10,11 @@ import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_ui.dart';
 
+String newPopRequestKey() {
+  final random = Random.secure();
+  return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+}
+
 class PopWrittenExam extends StatefulWidget {
   const PopWrittenExam({super.key, required this.api, required this.scope, required this.paper});
   final ApiClient api;
@@ -111,11 +116,6 @@ class _PopWrittenExamState extends State<PopWrittenExam> {
     unawaited(_save());
   }
 
-  String _key() {
-    final random = Random.secure();
-    return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
-  }
-
   Future<void> _grade() async {
     if (submitting || answered == 0) return;
     if (requestKey == null) {
@@ -139,7 +139,7 @@ class _PopWrittenExamState extends State<PopWrittenExam> {
     }
     FocusScope.of(context).unfocus();
     setState(() {
-      requestKey ??= _key();
+      requestKey ??= newPopRequestKey();
       submitting = true;
       error = null;
     });

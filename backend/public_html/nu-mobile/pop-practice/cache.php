@@ -102,27 +102,66 @@ final class NuWebsitePopBank
             FROM user_exam_history WHERE LOWER(user_email)=LOWER(?) ORDER BY exam_date DESC,id DESC LIMIT 500',$email);
     }
 
-    public function prepare(int $accountId, mixed $course, mixed $level, ?Closure $generate = null): array
+    private static function selection(mixed $course, mixed $level): array
     {
-        $code = is_string($course) ? nu_exact_course_code($course) : null;
+        $code = nu_exact_course_code($course);
         if ($code === null || !in_array($level,self::DIFFICULTIES,true)) {
             throw new NuFailure(422,'INVALID_POP_REQUEST','Select a POP course and a difficulty.');
         }
-        $id = 'cache-'.strtolower($code).'-'.$level;
-        try { return $this->paper($id); }
+        return [$code,$level];
+    }
+
+    private static function freshPaperId(int $accountId, string $code, string $level, mixed $requestKey): string
+    {
+        if (!is_string($requestKey) || !preg_match('/\A[a-f0-9]{32}\z/',$requestKey)) {
+            throw new NuFailure(422,'INVALID_POP_REQUEST','Start a new paper from POP Exam Practice.');
+        }
+        $digest=substr(hash('sha256',"$accountId:$code:$level:$requestKey"),0,20);
+        return 'fresh-'.strtolower($code).'-'.$level.'-'.$digest;
+    }
+
+    public function recoverFresh(int $accountId, mixed $course, mixed $level, mixed $requestKey): array
+    {
+        [$code,$level]=self::selection($course,$level);
+        return $this->paper(self::freshPaperId($accountId,$code,$level,$requestKey));
+    }
+
+    private function paperToReuse(string $cacheId, ?string $freshId): ?array
+    {
+        if ($freshId!==null) {
+            $paper=$this->recentGenerated('id=?',[$freshId],1)[0]??null;
+            return $paper===null ? null : self::forStudent($paper,false);
+        }
+        try { return $this->paper($cacheId); }
         catch (NuFailure $error) {
             if ($error->reason!=='POP_CACHE_INCOMPLETE') throw $error;
+            return null;
         }
+    }
+
+    public function prepare(int $accountId, mixed $course, mixed $level, ?Closure $generate = null, ?string $requestKey = null): array
+    {
+        [$code,$level]=self::selection($course,$level);
+        $id = 'cache-'.strtolower($code).'-'.$level;
+        $freshId=$requestKey===null ? null : self::freshPaperId($accountId,$code,$level,$requestKey);
+        if ($freshId!==null) {
+            $classifications=$this->classify ? ($this->classify)([$code]) : [];
+            $this->requireWrittenCourse($code,$classifications[$code]??[]);
+        }
+        $saved=$this->paperToReuse($id,$freshId);
+        if ($saved!==null) return $saved;
         $lock = 'nu-mobile-pop-'.sha1($id);
         if ((int)($this->rows('SELECT GET_LOCK(?,0) AS acquired',$lock)[0]['acquired']??0)!==1) {
             throw new NuFailure(409,'POP_PREPARING','This paper is already being prepared. Try opening it again shortly.');
         }
         try {
-            try { return $this->paper($id); }
-            catch (NuFailure $error) { if ($error->reason!=='POP_CACHE_INCOMPLETE') throw $error; }
-            $saved=$this->recentGenerated('course_code=? AND difficulty=? AND created_at>=UTC_TIMESTAMP()-INTERVAL 14 DAY',
-                [$code,$level],1)[0]??null;
-            if ($saved!==null) return self::forStudent($saved,false);
+            $saved=$this->paperToReuse($id,$freshId);
+            if ($saved!==null) return $saved;
+            if ($freshId===null) {
+                $saved=$this->recentGenerated('course_code=? AND difficulty=? AND created_at>=UTC_TIMESTAMP()-INTERVAL 14 DAY',
+                    [$code,$level],1)[0]??null;
+                if ($saved!==null) return self::forStudent($saved,false);
+            }
             $hour = (string)intdiv(time(),3600);
             try {
                 // A paid generation request is useful only if the site can store the exact paper.
@@ -139,15 +178,24 @@ final class NuWebsitePopBank
             }
             $requests = (int)($this->rows('SELECT requests FROM nu_mobile_pop_preparation_limits WHERE account_id=?',(string)$accountId)[0]['requests']??0);
             if ($requests>4) throw new NuFailure(429,'POP_PREPARATION_LIMIT','You can still open saved papers. Try preparing a new one later.');
-            $generated=$generate ? $generate($code,$level) : NuWebsitePopEngine::prepare($this->database,$code,$level);
-            if (is_array($generated)) return $this->rememberGenerated($code,$level,$generated);
+            $earlierPrompts=[];
+            if ($freshId!==null) {
+                foreach ($this->recentGenerated('course_code=? AND difficulty=?',[$code,$level],10) as $paper) {
+                    array_push($earlierPrompts,...array_column((array)($paper['questions']??[]),'prompt'));
+                }
+            }
+            $generated=$generate ? $generate($code,$level) : NuWebsitePopEngine::prepare($this->database,$code,$level,$freshId!==null,$earlierPrompts);
+            if ($freshId!==null && (!is_array($generated) || ($generated['source']??null)!=='openai')) {
+                throw new NuFailure(502,'POP_GENERATOR_PAPER','The website did not generate a new paper. Please try again.');
+            }
+            if (is_array($generated)) return $this->rememberGenerated($code,$level,$generated,$freshId);
             return $this->paper($id);
         } finally {
             $this->rows('SELECT RELEASE_LOCK(?)',$lock);
         }
     }
 
-    private function rememberGenerated(string $code,string $difficulty,array $generated): array
+    private function rememberGenerated(string $code,string $difficulty,array $generated,?string $freshId=null): array
     {
         if (nu_exact_course_code($generated['courseCode']??null)!==$code || ($generated['difficulty']??null)!==$difficulty
             || !is_array($generated['questions']??null) || count($generated['questions'])!==6) {
@@ -168,7 +216,7 @@ final class NuWebsitePopBank
             $questions[]=['prompt'=>$prompt,'model_answer'=>$answer,'marking_scheme'=>$scheme,'marks'=>$marks];
         }
         $digest=substr(hash('sha256',json_encode($questions,JSON_THROW_ON_ERROR)),0,20);
-        $id='site-'.strtolower($code).'-'.$difficulty.'-'.$digest;
+        $id=$freshId??'site-'.strtolower($code).'-'.$difficulty.'-'.$digest;
         $duration=filter_var($generated['durationMinutes']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>30,'max_range'=>240]]);
         if (!$duration) throw new NuFailure(502,'POP_GENERATOR_PAPER','The website paper does not have a valid time limit.');
         $paper=array_replace($this->metadata($code,$difficulty,(string)($generated['courseTitle']??'')),[
@@ -288,7 +336,7 @@ final class NuWebsitePopBank
 
     public function paper(string $id, bool $marking = false): array
     {
-        if (preg_match('/\Asite-[a-z0-9_-]{5,32}-(?:easy|moderate|hard)-[a-f0-9]{20}\z/',$id)) {
+        if (preg_match('/\A(?:site|fresh)-[a-z0-9_-]{5,32}-(?:easy|moderate|hard)-[a-f0-9]{20}\z/',$id)) {
             $paper=$this->recentGenerated('id=?',[$id],1)[0]??null;
             if ($paper===null) throw new NuFailure(404,'POP_PAPER_NOT_FOUND','This POP paper is unavailable.');
             $code=$paper['course_code'];

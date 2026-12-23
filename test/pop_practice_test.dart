@@ -30,34 +30,38 @@ class _PopApi extends ApiClient {
 }
 
 class _GradingApi extends ApiClient {
-  _GradingApi(this.paper, {this.dropReply = false});
+  _GradingApi(this.paper, {this.dropReply = false, this.saved = const []});
   final Map<String, dynamic> paper;
   final bool dropReply;
+  final List<Map<String, dynamic>> saved;
   Map<String,dynamic>? preparation;
   Map<String,dynamic>? submission;
   int prepareCalls = 0;
+  final recoveredKeys = <String>[];
 
   @override
   Future<Map<String,dynamic>> getJson(String path) async {
-    if (dropReply && preparation != null) {
-      if (path == '/pop-bank/${paper['id']}') return {'data': paper};
-      final query = Uri.parse(path).queryParameters;
-      if (query['course'] == preparation!['course_code'] && query['difficulty'] == preparation!['difficulty']) {
-        return {'data': {'items': [paper]}};
-      }
+    final uri = Uri.parse(path);
+    if (uri.path == '/pop-bank/generate') {
+      expect(dropReply, isTrue);
+      final query = uri.queryParameters;
+      expect(query, {'course': preparation!['course_code'], 'difficulty': preparation!['difficulty'],
+        'request_key': preparation!['request_key']});
+      recoveredKeys.add(query['request_key']!);
+      return {'data': paper};
     }
-    return {'data': {'items': []}};
+    return {'data': {'items': uri.path == '/pop-bank' ? saved : []}};
   }
 
   @override
   Future<Map<String,dynamic>> postJson(String path,Map<String,dynamic> body,{String? idempotencyKey})async{
-    if (path=='/pop-bank/prepare') {
+    if (path=='/pop-bank/generate') {
       prepareCalls++;
       preparation=body;
       if (dropReply) throw const ApiException('Gateway timeout.', statusCode: 504);
       return {'data':paper};
     }
-    expect(path,'/pop-bank/cache-mth301-moderate/grade');
+    expect(path,'/pop-bank/${paper['id']}/grade');
     submission=body;
     return {'data':{'score':66,'total_marks':70,'percentage':94,'history_saved':true,'questions':[
       for(final (index,score) in [25,14,14,13,0,0].indexed)
@@ -143,7 +147,7 @@ void main() {
       initialCourse: 'GST302', onMock: (code) => mock = code)));
     await tester.pumpAndSettle();
     expect(find.text('GST302 is an e-exam course'), findsOneWidget);
-    expect(find.text('Start written practice'), findsNothing);
+    expect(find.text('Generate new paper'), findsNothing);
     final button = find.text('Open Mock E-Exam');
     await tester.ensureVisible(button);
     await tester.pumpAndSettle();
@@ -151,23 +155,27 @@ void main() {
     expect(mock, 'GST302');
     expect(api.requests, ['/pop-bank?course=GST302']);
   });
-  testWidgets('POP opens a saved paper after a gateway timeout without starting generation twice', (tester) async {
+  testWidgets('POP recovers only the requested new paper after losing the generation response', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final api = _GradingApi({
-      'id': 'site-mth301-moderate-0123456789abcdefabcd', 'course_code': 'MTH301', 'difficulty': 'moderate',
+      'id': 'fresh-mth301-moderate-0123456789abcdefabcd', 'course_code': 'MTH301', 'difficulty': 'moderate',
       'revision': '0123456789abcdefabcd', 'duration_minutes': 90,
       'questions': [for (var index = 0; index < 6; index++)
         {'prompt': 'Question ${index + 1}', 'model_answer': 'Model answer', 'marks': index == 0 ? 25 : 15}],
-    }, dropReply: true);
+    }, dropReply: true, saved: const [
+      {'id': 'cache-mth301-moderate', 'course_code': 'MTH301', 'difficulty': 'moderate', 'title': 'Earlier practice', 'question_count': 6},
+    ]);
     await tester.pumpWidget(MaterialApp(home: NativePopPractice(api: api, scope: '101', initialCourse: 'MTH301')));
     await tester.pumpAndSettle();
-    final start = find.text('Start written practice');
+    expect(api.prepareCalls, 0);
+    final start = find.text('Generate new paper');
     await tester.ensureVisible(start);
     await tester.pumpAndSettle();
     await tester.tap(start.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Start examination'), findsOneWidget);
     expect(api.prepareCalls, 1);
+    expect(api.recoveredKeys, [api.preparation!['request_key']]);
   });
   for (final mode in [Brightness.light, Brightness.dark]) {
     testWidgets('POP written paper resumes, reviews and stays native in ${mode.name}', (tester) async {
@@ -220,7 +228,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final boundary = GlobalKey();
     final paper = <String,dynamic>{
-      'id':'cache-mth301-moderate','course_code':'MTH301','revision':'mth301-moderate-123456789dea',
+      'id':'fresh-mth301-hard-0123456789abcdefabcd','course_code':'MTH301','difficulty':'hard','revision':'0123456789abcdefabcd',
       'instructions':'Answer Question 1 and any other three questions.',
       'duration_minutes':90,'questions':[for(var i=0;i<6;i++)
         {'prompt':'Show the reasoning in question ${i+1}.','model_answer':'Model answer ${i+1}','marks':i==0?25:15}],
@@ -231,11 +239,17 @@ void main() {
       home:NativePopPractice(api:api,scope:'101',initialCourse:'MTH301'),
     )));
     await tester.pumpAndSettle();
-    final practice=find.text('Start written practice');
+    await tester.tap(find.text('Any difficulty'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hard').hitTestable().last);
+    await tester.pumpAndSettle();
+    final practice=find.text('Generate new paper');
     await tester.ensureVisible(practice);
     await tester.tap(practice);
     await tester.pumpAndSettle();
-    expect(api.preparation,{'course_code':'MTH301','difficulty':'moderate'});
+    expect(api.preparation?['course_code'],'MTH301');
+    expect(api.preparation?['difficulty'],'hard');
+    expect(api.preparation?['request_key'],matches(r'^[a-f0-9]{32}$'));
     await tester.tap(find.text('Start examination'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField),'Written answer');
