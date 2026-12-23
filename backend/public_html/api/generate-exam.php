@@ -14,6 +14,7 @@ const EXAM_QUESTION_COUNT = 6;
 const COMPULSORY_MARKS = 25;
 const OPTIONAL_MARKS = 15;
 const OPTIONAL_TO_ANSWER = 3;
+const POP_GENERATION_FALLBACK_MODELS = ['gpt-6-luna', 'gpt-5.6-luna'];
 
 function openai_api_key(): string
 {
@@ -57,8 +58,9 @@ function nu_pop_openai_response(array $payload, string $apiKey, int $timeout): a
     }
 }
 
-function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeout = 150, ?Closure $transport = null): array
-{
+function call_openai_responses(
+    array $payload, int $maxAttempts = 2, int $timeout = 150, ?Closure $transport = null, array $fallbackModels = [],
+): array {
     if ($transport === null) {
         $apiKey = openai_api_key();
         $transport = static fn(array $request, int $seconds): array => nu_pop_openai_response($request, $apiKey, $seconds);
@@ -66,6 +68,8 @@ function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeou
 
     $attempt = 1;
     $remaining = $timeout;
+    $primaryModel = $payload['model'];
+    $fallbackModels = array_values(array_diff(array_unique($fallbackModels), [$primaryModel]));
     while (true) {
         $start = microtime(true);
         $response = $transport($payload,$remaining);
@@ -75,12 +79,22 @@ function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeou
         $requestId = $response['request_id'];
 
         if ($httpCode >= 200 && $httpCode < 300 && is_array($decoded)) {
+            if ($payload['model'] !== $primaryModel) error_log('[NOUN POP] Using fallback model '.$payload['model'].'.');
             return ['data'=>$decoded, 'request_id'=>$requestId, 'http_code'=>$httpCode];
         }
         $providerCode = $decoded['error']['code'] ?? '';
         if (!is_string($providerCode) || !preg_match('/\A[a-z0-9_]{1,60}\z/i',$providerCode)) $providerCode = '';
         $parameter = $decoded['error']['param'] ?? '';
         if (!is_string($parameter) || !preg_match('/\A[a-z0-9_.\[\]-]{1,80}\z/i',$parameter)) $parameter = '';
+
+        // The provider rejected this model before returning a paper. Try the next model with the same key.
+        if ($httpCode === 404 && $providerCode === 'model_not_found' && $fallbackModels) {
+            $remaining -= (int)ceil(microtime(true)-$start);
+            if ($remaining > 0) {
+                $payload['model'] = array_shift($fallbackModels);
+                continue;
+            }
+        }
 
         // A rejected optional setting can be removed once without switching the site's model.
         if ($httpCode === 400 && isset($payload['reasoning'])
@@ -710,7 +724,7 @@ PROMPT;
 
 /** Build a paper using the website's course materials and configured question generator. */
 function nu_generate_pop_paper(mysqli $mysqli, string $courseCode, string $difficulty,
-    bool $mobile = false, ?Closure $request = null): array
+    bool $mobile = false, ?Closure $transport = null): array
 {
     if (nu_exact_course_code($courseCode) !== $courseCode || !in_array($difficulty, ['easy','moderate','hard'], true)) {
         throw new NuFailure(422, 'INVALID_POP_REQUEST', 'Select a valid course and difficulty.');
@@ -840,9 +854,8 @@ PROMPT;
     ];
 
     try {
-        $api = $request === null
-            ? call_openai_responses($payload, $mobile ? 1 : 2, $mobile ? 80 : 150)
-            : $request($payload);
+        $api = call_openai_responses($payload, $mobile ? 1 : 2, $mobile ? 80 : 150,
+            $transport, POP_GENERATION_FALLBACK_MODELS);
         $structured = decode_structured_output($api['data']);
     } catch (NuFailure $error) {
         throw $error;

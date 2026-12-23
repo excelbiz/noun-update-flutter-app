@@ -298,35 +298,47 @@ try{
             if (!str_contains($payload['input'],'DIFFICULTY: hard')||!str_contains($payload['input'],'Written source')) {
                 throw new RuntimeException('The generator must use the requested difficulty and actual course material.');
             }
-            return call_openai_responses($payload,1,80,static function(array $request) use($fixtureQuestions,&$providerRequests): array {
-                $providerRequests[]=$request;
-                if (count($providerRequests)===1) {
-                    return ['http_code'=>400,'curl_errno'=>0,'request_id'=>'fixture-reasoning-rejection',
-                        'data'=>['error'=>['code'=>'unsupported_parameter','param'=>'reasoning.effort']]];
-                }
-                return ['http_code'=>200,'curl_errno'=>0,'request_id'=>'fixture-paper',
-                    'data'=>['output_text'=>json_encode(['questions'=>$fixtureQuestions],JSON_THROW_ON_ERROR)]];
-            });
+            $providerRequests[]=$payload;
+            if (count($providerRequests)===1) {
+                return ['http_code'=>404,'curl_errno'=>0,'request_id'=>'fixture-model-rejection',
+                    'data'=>['error'=>['code'=>'model_not_found']]];
+            }
+            return ['http_code'=>200,'curl_errno'=>0,'request_id'=>'fixture-paper',
+                'data'=>['output_text'=>json_encode(['questions'=>$fixtureQuestions],JSON_THROW_ON_ERROR)]];
         });
     check(array_column($materialPaper['questions'],'marks')===[25,15,15,15,15,15]
         &&$materialPaper['difficulty']==='hard'&&$materialPaper['cacheStatus']['savedThisRequest']===6,
         'The website engine generates the correct written exam from course text and saves each question');
-    $correctedRequest=$providerRequests[0];
+    check(count($providerRequests)===2&&$providerRequests[0]['model']==='gpt-5.6-terra'
+        &&$providerRequests[1]===array_replace($providerRequests[0],['model'=>'gpt-6-luna']),
+        'The POP generator recovers from model_not_found with one available fallback and the same paper requirements');
+    $reasoningRequests=[];
+    call_openai_responses($providerRequests[0],1,80,static function(array $request) use(&$reasoningRequests): array {
+        $reasoningRequests[]=$request;
+        return count($reasoningRequests)===1
+            ? ['http_code'=>400,'curl_errno'=>0,'request_id'=>'fixture-reasoning-rejection',
+                'data'=>['error'=>['code'=>'unsupported_parameter','param'=>'reasoning.effort']]]
+            : ['http_code'=>200,'curl_errno'=>0,'request_id'=>'fixture-compatible','data'=>[]];
+    },POP_GENERATION_FALLBACK_MODELS);
+    $correctedRequest=$reasoningRequests[0];
     unset($correctedRequest['reasoning']);
-    check(count($providerRequests)===2&&isset($providerRequests[0]['reasoning'])&&$providerRequests[1]===$correctedRequest,
+    check(count($reasoningRequests)===2&&isset($reasoningRequests[0]['reasoning'])&&$reasoningRequests[1]===$correctedRequest,
         'POP retries a rejected optional reasoning setting once with the same model, context and schema');
     foreach ([[401,'invalid_api_key','POP_GENERATOR_AUTH'],[404,'model_not_found','POP_GENERATOR_MODEL'],
-        [403,'insufficient_permissions','POP_GENERATOR_PERMISSION'],[400,'invalid_json_schema','POP_GENERATOR_REQUEST']] as [$http,$code,$expected]) {
-        $rejections=0;
+        [404,'resource_not_found','POP_GENERATOR_MODEL'],[403,'insufficient_permissions','POP_GENERATOR_PERMISSION'],
+        [400,'invalid_json_schema','POP_GENERATOR_REQUEST'],[429,'insufficient_quota','POP_GENERATOR_QUOTA']] as [$http,$code,$expected]) {
+        $attemptedModels=[];
         try {
-            call_openai_responses(['model'=>'fixture','reasoning'=>['effort'=>'low']],1,80,
-                static function() use($http,$code,&$rejections): array {
-                    $rejections++;
+            call_openai_responses(['model'=>'gpt-6-luna','reasoning'=>['effort'=>'low']],1,80,
+                static function(array $request) use($http,$code,&$attemptedModels): array {
+                    $attemptedModels[]=$request['model'];
                     return ['http_code'=>$http,'curl_errno'=>0,'request_id'=>'fixture-rejection','data'=>['error'=>['code'=>$code]]];
-                });
+                },POP_GENERATION_FALLBACK_MODELS);
             throw new RuntimeException('A rejected provider request must not be treated as successful.');
         } catch (NuFailure $error) {
-            check($error->reason===$expected&&$rejections===1,'POP reports '.$expected.' without another generation attempt');
+            $expectedModels=$code==='model_not_found'?['gpt-6-luna','gpt-5.6-luna']:['gpt-6-luna'];
+            check($error->reason===$expected&&$attemptedModels===$expectedModels,
+                'POP reports '.$expected.' with the expected model attempts for '.$code);
         }
     }
     try {
