@@ -724,6 +724,8 @@ void main() {
       expect(badge(1), findsOneWidget);
       await tester.tap(shortcut('Status Views'));
       await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(Tab, 'NOUN Update'));
+      await tester.pumpAndSettle();
       expect(find.text('No active status updates'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();

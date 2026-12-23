@@ -14,6 +14,8 @@ import 'package:noun_update_student_app/screens/study_review.dart';
 
 class _Session extends SessionStore {
   @override
+  Future<String?> readCoachScope() async => null;
+  @override
   Future<String?> readAccessToken() async => 'test-study-session';
 }
 
