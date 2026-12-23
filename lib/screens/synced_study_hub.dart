@@ -9,6 +9,7 @@ import '../widgets/study_ui.dart';
 import '../widgets/study_sprint_ui.dart';
 import 'study_review.dart';
 import 'study_coach_lesson.dart';
+import 'study_flashcards.dart';
 import 'study_progress.dart';
 import 'study_sprint.dart';
 
@@ -255,22 +256,26 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                 if (status['course_sync_failed']==true)
                   StudyNotice(title:'Learning paths could not sync',message:'Your membership is active. Refresh to reload your courses.',
                     action:'Refresh',onTap:_refresh),
+                const NuTitle('Revise'),
+                GlassRow(icon: Icons.style_outlined, title: 'Study Flashcards',
+                  subtitle: 'Flip a course card, review due topics, or make your own',
+                  onTap: () => pushNu(context, WebsiteFlashcards(api: widget.api, courses: {
+                    for (final row in courses.entries) row.key: studyCourseTitle(row.value),
+                  }))),
+                GlassRow(icon: Icons.replay_rounded, title: 'Mistake Notebook',
+                  subtitle: 'Practise missed questions with Dara',
+                  onTap: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api))),
+                Wrap(spacing:8,runSpacing:4,children:[
+                  FilledButton.tonalIcon(icon:const Icon(Icons.bar_chart_rounded),label:const Text('Study progress'),onPressed:()=>
+                    pushNu(context,StudyProgressScreen(api:widget.api,courses:courses.values.toList(),onCourse:_openCourse,
+                      onReview:()=>pushNu(context,WebsiteMistakeNotebook(api:widget.api))))),
+                  if (canContinue) FilledButton.tonalIcon(onPressed:_warmUp,icon:const Icon(Icons.bolt_rounded),
+                    label:const Text('Quick warm-up')),
+                ]),
                 NuTitle('Your course journeys',trailing:TextButton(onPressed:widget.onCourses,child:const Text('My Courses'))),
                 if(courses.isEmpty)const SprintPanel(child:Text('Add a registered course to find your learning path.')),
                 for(final course in courses.entries) _CourseJourneyCard(
                   code:course.key,data:course.value,onOpen:()=>_openCourse(course.key)),
-                const SizedBox(height:10),
-                const NuTitle('Build your next win'),
-                Wrap(spacing:8,runSpacing:4,children:[
-                  FilledButton.tonalIcon(onPressed:_warmUp,icon:const Icon(Icons.bolt_rounded),label:const Text('Quick warm-up')),
-                  FilledButton.tonalIcon(icon:const Icon(Icons.bar_chart_rounded),label:const Text('Study progress'),onPressed:()=>
-                    pushNu(context,StudyProgressScreen(api:widget.api,courses:courses.values.toList(),onCourse:_openCourse,
-                      onReview:()=>pushNu(context,WebsiteMistakeNotebook(api:widget.api))))),
-                  OutlinedButton.icon(icon:const Icon(Icons.style_outlined),label:const Text('Flashcards and spaced review'),
-                    onPressed:()=>pushNu(context,WebsiteFlashcards(api:widget.api))),
-                  OutlinedButton.icon(icon:const Icon(Icons.replay_rounded),label:const Text('Mistake Notebook'),
-                    onPressed:()=>pushNu(context,WebsiteMistakeNotebook(api:widget.api))),
-                ]),
               ],
               const SizedBox(height: 10),
               if (sample is Map)
@@ -412,8 +417,6 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
   @override
   Widget build(BuildContext context) => NuPage(
     title: '${widget.course} journey',
-    actions: [IconButton(tooltip: 'Review course flashcards', icon: const Icon(Icons.style_outlined),
-      onPressed: () => pushNu(context, WebsiteFlashcards(api: widget.api, course: widget.course)))],
     child: FutureBuilder<Map<String, dynamic>>(
       future: _path,
       builder: (context, snapshot) {
@@ -452,6 +455,13 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
                 Text('$done of ${playable.length} activities completed'),
               ],
               const SizedBox(height:12),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                OutlinedButton.icon(icon: const Icon(Icons.style_outlined), label: const Text('Course flashcards'),
+                  onPressed: () => pushNu(context, WebsiteFlashcards(api: widget.api, course: widget.course))),
+                OutlinedButton.icon(icon: const Icon(Icons.replay_rounded), label: const Text('Course mistakes'),
+                  onPressed: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api, course: widget.course))),
+              ]),
+              const SizedBox(height: 8),
             ]);
             if(index==activities.length+1)return Column(children:[
               if(activities.isEmpty)const SprintPanel(child:Text('There are no published learning activities for this course yet.')),

@@ -164,11 +164,11 @@ const featureHelp = [
   FeatureHelp(
     'study-hub',
     'Study Hub',
-    'Open your study tools, saved resources and focus timer in one place.',
+    'Study your courses, recall what you learned, and revisit missed questions.',
     [
-      'Choose My Courses or Course Materials to begin.',
-      'Open Saved items to continue a previous study session.',
-      'Use the focus timer to work for a set period.',
+      'Open a course journey or continue your last lesson.',
+      'Tap a flashcard to reveal its answer, then rate your recall.',
+      'Use the Mistake Notebook to practise questions you missed.',
     ],
     aliases: [
       'scholar ai',

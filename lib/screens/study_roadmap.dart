@@ -24,11 +24,6 @@ enum PlannedStudyTool {
     Icons.edit_note_outlined,
     'Organise your study notes by course and topic.',
   ),
-  flashcards(
-    'Flashcards',
-    Icons.style_outlined,
-    'Revise key terms and return to the cards you find difficult.',
-  ),
   planner(
     'Study Planner',
     Icons.event_note_outlined,

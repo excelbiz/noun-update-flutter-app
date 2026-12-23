@@ -8,6 +8,8 @@ import '../widgets/native_ui.dart';
 import '../widgets/study_coach_avatar.dart';
 import '../widgets/study_sprint_ui.dart';
 import '../widgets/study_ui.dart';
+import 'study_flashcards.dart';
+import 'study_review.dart';
 
 int? studyCount(Object? raw)=>int.tryParse('${raw??''}');
 bool studyFlag(Object? raw)=>raw==true||raw==1||raw=='1';
@@ -136,6 +138,13 @@ class _StudyProgressScreenState extends State<StudyProgressScreen> {
         const SizedBox(height:6),
         OutlinedButton.icon(key:_courseAction,onPressed:code.isEmpty?null:()=>widget.onCourse(code),
           icon:const Icon(Icons.arrow_forward_rounded),label:const Text('Open learning path')),
+        if (code.isNotEmpty) Wrap(spacing: 8, runSpacing: 4, children: [
+          TextButton.icon(icon: const Icon(Icons.style_outlined), label: const Text('Review weak topics'),
+            onPressed: () => pushNu(context, WebsiteFlashcards(api: widget.api, course: code, review: FlashcardReview.weak))),
+          if (accuracyN != null && correct != null && accuracyN > correct)
+            TextButton.icon(icon: const Icon(Icons.replay_rounded), label: const Text('Course mistakes'),
+              onPressed: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api, course: code))),
+        ]),
       ],
     ]));
   }
