@@ -280,12 +280,38 @@ try{
     $centre=array_column($community['data']['rooms'],null,'kind')['centre']['id'];
     [$status,$post]=request('/community/rooms/'.$centre.'/messages','POST',$chat('centre-post','Study centre orientation this week',['category'=>'post']));
     check($status===200,'Students can post to their own study centre');
-    [$status,$courier]=request('/community/rooms/general/messages','POST',$chat('campus-status','Reviewing for class',['category'=>'status']));
-    check($status===200,'A student can publish a community status');
+    [$status]=request('/community/rooms/general/messages','POST',$chat('campus-status','Reviewing for class',['category'=>'status']));
+    check($status===422,'A student must choose a specific group for a private status');
+    $statusRoom='/community/rooms/course-cit341';
+    [$status,$courier]=request($statusRoom.'/messages','POST',$chat('course-status','Reviewing for class',['category'=>'status']));
+    check($status===200,'A student can publish a status for their own course');
+    $statusId=$courier['data']['id'];
     [$status,$feed]=request('/community/updates');
     check($status===200&&count($feed['data']['posts'])===1&&count($feed['data']['statuses'])===1,'Community updates deliver study centre posts and active statuses separately');
     [$status,$feed]=request('/community/updates',identity:'c');
-    check($status===200&&$feed['data']['posts']===[]&&count($feed['data']['statuses'])===1,'Study centre notices are visible only to members of that centre');
+    check($status===200&&$feed['data']['posts']===[]&&$feed['data']['statuses']===[],'The old updates route cannot share scoped statuses outside their group');
+    [$status,$privateFeed]=request('/community/statuses',identity:'c');
+    check($status===200&&$privateFeed['data']['items']===[],'The home status feed is private to the selected group');
+    [$status]=request($statusRoom.'/status/'.$statusId,identity:'c');
+    check($status===404,'Opening a status directly also requires group membership');
+    [$status]=request($statusRoom.'/media/'.$statusId,identity:'c');
+    check($status===404,'Status attachments require the same group membership');
+    foreach (['b','c'] as $groupMember) {
+        [$status]=request('/workspace','POST',['base_revision'=>0,'details'=>[],'courses'=>['CIT341'],'pins'=>[]],identity:$groupMember);
+        check($status===200,'The test member saves a course in their workspace');
+    }
+    [$status,$sharedFeed]=request('/community/statuses',identity:'c');
+    check($status===200&&array_column($sharedFeed['data']['items'],'id')===[$statusId],'A signed-in peer in the same course receives the status');
+    [$status,$verified]=request($statusRoom.'/status/'.$statusId,identity:'c');
+    check($status===200&&$verified['data']['expires_at']===$verified['data']['time']+86400,'Authorised status details include the same 24-hour expiry as the feed');
+    [$status,$blockedFeed]=request('/community/statuses',identity:'b');
+    check($status===200&&$blockedFeed['data']['items']===[],'Blocking is respected even when both students share a course');
+    [$status]=request($statusRoom.'/status-delete/'.$statusId,'POST',[],identity:'c');
+    check($status===404,'A peer cannot delete another student’s status');
+    [$status]=request($statusRoom.'/status-delete/'.$statusId,'POST',[]);
+    check($status===200,'The author can delete their status');
+    [$status,$removedFeed]=request('/community/statuses',identity:'c');
+    check($status===200&&$removedFeed['data']['items']===[],'A deleted status disappears from peer status views');
     [$status,$reaction]=request('/community/rooms/'.$centre.'/react/'.$post['data']['id'],'POST',['reaction'=>'like']);
     check($status===200&&$reaction['data']['my_reaction']==='like'&&$reaction['data']['reaction_counts']['like']===1,
         'Likes are recorded and returned as a count without exposing reacting account IDs');

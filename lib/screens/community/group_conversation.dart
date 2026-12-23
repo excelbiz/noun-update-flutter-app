@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -45,6 +46,9 @@ class _GroupConversationState extends State<GroupConversation>
   List<Map<String, dynamic>> _messages = [];
   Set<String> _blocked = {};
   Timer? _poll;
+  StreamSubscription<List<ConnectivityResult>>? _connection;
+  DateTime? _retryAfter;
+  bool _flushing = false;
   Timer? _voiceTick;
   final _voiceWatch = Stopwatch();
   final _voiceMeter = ValueNotifier((Duration.zero, 0));
@@ -122,12 +126,15 @@ class _GroupConversationState extends State<GroupConversation>
       const Duration(seconds: 7),
       (_) => unawaited(_refresh()),
     );
+    _connection = Connectivity().onConnectivityChanged.listen((connection) {
+      if (connection.any((value) => value != ConnectivityResult.none)) unawaited(_refresh(force: true));
+    }, onError: (Object _) {});
   }
 
   Future<void> _save() =>
       widget.vault.saveRoom(_room, {'cursor': _cursor, 'messages': _messages});
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool force = false}) async {
     if (!_current ||
         !_active ||
         _archive ||
@@ -135,6 +142,7 @@ class _GroupConversationState extends State<GroupConversation>
         _fetching ||
         ModalRoute.of(context)?.isCurrent != true)
       return;
+    if (!force && _retryAfter?.isAfter(DateTime.now()) == true) return;
     _fetching = true;
     final since = _cursor;
     try {
@@ -142,6 +150,7 @@ class _GroupConversationState extends State<GroupConversation>
         await widget.api.getJson('$_route/messages?after=$_cursor'),
       );
       if (!_current || _clearing) return;
+      _retryAfter = null;
       final removed = (data['removed'] as List? ?? [])
           .whereType<String>()
           .toSet();
@@ -186,9 +195,14 @@ class _GroupConversationState extends State<GroupConversation>
         unawaited(
           Future<void>.delayed(const Duration(milliseconds: 120), _refresh),
         );
+      } else {
+        unawaited(_flushPending());
       }
       unawaited(_prefetch());
     } on ApiException catch (error) {
+      if (error.code == 'NETWORK_UNAVAILABLE' || (error.statusCode ?? 0) >= 500) {
+        _retryAfter = DateTime.now().add(const Duration(seconds: 30));
+      }
       if (_current) setState(() => _error = error);
     } catch (_) {
       if (_current)
@@ -200,6 +214,20 @@ class _GroupConversationState extends State<GroupConversation>
     } finally {
       _fetching = false;
     }
+  }
+
+  Future<void> _flushPending() async {
+    final canDeliver = _canWrite || !_archive && _direct && _roomDetails['state']=='pending' &&
+      _roomDetails['incoming']!=true && _roomDetails['intro_sent']!=true;
+    if (_flushing || !_current || !canDeliver || _sending.isNotEmpty) return;
+    _flushing = true;
+    try {
+      final pending = _messages.reversed.where((row) => row['pending'] == true && row['rejected'] != true).take(3).toList();
+      for (final row in pending) {
+        if (!_current || !_active || ModalRoute.of(context)?.isCurrent != true) return;
+        if (!await _send(row, quiet: true)) return;
+      }
+    } finally { _flushing = false; }
   }
 
   int _position(Map<String, dynamic> message) =>
@@ -254,9 +282,9 @@ class _GroupConversationState extends State<GroupConversation>
     }
   }
 
-  Future<void> _send(Map<String, dynamic> queued) async {
+  Future<bool> _send(Map<String, dynamic> queued, {bool quiet = false}) async {
     final id = queued['client_id'] as String;
-    if (!_current || _sending.contains(id)) return;
+    if (!_current || _sending.contains(id)) return false;
     setState(() => _sending.add(id));
     try {
       final kind = queued['kind'] as String;
@@ -264,7 +292,7 @@ class _GroupConversationState extends State<GroupConversation>
       final media = kind == 'text'
           ? null
           : await widget.vault.attachment(_room, id).readAsBytes();
-      if (!_current) return;
+      if (!_current) return false;
       final response = media == null
           ? await widget.api.postJson('$_route/messages', {
               'request_id': id,
@@ -280,10 +308,10 @@ class _GroupConversationState extends State<GroupConversation>
               media,
               reply: queued['reply'] as Map<String, dynamic>?,
             );
-      if (!_current) return;
+      if (!_current) return false;
       final message = unpack(response);
       await _keepOwnAttachment(message);
-      if (!_current) return;
+      if (!_current) return false;
       setState(() {
         _messages.removeWhere(
           (row) => row['id'] == queued['id'] || row['id'] == message['id'],
@@ -293,6 +321,7 @@ class _GroupConversationState extends State<GroupConversation>
       });
       await _save();
       unawaited(_refresh());
+      return true;
     } catch (error) {
       if (_current) {
         if (error is ApiException && error.statusCode == 422) {
@@ -300,8 +329,12 @@ class _GroupConversationState extends State<GroupConversation>
           setState(() => queued['rejected'] = true);
           await _save();
         }
-        if (_current) nuMessage(context, error);
+        if (!quiet && _current) {
+          nuMessage(context, error is ApiException && error.code == 'NETWORK_UNAVAILABLE'
+            ? 'Message queued. It will send when this chat reconnects.' : error);
+        }
       }
+      return false;
     } finally {
       if (_current) setState(() => _sending.remove(id));
     }
@@ -1337,7 +1370,7 @@ class _GroupConversationState extends State<GroupConversation>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
-      unawaited(_refresh());
+      unawaited(_refresh(force: true));
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       _activeVoice.value = null;
       if (_voiceBusy) unawaited(_finishVoice(_VoiceFinish.discard, silent: true));
@@ -1348,6 +1381,7 @@ class _GroupConversationState extends State<GroupConversation>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
+    unawaited(_connection?.cancel());
     _voiceTick?.cancel();
     _voiceMeter.dispose();
     _activeVoice.dispose();

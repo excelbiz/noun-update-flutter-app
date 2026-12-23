@@ -342,3 +342,15 @@ check($progress['title']==='Fixture Study Course'&&(int)$progress['completed']==
 check(array_sum((array)$report['weekly_activity'])>=3&&count($report['recent'])>0&&
     isset($report['today'],$report['total_xp'],$report['streak']),
     'Mobile analytics carries dated activity, recent completions and the existing XP and streak');
+$hub->exec("CREATE TABLE study_hub_flashcards(user_id INT,course_code VARCHAR(20),state VARCHAR(16),due_at DATETIME)");
+$hub->exec("CREATE TABLE study_hub_mistakes(user_id INT,course_code VARCHAR(20),status VARCHAR(16),next_review_at DATETIME)");
+$hub->exec("INSERT INTO study_hub_flashcards VALUES
+    (8,'CIT301','review',NOW()-INTERVAL 1 DAY),(8,'CIT301','new',NOW()-INTERVAL 1 DAY),
+    (8,'CIT301','suspended',NOW()-INTERVAL 1 DAY),(8,'CIT301','review',NOW()+INTERVAL 1 DAY),
+    (1,'CIT302','review',NOW()-INTERVAL 1 DAY)");
+$hub->exec("INSERT INTO study_hub_mistakes VALUES
+    (8,'CIT301','learning',NOW()-INTERVAL 1 DAY),(8,'CIT301','mastered',NOW()-INTERVAL 1 DAY),
+    (8,'CIT301','reviewing',NOW()+INTERVAL 1 DAY),(1,'CIT302','learning',NOW()-INTERVAL 1 DAY)");
+$revision=$webPaid->revisionPlan(8);
+check($revision['counts_ready']&&$revision['items']===[['course'=>'CIT301','cards'=>1,'mistakes'=>1]],
+    'The daily plan counts only due review work owned by the current student');

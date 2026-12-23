@@ -28,7 +28,7 @@ final class NuCommunity
 
     private readonly string $root;
 
-    public function __construct(array $config)
+    public function __construct(array $config, private ?NuStudentWorkspace $workspace=null)
     {
         $public = realpath((string)($config['root']??''));
         if (!$public || ($config['mobile_community_enabled']??true)!==true) {
@@ -190,7 +190,7 @@ final class NuCommunity
         return $this->locked(function()use($account,$name,$source,$message):array {
             $row=$this->find($this->roomPath($source),$message);
             $peer=(int)$row['sender_id'];
-            if ($peer<1 || $peer===$account || !empty($row['removed'])) {
+            if ($peer<1 || $peer===$account || !empty($row['removed']) || ($row['category']??'chat')!=='chat') {
                 throw new NuFailure(422,'COMMUNITY_DM','Choose a message from another student.');
             }
             $member=$this->requireMember($account);
@@ -412,25 +412,109 @@ final class NuCommunity
             'removed'=>array_values(array_column(array_filter($messages,static fn($row)=>!empty($row['removed'])),'id'))];
     }
 
-    public function updates(int $account,array $rooms): array
+    public function updates(int $account,array $rooms,bool $includeStatuses=true): array
     {
         $member=$this->requireMember($account);
         $this->clean();
-        $posts=$statuses=[];
+        $posts=[];
         foreach ($rooms as $entry) {
             if (!in_array($entry['kind'],['general','centre'],true)) continue;
             $room=$entry['id'];
             foreach ($this->read($this->roomPath($room).'/messages.json') as $row) {
-                $category=$row['category']??'chat';
-                if ($category==='chat' || !empty($row['removed']) || isset($member['blocked'][$row['sender_id']]) || !$this->live($row,time())) continue;
-                $record=$this->wire($row,$account,$room)+['room'=>$room,'audience'=>$entry['title']];
-                if ($category==='status') $statuses[]=$record; else $posts[]=$record;
+                if (($row['category']??'chat')!=='post' || !empty($row['removed']) || isset($member['blocked'][$row['sender_id']]) || !$this->live($row,time())) continue;
+                $posts[]=$this->wire($row,$account,$room)+['room'=>$room,'audience'=>$entry['title']];
             }
         }
-        $newest=static fn($a,$b)=>$b['sequence']<=>$a['sequence'];
-        usort($posts,$newest);
-        usort($statuses,$newest);
-        return ['posts'=>array_slice($posts,0,60),'statuses'=>array_slice($statuses,0,50)];
+        usort($posts,static fn($a,$b)=>$b['sequence']<=>$a['sequence']);
+        return ['posts'=>array_slice($posts,0,60),'statuses'=>$includeStatuses?$this->statuses($account,$rooms)['items']:[]];
+    }
+
+    private static function statusRoom(string $room): bool
+    {
+        return (bool)preg_match('/\A(?:course-[a-z0-9_-]{5,32}|(?:centre|programme)-[a-f0-9]{20})\z/D',$room);
+    }
+
+    private function statusVisible(int $viewer,string $room,array $row,array $member,array $scopes): bool
+    {
+        if (!self::statusRoom($room) || ($row['category']??'')!=='status' || !empty($row['removed']) || !$this->live($row,time())) return false;
+        $author=(int)$row['sender_id'];
+        if ($author===$viewer) return true;
+        if (isset($member['blocked'][$author]) || !isset($scopes[$author])) return false;
+        if (!in_array($room,array_column(self::rooms($scopes[$author]),'id'),true)) return false;
+        $their=$this->read($this->memberPath($author));
+        return ($their['terms']??0)===self::TERMS_VERSION && empty($their['suspended']) && !isset($their['blocked'][$viewer]);
+    }
+
+    private function statusWire(array $row,int $viewer,array $room): array
+    {
+        return $this->wire($row,$viewer,$room['id'])+[
+            'room'=>$room['id'],'audience'=>$room['title'],'expires_at'=>(int)$row['time']+self::STATUS_TTL,
+        ];
+    }
+
+    public function statuses(int $account,array $rooms): array
+    {
+        $member=$this->requireMember($account);
+        $this->clean();
+        $audiences=[];
+        $candidates=[];
+        foreach ($rooms as $room) {
+            if (!self::statusRoom($room['id'])) continue;
+            $audiences[$room['id']]=$room;
+            foreach ($this->read($this->roomPath($room['id']).'/messages.json') as $row) {
+                if (($row['category']??'')==='status' && empty($row['removed']) && $this->live($row,time())) {
+                    $candidates[]=$row+['room'=>$room['id']];
+                }
+            }
+        }
+        usort($candidates,static fn($a,$b)=>$b['sequence']<=>$a['sequence']);
+        $candidates=array_slice($candidates,0,250);
+        $scopes=$this->workspace?->communityScopes(array_column($candidates,'sender_id'))??[];
+        $items=[];
+        foreach ($candidates as $row) {
+            if ($this->statusVisible($account,$row['room'],$row,$member,$scopes)) $items[]=$this->statusWire($row,$account,$audiences[$row['room']]);
+            if (count($items)===50) break;
+        }
+        return ['items'=>$items,'audiences'=>array_values($audiences)];
+    }
+
+    private function requireVisibleStatus(int $account,string $room,array $row,array $member): void
+    {
+        $scopes=$this->workspace?->communityScopes([(int)$row['sender_id']])??[];
+        if (!$this->statusVisible($account,$room,$row,$member,$scopes)) {
+            throw new NuFailure(404,'COMMUNITY_STATUS','This status is no longer available to this group.');
+        }
+    }
+
+    public function status(int $account,array $room,string $id): array
+    {
+        $member=$this->requireMember($account);
+        $row=$this->find($this->roomPath($room['id']),$id);
+        $this->requireVisibleStatus($account,$room['id'],$row,$member);
+        return $this->statusWire($row,$account,$room);
+    }
+
+    public function deleteStatus(int $account,string $room,string $id): void
+    {
+        $this->requireMember($account);
+        $this->locked(function()use($account,$room,$id):void {
+            $dir=$this->roomPath($room);
+            $index=$dir.'/messages.json';
+            $rows=$this->read($index);
+            foreach ($rows as &$row) {
+                if ($row['id']!==$id || ($row['category']??'')!=='status' || (int)$row['sender_id']!==$account) continue;
+                $row['removed']=true;
+                $row['text']='';
+                $row['attachment']=null;
+                unset($row['reactions']);
+                unset($row);
+                $this->write($index,$rows);
+                $asset=$dir.'/'.$id.'.media';
+                if (is_file($asset)) unlink($asset);
+                return;
+            }
+            throw new NuFailure(404,'COMMUNITY_STATUS','Your status is no longer available.');
+        });
     }
 
     public function react(int $account,string $room,string $id,mixed $reaction): array
@@ -443,6 +527,7 @@ final class NuCommunity
         return $this->locked(function()use($account,$member,$room,$id,$reaction):array {
             $dir=$this->roomPath($room);
             $target=$this->find($dir,$id);
+            if (($target['category']??'')==='status') $this->requireVisibleStatus($account,$room,$target,$member);
             if (!in_array($target['category']??'chat',['post','status'],true) || !empty($target['removed']) || isset($member['blocked'][$target['sender_id']])) {
                 throw new NuFailure(404,'COMMUNITY_MESSAGE','This post is unavailable.');
             }
@@ -494,9 +579,9 @@ final class NuCommunity
             throw new NuFailure(422,'COMMUNITY_MESSAGE','Write a message of up to 1,500 characters or attach a file.');
         }
         if (!in_array($category,['chat','post','status'],true)
-            || ($category==='status' && ($room!=='general' || !in_array($kind,['text','image','video'],true)))
+            || ($category==='status' && (!self::statusRoom($room) || !in_array($kind,['text','image','video'],true)))
             || ($category==='post' && ($room!=='general' && !str_starts_with($room,'centre-')))) {
-            throw new NuFailure(422,'COMMUNITY_POST','Choose General or your study centre for a post, or share a text, photo or video status.');
+            throw new NuFailure(422,'COMMUNITY_POST','Share a status with one course, study centre or programme group. Campus posts use General or your study centre.');
         }
         $this->requireMember($account);
         $this->requireDirect($account,$room);
@@ -577,6 +662,7 @@ final class NuCommunity
         $this->requireDirect($account,$room);
         $dir=$this->roomPath($room);
         $row=$this->find($dir,$id);
+        if (($row['category']??'')==='status') $this->requireVisibleStatus($account,$room,$row,$member);
         if (isset($member['blocked'][$row['sender_id']])) throw new NuFailure(404,'COMMUNITY_ATTACHMENT','This attachment is unavailable.');
         if (!empty($row['removed']) || !$row['attachment']) throw new NuFailure(404,'COMMUNITY_ATTACHMENT','This attachment is no longer available.');
         $stream=@fopen($dir.'/'.$id.'.media','rb');
@@ -596,13 +682,14 @@ final class NuCommunity
 
     public function report(int $account,string $room,string $id,mixed $reason): void
     {
-        $this->requireMember($account);
+        $member=$this->requireMember($account);
         $this->requireDirect($account,$room);
         if (!in_array($reason,['Harassment or abuse','Spam or scam','Inappropriate material','Copyright or privacy','Other'],true)) {
             throw new NuFailure(422,'COMMUNITY_REPORT','Choose a reason for reporting this message.');
         }
-        $this->locked(function()use($account,$room,$id,$reason):void {
+        $this->locked(function()use($account,$room,$id,$reason,$member):void {
             $row=$this->find($this->roomPath($room),$id);
+            if (($row['category']??'')==='status') $this->requireVisibleStatus($account,$room,$row,$member);
             $path=$this->root.'/reports/'.hash('sha256',$room.':'.$id.':'.$account).'.json';
             if (is_file($path)) return;
             $memberPath=$this->memberPath($account);

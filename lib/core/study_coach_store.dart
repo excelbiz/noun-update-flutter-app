@@ -134,14 +134,16 @@ class StudyCoachStore extends ChangeNotifier {
   Future<void> rememberHome(Map<String, dynamic> data) async {
     final available = data['coach_sample'] is Map;
     final now = _clock();
-    final expires = _expiry(data['active'] == true ? data['coach_offline_seconds'] : (available ? _maxLease : 0), now);
+    final active = data['active'] == true;
+    final expires = _expiry(active ? data['study_offline_seconds'] ?? data['coach_offline_seconds'] : (available ? _maxLease : 0), now);
     try {
-      final dir = await _space(create: available);
+      final dir = await _space(create: available || active && expires.isAfter(now));
       if (dir != null) {
         await _remember(dir, 'home', {...data, 'wallet_ready': false}, now, expires);
         if (data['active'] != true) {
           await for (final file in dir.list(followLinks: false)) {
-            if (file is File && RegExp(r'lesson_[1-9][0-9]*_member\.json$').hasMatch(file.path)) await file.delete();
+            if (file is File && (RegExp(r'lesson_[1-9][0-9]*_member\.json$').hasMatch(file.path) ||
+                file.uri.pathSegments.last.startsWith('practice_'))) await file.delete();
           }
         }
       }
@@ -154,14 +156,125 @@ class StudyCoachStore extends ChangeNotifier {
     final saved = await _cached(dir, 'home');
     if (saved == null) return null;
     final offline = <Map<String, dynamic>>[];
+    final regular = <Map<String, dynamic>>[];
     final name = RegExp(r'^lesson_[1-9][0-9]*_(member|sample)\.json$');
     await for (final file in dir.list(followLinks: false)) {
       final leaf = file.uri.pathSegments.last;
+      if (saved.data['active'] == true && RegExp(r'^practice_sprint_[1-9][0-9]*\.json$').hasMatch(leaf)) {
+        final lesson = await _cached(dir, leaf.substring(0, leaf.length - 5));
+        if (lesson != null) regular.add(lesson.data);
+        continue;
+      }
       if (!name.hasMatch(leaf) || (leaf.endsWith('_member.json') && saved.data['active'] != true)) continue;
       final lesson = await _cached(dir, leaf.substring(0, leaf.length - 5));
       if (lesson != null) offline.add({...lesson.data, 'sample': leaf.endsWith('_sample.json')});
     }
-    return {...saved.data, 'offline': true, 'wallet_ready': false, 'offline_lessons': offline};
+    return {...saved.data, 'offline': true, 'wallet_ready': false,
+      'offline_lessons': offline, 'offline_sprints': regular};
+  }
+
+  static final _snapshotName = RegExp(r'^(?:revision_plan|sprint_[1-9][0-9]*|(?:cards|mistakes)_[A-Za-z0-9_]{1,50})$');
+  static final _practiceAction = RegExp(r'^/study-hub/(?:flashcard-rate|complete\?module=[1-9][0-9]*)$');
+
+  Future<CoachSnapshot?> _memberLease(Directory dir) async {
+    final lease = await _cached(dir, 'home');
+    return lease?.data['active'] == true ? lease : null;
+  }
+
+  Future<bool> rememberPractice(String key, Map<String, dynamic> data) async {
+    if (!_snapshotName.hasMatch(key) || utf8.encode(jsonEncode(data)).length > 180 * 1024) return false;
+    final generation = api.sessionGeneration;
+    try {
+      final dir = await _space();
+      if (dir == null || generation != api.sessionGeneration) return false;
+      final lease = await _memberLease(dir);
+      if (lease == null) return false;
+      return await _serial(() async {
+        if (generation != api.sessionGeneration) return false;
+        await _remember(dir, 'practice_$key', data, _clock(), lease.expires);
+        final files = await dir.list(followLinks: false).where((file) => file is File &&
+          file.uri.pathSegments.last.startsWith('practice_') && file.path.endsWith('.json')).cast<File>().toList();
+        if (files.length > 32) {
+          final dates = await Future.wait(files.map((file) async => (file, await file.lastModified())));
+          dates.sort((a, b) => b.$2.compareTo(a.$2));
+          for (final entry in dates.skip(32)) { await entry.$1.delete(); }
+        }
+        return true;
+      });
+    } on FileSystemException { return false; }
+  }
+
+  List<Map<String, dynamic>> _pendingPractice(Map<String, dynamic> data) =>
+      (data['pending'] as List? ?? []).whereType<Map<String, dynamic>>().toList();
+
+  Future<Map<String, dynamic>?> offlinePractice(String key) async {
+    if (!_snapshotName.hasMatch(key)) return null;
+    final generation = api.sessionGeneration;
+    final dir = await _space();
+    if (dir == null || await _memberLease(dir) == null) return null;
+    final saved = await _cached(dir, 'practice_$key');
+    final queue = _pendingPractice(await _read(dir, 'review-outbox'));
+    if (saved == null || generation != api.sessionGeneration) return null;
+    final result = {...saved.data, 'offline': true};
+    final matching = queue.where((row) => row['snapshot'] == key).toList();
+    if (result['session'] case final Map<String, dynamic> session) {
+      final cards = (session['cards'] as List? ?? []).whereType<Map<String, dynamic>>().toList();
+      final rated = matching.where((row) => row['body']['session_id'] == session['id'])
+        .map((row) => row['body']['card_id']).toSet();
+      var cursor = (session['current_position'] as int? ?? 0).clamp(0, cards.length).toInt();
+      while (cursor < cards.length && rated.contains(cards[cursor]['id'])) { cursor++; }
+      result['session'] = {...session, 'current_position': cursor};
+      result['pending_reviews'] = rated.length;
+    } else if (matching.isNotEmpty) {
+      result['queued_answer'] = matching.first['body'];
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> readPractice(String path, String key) async {
+    final generation = api.sessionGeneration;
+    try {
+      final data = coachPayload(await api.getJson(path));
+      if (generation != api.sessionGeneration) throw const ApiException('Reopen Study Hub for this account.');
+      if (key.startsWith('sprint_') && data['offline_seconds'] is int && data['offline_seconds'] <= 0) return data;
+      await rememberPractice(key, data);
+      return data;
+    } catch (error) {
+      if (generation != api.sessionGeneration || !temporary(error)) rethrow;
+      return await offlinePractice(key) ?? (throw error);
+    }
+  }
+
+  Future<Map<String, dynamic>> submitPractice(String path, Map<String, dynamic> body, String key) async {
+    if (!_snapshotName.hasMatch(key) || !_practiceAction.hasMatch(path)) throw ArgumentError('Invalid Study Hub practice operation');
+    final generation = api.sessionGeneration;
+    final dir = await _space();
+    if (generation != api.sessionGeneration) throw const ApiException('Reopen Study Hub for this account.');
+    if (dir == null || await _memberLease(dir) == null || await _cached(dir, 'practice_$key') == null) {
+      return coachPayload(await api.postJson(path, body));
+    }
+    final request = body['request_id'] as String;
+    await _serial(() async {
+      if (generation != api.sessionGeneration) throw const ApiException('Reopen Study Hub for this account.');
+      final state = await _read(dir, 'review-outbox');
+      final pending = _pendingPractice(state);
+      if (pending.any((entry) => entry['id'] == request) || (state['receipts'] as Map?)?.containsKey(request) == true) return;
+      if (pending.length >= _maxPending) throw const ApiException('Sync your saved study activity before adding more.');
+      pending.add({'id':request, 'path':path, 'snapshot':key, 'body':body});
+      await _write(dir, 'review-outbox', {...state, 'pending':pending});
+    });
+    await sync();
+    if (generation != api.sessionGeneration) throw const ApiException('Reopen Study Hub for this account.');
+    final receipt = ((await _read(dir, 'review-outbox'))['receipts'] as Map?)?[request];
+    if (receipt is! Map<String, dynamic>) return {'pending':true};
+    if (receipt['local_error'] case final String message) throw ApiException(message);
+    if (key.startsWith('cards_')) {
+      final updated = await _cached(dir, 'practice_$key');
+      if (updated?.data['session'] case final Map session) return {...receipt, 'session':session};
+      // The same id returns the already committed review if local storage failed.
+      return coachPayload(await api.postJson(path, body));
+    }
+    return receipt;
   }
 
   Future<CoachSnapshot> lesson(CoachTarget target) async {
@@ -302,7 +415,51 @@ class StudyCoachStore extends ChangeNotifier {
   }
 
   Future<void> sync() {
-    return _syncing ??= _drain().whenComplete(() => _syncing = null);
+    return _syncing ??= _syncStudy().whenComplete(() => _syncing = null);
+  }
+
+  Future<void> _syncStudy() async {
+    if (await api.networkUnavailable()) return;
+    await _drain();
+    await _drainPractice();
+  }
+
+  Future<void> _drainPractice() async {
+    final generation = api.sessionGeneration;
+    final dir = await _space();
+    if (dir == null) return;
+    try {
+      final pending = _pendingPractice(await _read(dir, 'review-outbox'));
+      for (final action in pending) {
+        if (generation != api.sessionGeneration) return;
+        final path = action['path'] as String;
+        final request = action['id'] as String;
+        final key = action['snapshot'] as String;
+        if (!_practiceAction.hasMatch(path) || !_snapshotName.hasMatch(key)) return;
+        Map<String, dynamic> response;
+        try {
+          response = coachPayload(await api.postJson(path, Map<String, dynamic>.from(action['body'] as Map)));
+        } on ApiException catch (error) {
+          if (temporary(error) || error.statusCode == 401 || error.statusCode == 429 || error.code == 'HUB_MEMBERSHIP') return;
+          response = {'local_error':studentMessage(error)};
+        }
+        if (generation != api.sessionGeneration) return;
+        if (response['session'] is Map) await rememberPractice(key,response);
+        await _serial(() async {
+          if (generation != api.sessionGeneration) return;
+          final state = await _read(dir, 'review-outbox');
+          final receipts = Map<String, dynamic>.from(state['receipts'] as Map? ?? {});
+          // Store summaries separately so a full flashcard deck cannot multiply outbox size.
+          receipts[request] = {for (final field in ['local_error','completed','correct','points_awarded','explanation','correct_answer','schedule'])
+            if (response.containsKey(field)) field: response[field] is String && (response[field] as String).length > 1800
+              ? (response[field] as String).substring(0,1800) : response[field]};
+          if (receipts.length > 16) receipts.remove(receipts.keys.first);
+          await _write(dir, 'review-outbox', {'receipts':receipts,
+            'pending':_pendingPractice(state).where((item) => item['id'] != request).toList()});
+        });
+        notifyListeners();
+      }
+    } on FileSystemException { /* Retain pending activity when storage is temporarily unavailable. */ }
   }
 
   Future<void> _drain() async {

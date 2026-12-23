@@ -9,24 +9,26 @@ import '../widgets/study_review_turtle.dart';
 import '../widgets/study_sprint_ui.dart';
 
 class WebsiteMistakeNotebook extends StatefulWidget {
-  const WebsiteMistakeNotebook({super.key, required this.api, this.course});
+  const WebsiteMistakeNotebook({super.key, required this.api, this.course, this.dueOnly = false});
   final ApiClient api;
   final String? course;
+  final bool dueOnly;
   @override
   State<WebsiteMistakeNotebook> createState() => _WebsiteMistakeNotebookState();
 }
 
 class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
-  bool _dueOnly = false;
-  late Future<List<Map<String, dynamic>>> _mistakes = _load();
+  late bool _dueOnly = widget.dueOnly;
+  late Future<Map<String, dynamic>> _mistakes = _load();
 
-  Future<List<Map<String, dynamic>>> _load() async {
+  Future<Map<String, dynamic>> _load() {
     final query = Uri(queryParameters: {
       'limit': '40',
       if (widget.course != null) 'course_code': widget.course,
       if (_dueOnly) 'due': '1',
     }).query;
-    return records(coachPayload(await widget.api.getJson('/study-hub/mistakes?$query'))['items']);
+    return StudyCoachStore.of(widget.api).readPractice('/study-hub/mistakes?$query',
+      'mistakes_${widget.course ?? 'all'}_${_dueOnly?'due':'active'}');
   }
 
   void _refresh() {
@@ -34,12 +36,12 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
     setState(() { _mistakes = next; });
   }
 
-  Future<void> _openRetry(Map<String, dynamic> row) async {
-    await pushNu(context, _RetryWebsiteMistake(api: widget.api, row: row));
+  Future<void> _openRetry(Map<String, dynamic> row, bool offline) async {
+    await pushNu(context, _RetryWebsiteMistake(api: widget.api, row: row, offline: offline));
     if (mounted) _refresh();
   }
 
-  Widget _daraCard(Map<String, dynamic>? nextQuestion) {
+  Widget _daraCard(Map<String, dynamic>? nextQuestion, bool offline) {
     final theme = Theme.of(context);
     final words = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('Dara the turtle', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
@@ -59,7 +61,7 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
       }),
       if (nextQuestion != null) ...[
         const SizedBox(height: 12),
-        FilledButton.icon(onPressed: () => _openRetry(nextQuestion),
+        FilledButton.icon(onPressed: () => _openRetry(nextQuestion,offline),
           icon: const Icon(Icons.replay_rounded), label: const Text('Try one with Dara')),
       ],
     ]));
@@ -78,22 +80,24 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
           }),
         ]),
       )),
-      Expanded(child: FutureBuilder<List<Map<String, dynamic>>>(
+      Expanded(child: FutureBuilder<Map<String, dynamic>>(
       future: _mistakes,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
         if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, _refresh));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-        final rows = snapshot.data!;
+        final rows = records(snapshot.data!['items']);
+        final offline = snapshot.data!['offline'] == true;
         final nextQuestion = rows.isEmpty ? null : rows.firstWhere((row) => row['due'] == true, orElse: () => rows.first);
         return ListView(padding: const EdgeInsets.all(16), children: [
-          _daraCard(nextQuestion),
+          if (offline) const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Saved mistakes · reconnect to update mastery.')),
+          _daraCard(nextQuestion,offline),
           if (rows.isNotEmpty) const SizedBox(height: 10),
           for (final row in rows)
             GlassRow(icon: row['due'] == true ? Icons.schedule : Icons.quiz_outlined,
               title: '${row['topic'] ?? 'Review question'}',
               subtitle: '${row['course_code'] ?? ''} · ${row['mastery_pct'] ?? 0}% mastery',
-              onTap: () => _openRetry(row)),
+              onTap: () => _openRetry(row,offline)),
         ]);
       },
       )),
@@ -102,9 +106,10 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
 }
 
 class _RetryWebsiteMistake extends StatefulWidget {
-  const _RetryWebsiteMistake({required this.api, required this.row});
+  const _RetryWebsiteMistake({required this.api, required this.row, required this.offline});
   final ApiClient api;
   final Map<String, dynamic> row;
+  final bool offline;
   @override
   State<_RetryWebsiteMistake> createState() => _RetryWebsiteMistakeState();
 }
@@ -136,7 +141,7 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
   Widget build(BuildContext context) {
     final row = widget.row;
     final options = (row['options'] as List? ?? []).whereType<String>().toList();
-    final choose = row['has_options'] == true && options.length >= 2;
+    final choose = !widget.offline && row['has_options'] == true && options.length >= 2;
     final result = _result;
     return NuPage(
       title: 'Revision retry',
@@ -151,8 +156,11 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
           FilledButton(onPressed: () => setState(() => _revealed = true), child: const Text('Reveal answer'))
         else if (result == null) ...[
           NuPanel(child: Text('${row['correct_answer'] ?? ''}')),
-          FilledButton(onPressed: _busy ? null : () => _rate(recalled: true), child: const Text('I remembered')),
-          OutlinedButton(onPressed: _busy ? null : () => _rate(recalled: false), child: const Text('Review again')),
+          if (widget.offline) const Text('Reconnect to record this attempt.')
+          else ...[
+            FilledButton(onPressed: _busy ? null : () => _rate(recalled: true), child: const Text('I remembered')),
+            OutlinedButton(onPressed: _busy ? null : () => _rate(recalled: false), child: const Text('Review again')),
+          ],
         ] else ...[
           if (result['correct'] == true)
             StudyAnswerFeedback(correct: true, title: 'Well remembered',

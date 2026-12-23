@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
@@ -38,13 +40,17 @@ class WebsiteFlashcards extends StatefulWidget {
 class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
   final _scroll = ScrollController();
   final _clock = Stopwatch();
+  late final _offlineStore = StudyCoachStore.of(widget.api);
   late final int _account;
   late final Map<String, String> _courses;
   late FlashcardReview _review;
   String? _course, _error, _schedule;
   int _limit = 12;
   bool _busy = false, _answer = false, _hint = false;
+  bool _offline = false;
+  int _queuedReviews = 0;
   Map<String, dynamic>? _session, _pendingRating;
+  String get _snapshot => 'cards_${_course ?? 'all'}_${_review.value}';
 
   @override
   void initState() {
@@ -89,8 +95,40 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
       if (_account != widget.api.sessionGeneration) {
         throw const ApiException('Your account changed. Reopen Study Flashcards to continue.');
       }
-      final response = coachPayload(await widget.api.postJson(path, body));
+      final Map<String, dynamic> response;
+      if (path.endsWith('/flashcard-rate')) {
+        final saved = await _offlineStore.submitPractice(path, body, _snapshot);
+        response = saved['pending'] == true
+          ? await _offlineStore.offlinePractice(_snapshot) ??
+            (throw const ApiException('Your rating is saved. Reconnect to sync it.')) : saved;
+      } else {
+        await _offlineStore.sync();
+        response = await _startSession(path, body);
+      }
       if (!mounted || _account != widget.api.sessionGeneration) return;
+      _showSession(response);
+    } catch (error) {
+      if (mounted) setState(() => _error = studentMessage(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _startSession(String path, Map<String, dynamic> body) async {
+    try {
+      final response = coachPayload(await widget.api.postJson(path, body));
+      if (_account == widget.api.sessionGeneration && response['session'] is Map) {
+        await _offlineStore.rememberPractice(_snapshot, response);
+      }
+      return response;
+    } catch (error) {
+      if (!StudyCoachStore.temporary(error)) rethrow;
+      return await _offlineStore.offlinePractice(_snapshot) ??
+        (throw const ApiException('Open this review while connected to save it for offline study.'));
+    }
+  }
+
+  void _showSession(Map<String, dynamic> response) {
       final session = response['session'];
       if (session is! Map<String, dynamic> || _count(session['id']) < 1 || session['cards'] is! List) {
         throw const ApiException('This flashcard session could not be opened. Try again.');
@@ -101,6 +139,8 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
       if (_scroll.hasClients) _scroll.jumpTo(0);
       setState(() {
         _session = session;
+        _offline = response['offline'] == true;
+        _queuedReviews = _count(response['pending_reviews']);
         _answer = false;
         _hint = false;
         _pendingRating = null;
@@ -111,8 +151,15 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
           _ => 'Previous card scheduled to come back in $days days.',
         };
       });
-    } catch (error) {
-      if (mounted) setState(() => _error = studentMessage(error));
+  }
+
+  Future<void> _syncReview() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _offlineStore.sync();
+      final saved = await _offlineStore.offlinePractice(_snapshot);
+      if (mounted && _account == widget.api.sessionGeneration && saved != null) _showSession(saved);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -180,6 +227,8 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
         label: const Text('Start or resume review')),
       OutlinedButton.icon(onPressed: _busy ? null : _addCard, icon: const Icon(Icons.add_rounded),
         label: const Text('Create a flashcard')),
+      TextButton.icon(onPressed: _busy ? null : () => pushNu(context, _FlashcardLibrary(api: widget.api, course: _course)),
+        icon: const Icon(Icons.search_rounded), label: const Text('Browse flashcard library')),
     ]));
   }
 
@@ -215,6 +264,7 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
     final canFlip = !_busy && _pendingRating == null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       NuTitle('Card ${index + 1} of $total'),
+      if (_offline) const Text('Offline review · ratings sync when you reconnect.'),
       LinearProgressIndicator(value: index / total, borderRadius: BorderRadius.circular(5),
         semanticsLabel: 'Reviewed $index of $total flashcards'),
       if (_schedule != null && !_answer) Padding(padding: const EdgeInsets.only(top: 8),
@@ -261,6 +311,12 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
         if (session == null) _setup()
         else if (_text(session['completed_at']).isNotEmpty) _recap(session)
         else if (index < cards.length) _reviewCard(session, cards[index], index, cards.length)
+        else if (_queuedReviews > 0) SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('$_queuedReviews ${_queuedReviews == 1 ? 'rating' : 'ratings'} saved on this device.'),
+          const Text('Your review schedule and XP update after syncing.'),
+          FilledButton(onPressed: _busy ? null : _syncReview, child: const Text('Sync review')),
+          TextButton(onPressed: _busy ? null : _reset, child: const Text('Choose another review')),
+        ]))
         else SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('There are no more cards available in this review.'),
           TextButton(onPressed: _reset, child: const Text('Choose another review')),
@@ -271,9 +327,10 @@ class _WebsiteFlashcardsState extends State<WebsiteFlashcards> {
 }
 
 class _PersonalCardEditor extends StatefulWidget {
-  const _PersonalCardEditor({required this.api, required this.course});
+  const _PersonalCardEditor({required this.api, required this.course, this.existing});
   final ApiClient api;
   final String? course;
+  final Map<String, dynamic>? existing;
 
   @override
   State<_PersonalCardEditor> createState() => _PersonalCardEditorState();
@@ -283,10 +340,10 @@ class _PersonalCardEditorState extends State<_PersonalCardEditor> {
   final _form = GlobalKey<FormState>();
   late final int _account;
   late final _course = TextEditingController(text: widget.course);
-  final _question = TextEditingController();
-  final _answer = TextEditingController();
-  final _topic = TextEditingController();
-  final _hint = TextEditingController();
+  late final _question = TextEditingController(text: _text(widget.existing?['front']));
+  late final _answer = TextEditingController(text: _text(widget.existing?['back']));
+  late final _topic = TextEditingController(text: _text(widget.existing?['topic']));
+  late final _hint = TextEditingController(text: _text(widget.existing?['hint']));
   bool _saving = false;
 
   @override
@@ -313,6 +370,7 @@ class _PersonalCardEditorState extends State<_PersonalCardEditor> {
         throw const ApiException('Your account changed. Reopen the card editor to continue.');
       }
       final response = coachPayload(await widget.api.postJson('/study-hub/flashcard-save', {
+        if (widget.existing case final existing?) ...{'id':existing['id'], 'deck_id':existing['deck_id']},
         'course_code': course,
         'front': _question.text.trim(),
         'back': _answer.text.trim(),
@@ -332,7 +390,7 @@ class _PersonalCardEditorState extends State<_PersonalCardEditor> {
   String? _required(String? value) => _text(value).isEmpty ? 'Enter some text.' : null;
 
   @override
-  Widget build(BuildContext context) => NuPage(title: 'Create a flashcard', child: Center(child: ConstrainedBox(
+  Widget build(BuildContext context) => NuPage(title: widget.existing == null ? 'Create a flashcard' : 'Edit flashcard', child: Center(child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 600),
     child: Form(key: _form, child: ListView(padding: const EdgeInsets.all(16), children: [
       TextFormField(controller: _course, enabled: !_saving, readOnly: widget.course != null,
@@ -351,4 +409,68 @@ class _PersonalCardEditorState extends State<_PersonalCardEditor> {
         label: Text(_saving ? 'Saving card…' : 'Save card')),
     ])),
   )));
+}
+
+class _FlashcardLibrary extends StatefulWidget {
+  const _FlashcardLibrary({required this.api, this.course});
+  final ApiClient api;
+  final String? course;
+
+  @override
+  State<_FlashcardLibrary> createState() => _FlashcardLibraryState();
+}
+
+class _FlashcardLibraryState extends State<_FlashcardLibrary> {
+  final _search = TextEditingController();
+  Timer? _debounce;
+  int _offset = 0;
+  late Future<Map<String, dynamic>> _future = _load();
+
+  Future<Map<String, dynamic>> _load() async {
+    final query = Uri(queryParameters: {'search':_search.text.trim(), 'limit':'24', 'offset':'$_offset',
+      if (widget.course != null) 'course_code':widget.course}).query;
+    return coachPayload(await widget.api.getJson('/study-hub/flashcard-library?$query'));
+  }
+
+  void _page(int offset) => setState(() { _offset = offset; _future = _load(); });
+
+  Future<void> _open(Map<String, dynamic> card) async {
+    var revealed = false;
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true,
+      builder: (_) => StatefulBuilder(builder: (sheet, update) => SingleChildScrollView(
+        padding: const EdgeInsets.all(18), child: StudyFlashcardPamphlet(course: _text(card['course_code']),
+          topic: _text(card['topic']), question: _text(card['front']), answer: _text(card['back']),
+          revealed: revealed, onFlip: () => update(() => revealed = !revealed)))));
+  }
+
+  @override
+  void dispose() { _debounce?.cancel(); _search.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => NuPage(title: 'Flashcard library', child: Column(children: [
+    Padding(padding: const EdgeInsets.all(16), child: TextField(controller: _search, maxLength: 120,
+      decoration: const InputDecoration(labelText: 'Search cards or topics', prefixIcon: Icon(Icons.search_rounded), counterText: ''),
+      onChanged: (_) { _debounce?.cancel(); _debounce = Timer(const Duration(milliseconds: 300), () => _page(0)); })),
+    Expanded(child: FutureBuilder<Map<String, dynamic>>(future: _future, builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+      if (snapshot.hasError) return Center(child: AsyncError(snapshot.error!, () => _page(_offset)));
+      final cards = records(snapshot.data?['items']);
+      if (cards.isEmpty) return const Center(child: Text('No flashcards match this search.'));
+      return ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+        for (final card in cards) ListTile(title: Text(_text(card['front']), maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text([_text(card['course_code']),_text(card['topic'])].where((text) => text.isNotEmpty).join(' · ')),
+          onTap: () => _open(card),
+          trailing: card['source_type'] == 'manual' ? IconButton(tooltip: 'Edit personal card', icon: const Icon(Icons.edit_outlined),
+            onPressed: () async {
+              final saved = await pushNu<String>(context, _PersonalCardEditor(api: widget.api,
+                course: _text(card['course_code']), existing: card));
+              if (mounted && saved != null) _page(_offset);
+            }) : null),
+        Wrap(spacing: 8, children: [
+          if (_offset > 0) TextButton(onPressed: () => _page(_offset - 24), child: const Text('Previous page')),
+          if (_offset + 24 < _count(snapshot.data?['total'])) TextButton(onPressed: () => _page(_offset + 24), child: const Text('Next page')),
+        ]),
+      ]);
+    })),
+  ]));
 }

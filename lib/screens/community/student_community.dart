@@ -9,6 +9,7 @@ import '../../widgets/glass_components.dart';
 import '../../widgets/native_ui.dart';
 import 'community_vault.dart';
 import 'community_updates.dart';
+import 'community_statuses.dart';
 import 'group_conversation.dart';
 
 class StudentCommunity extends StatefulWidget {
@@ -581,7 +582,12 @@ class _StudentCommunityState extends State<StudentCommunity>
                       introduction: guideForService('community-updates'),
                     ),
                     icon: const Icon(Icons.campaign_outlined),
-                    label: const Text('Posts and statuses'),
+                    label: const Text('Community posts'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => pushNu(context, CommunityStatusViews(api: widget.api, accountId: _account)),
+                    icon: const Icon(Icons.donut_large_rounded),
+                    label: const Text('Status Views'),
                   ),
                 ],
               ),

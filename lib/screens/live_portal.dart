@@ -9,7 +9,7 @@ import '../widgets/glass_dock.dart';
 import '../widgets/academic_dashboard.dart';
 import '../widgets/news_feed_ad.dart';
 import 'community/student_community.dart';
-import '../widgets/status_updates.dart';
+import 'community/community_statuses.dart';
 import '../widgets/whatsapp_support.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -133,11 +133,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   else {_statusFeed=next;}
   await settled;
  }
- Widget _statusUpdates(){
-  final current=_statusFeed;
-  return current==null?const SizedBox.shrink():StatusUpdates(feed:current,
-    refresh:()=>unawaited(_refreshStatusUpdates()));
- }
+ Widget _statusUpdates()=>GlassRow(icon:Icons.donut_large_rounded,title:'Status Views',
+  subtitle:'Community groups and NOUN Update',onTap:_openStatusViews);
  Timer? _notificationPoll;
  StreamSubscription<List<ConnectivityResult>>? _coachConnection;
  bool _inboxOpen=false;
@@ -418,10 +415,15 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     return;
    default: break;
   }
+  final upcoming=route==StudentRoute.studyHub?dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull:null;
   final page=switch(route){
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
    StudentRoute.studyHub=>SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
-    courses:List<String>.of(workspace.courses),onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools())),
+    courses:List<String>.of(workspace.courses),onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools()),
+    nextExam:upcoming,onExamPractice:upcoming==null||!const {'pop','e_exam'}.contains(upcoming.format)?null:()=>
+      _service({'id':upcoming.format=='pop'?'pop-practice':'mock',
+        'label':upcoming.format=='pop'?'POP Exam Practice':'Mock e-Exam',
+        'course':upcoming.registeredCourseCode??upcoming.courseCode})),
    StudentRoute.courseSummary=>MaterialLibrary(api:api,userId:uid,summaries:true,onSignIn:_signInForStudy),
    StudentRoute.examSummary=>ExamShop(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,onWallet:(){
      if(!_glass)Navigator.pop(context);
@@ -656,7 +658,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    case 'settings':_push(AppearanceSettings(api:api),introduction:guideForService('settings'));return;
    case 'reminders':_openReminders();return;
    case 'saved-items':_saved();return;
-   case 'statuses':_push(StatusFeedPage(api:api,initial:widget.preview?_statusFeed:null));return;
+   case 'statuses':_openStatusViews();return;
    case 'quote-dashboard':
     _push(NuPage(title:'Quote of the Day',child:ListView(
      padding:const EdgeInsets.all(16),children:[MotivationCard(api:api,preview:widget.preview)])));
@@ -718,17 +720,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   await _push(SavedMaterialPage(api:api,code:code,userId:profile?['id']?.toString()));
   if(mounted)setState(()=>_studyRevision++);
  }
- Widget _dashboardStatus(){
-  Widget shortcut(VoidCallback onTap,bool unread)=>DashboardShortcut(
-   label:'Status Views',icon:Icons.donut_large_rounded,unread:unread,onTap:onTap,
-  );
-  void openStatus()=>_push(StatusFeedPage(api:api,initial:widget.preview?_statusFeed:null));
-  final feed=_statusFeed;
-  return feed==null?shortcut(openStatus,false):StatusUpdates(
-   feed:feed,refresh:()=>unawaited(_refreshStatusUpdates()),
-   launcher:shortcut,onEmpty:openStatus,
-  );
- }
+ void _openStatusViews()=>_push(CommunityStatusViews(api:api,accountId:profile?['id']?.toString(),
+  official:_statusFeed,officialFirst:widget.preview,
+  onSignIn:()async=>await _signInForStudy()?profile?['id']?.toString():null,
+  onCommunity:()async{await _push(_communityPage());}),introduction:guideForService('statuses'));
+ Widget _dashboardStatus()=>DashboardShortcut(label:'Status Views',icon:Icons.donut_large_rounded,onTap:_openStatusViews);
  void _openReminders()=>_push(BasicReminders(
   scope:workspace.scope,calendar:_dashboardCalendar,
   nextExam:dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull,
@@ -1149,7 +1145,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    const SizedBox(height:10),
    GlassRow(icon:Icons.groups_outlined,title:'Student Community',onTap:()=>_dashboardAction('community')),
    GlassRow(icon:Icons.view_carousel_outlined,title:'Status Views',
-     onTap:()=>_push(StatusFeedPage(api:api),introduction:guideForService('statuses'))),
+     onTap:_openStatusViews),
    GlassRow(icon:Icons.support_agent_rounded,title:'Support Centre',onTap:()=>_openSupport()),
    GlassRow(icon:Icons.upcoming_outlined,title:'Coming Soon',onTap:()=>_dashboardAction('coming-soon')),
   ],

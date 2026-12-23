@@ -180,8 +180,9 @@ try {
     if (str_starts_with($route,'/community/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/community/service.php';
-        $community=new NuCommunity($nuConfig);
-        $workspace=(new NuStudentWorkspace($pdo))->get($accountId);
+        $studentWorkspace=new NuStudentWorkspace($pdo);
+        $community=new NuCommunity($nuConfig,$studentWorkspace);
+        $workspace=$studentWorkspace->get($accountId);
         $rooms=NuCommunity::rooms($workspace);
         if ($method==='GET' && $route==='/community/rooms') response(['data'=>$community->profile($accountId,$rooms)]);
         if ($method==='POST' && $route==='/community/terms') {
@@ -189,7 +190,10 @@ try {
             response(['data'=>$community->profile($accountId,$rooms)]);
         }
         if ($method==='GET' && $route==='/community/updates') {
-            response(['data'=>$community->updates($accountId,$rooms)]);
+            response(['data'=>$community->updates($accountId,$rooms,($_GET['posts_only']??null)!=='1')]);
+        }
+        if ($method==='GET' && $route==='/community/statuses') {
+            response(['data'=>$community->statuses($accountId,$rooms)]);
         }
         if ($method==='POST' && $route==='/community/blocks') {
             $community->setBlock($accountId,$body['student_id']??null,$body['blocked']??null);
@@ -204,12 +208,20 @@ try {
             $name=(string)($account['display_name']??'NOUN student');
             response(['data'=>$community->startDirect($accountId,$name,$source,$message)]);
         }
-        if (preg_match('#^/community/rooms/([a-z0-9_-]{3,39})/(messages|attachment|decision|(?:media|report|react)/([a-f0-9]{32}))$#D',$route,$matchRoom)) {
+        if (preg_match('#^/community/rooms/([a-z0-9_-]{3,39})/(messages|attachment|decision|(?:media|report|react|status|status-delete)/([a-f0-9]{32}))$#D',$route,$matchRoom)) {
             $room=$matchRoom[1];
-            if (!in_array($room,array_column($rooms,'id'),true) && $community->directRoom($accountId,$room)===null) {
+            $group=array_column($rooms,null,'id')[$room]??null;
+            if ($group===null && $community->directRoom($accountId,$room)===null) {
                 failure(404,'COMMUNITY_ROOM','This conversation is unavailable for your account.');
             }
             $action=$matchRoom[2];
+            if ($method==='GET' && $group!==null && str_starts_with($action,'status/')) {
+                response(['data'=>$community->status($accountId,$group,$matchRoom[3])]);
+            }
+            if ($method==='POST' && $group!==null && str_starts_with($action,'status-delete/')) {
+                $community->deleteStatus($accountId,$room,$matchRoom[3]);
+                response(['data'=>['deleted'=>true]]);
+            }
             if ($method==='GET' && $action==='messages') {
                 $after=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
                 if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the conversation to continue.');

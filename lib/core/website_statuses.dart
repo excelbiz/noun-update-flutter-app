@@ -16,6 +16,7 @@ class WebsiteStatus {
     this.isPoster = false,
     this.link,
     this.expiresAt,
+    this.audience,
   });
 
   final String id;
@@ -27,6 +28,7 @@ class WebsiteStatus {
   final bool isPoster;
   final Uri? link;
   final DateTime? expiresAt;
+  final String? audience;
 
   String get seenKey => '$id|$postedAt';
 

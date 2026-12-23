@@ -103,6 +103,8 @@ class ApiClient {
   final Future<bool> Function() _offline;
   final _publicRequests = <String, Future<Object>>{};
 
+  Future<bool> networkUnavailable() => _offline();
+
   static Future<bool> _connectivityOff() async {
     try {
       final current = await Connectivity().checkConnectivity();
@@ -317,8 +319,11 @@ class ApiClient {
 
   Future<Map<String, dynamic>> getJson(String path) => _friendly(() async {
     if (path == '/app/bootstrap' && _cache != null) return _bootstrap();
+    if (_communityOrStudy(path) && await networkUnavailable()) throw offlineApiError;
     return await _publicRead(path, () => _readJson(path)) as Map<String, dynamic>;
   });
+
+  bool _communityOrStudy(String path) => path.startsWith('/community/') || path.startsWith('/study-hub/');
 
   Future<Map<String, dynamic>> _bootstrap() async {
     final generation = sessionGeneration;
@@ -369,9 +374,13 @@ class ApiClient {
     final popRequest = route == '/pop-bank' || route.startsWith('/pop-bank/');
     final popPaper = popRequest && route != '/pop-bank/status';
     final protectedRead = route.endsWith('/read') && _validReader(route.substring(0, route.length - 5));
+    final generation=_sessionGeneration;
     Future<http.Response> request(Duration limit) async {
       final uri = _uri(path);
       final headers = await _headers(path);
+      if (_communityOrStudy(route) && generation != sessionGeneration) {
+        throw const ApiException('Your account changed. Reopen this page.', statusCode: 401, code: 'SESSION_CHANGED');
+      }
       try {
         if (abort == null) return await _client.get(uri, headers: headers).timeout(limit);
         final req = http.AbortableRequest('GET', uri, abortTrigger: abort)
@@ -391,13 +400,12 @@ class ApiClient {
       }
     }
 
-    final generation=_sessionGeneration;
     var response = await request(Duration(seconds: popPaper ? 25 : protectedRead ? 20 : 12));
     if (response.statusCode == 401 && _central(path) && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       response = await request(Duration(seconds: popPaper ? 25 : 20));
     }
-    if (abort != null && generation != _sessionGeneration) {
+    if ((abort != null || _communityOrStudy(route)) && generation != _sessionGeneration) {
       throw const ApiException('Your session changed. Open this page again.',code:'SESSION_CHANGED');
     }
     final result = _decode(response);
@@ -434,12 +442,13 @@ class ApiClient {
       body = {...body}..remove('expected_price');
     }
     final generation=_sessionGeneration;
-    final studyHub = uri.path.startsWith('/study-hub/');
+    final privateStudy = _communityOrStudy(uri.path);
+    if (privateStudy && await networkUnavailable()) throw offlineApiError;
     final timeout = Duration(seconds: path.startsWith('/course-summary') ? 300
       : path == '/tma-solver/answer' || uri.path == '/study-hub/generate' ? 225 : path.startsWith('/pop-bank/') ? 160 : 60);
     final headers = await _headers(path);
-    if (studyHub && generation != sessionGeneration) {
-      throw const ApiException('Your Study Hub session changed.', statusCode: 401, code: 'SESSION_CHANGED');
+    if (privateStudy && generation != sessionGeneration) {
+      throw const ApiException('Your account changed. Reopen this page.', statusCode: 401, code: 'SESSION_CHANGED');
     }
     if (idempotencyKey != null) {
       headers['Idempotency-Key'] = idempotencyKey;
@@ -454,8 +463,8 @@ class ApiClient {
     if (response.statusCode == 401 && _central(path) && !path.startsWith('/auth/') && generation==_sessionGeneration && await _refreshOnce()) {
       if(generation!=_sessionGeneration)throw const ApiException('Your session changed. Reopen this page.',statusCode:401,code:'SESSION_CHANGED');
       final retryHeaders = await _headers(path);
-      if (studyHub && generation != sessionGeneration) {
-        throw const ApiException('Your Study Hub session changed.', statusCode: 401, code: 'SESSION_CHANGED');
+      if (privateStudy && generation != sessionGeneration) {
+        throw const ApiException('Your account changed. Reopen this page.', statusCode: 401, code: 'SESSION_CHANGED');
       }
       if (idempotencyKey != null) retryHeaders['Idempotency-Key'] = idempotencyKey;
       response = await _client.post(_uri(path), headers: retryHeaders,
@@ -818,6 +827,7 @@ class ApiClient {
     }
     final generation = _sessionGeneration;
     final path = '/community/rooms/$room/attachment';
+    if (await networkUnavailable()) throw offlineApiError;
     final request = http.MultipartRequest('POST', _uri(path))..followRedirects = false;
     request.headers.addAll(await _headers(path));
     if (!request.headers.containsKey('Authorization') || generation != _sessionGeneration) {
@@ -839,6 +849,7 @@ class ApiClient {
     }
     final generation = _sessionGeneration;
     final path = '/community/rooms/$room/media/$id';
+    if (await networkUnavailable()) throw offlineApiError;
     final request = http.Request('GET', _uri(path))..followRedirects = false;
     request.headers.addAll(await _headers(path));
     if (!request.headers.containsKey('Authorization') || generation != _sessionGeneration) {

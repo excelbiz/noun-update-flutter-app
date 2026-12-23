@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
@@ -297,11 +300,19 @@ class StatusViewer extends StatefulWidget {
     required this.items,
     required this.start,
     required this.onView,
+    this.authorize,
+    this.attachment,
+    this.onManage,
+    this.manageLabel,
   });
 
   final List<WebsiteStatus> items;
   final int start;
   final ValueChanged<WebsiteStatus> onView;
+  final Future<WebsiteStatus> Function(WebsiteStatus)? authorize;
+  final Future<Uint8List> Function(WebsiteStatus)? attachment;
+  final Future<bool> Function(WebsiteStatus)? onManage;
+  final String? manageLabel;
 
   @override
   State<StatusViewer> createState() => _StatusViewerState();
@@ -334,13 +345,16 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
   int? _pointer;
   double _dragDown = 0;
   Timer? _readingTimer;
+  Timer? _expiryTimer;
   int _readingMs = 0;
   bool _playOnDemand = false;
   bool _advancing = false;
   ImageProvider? _image;
   VideoPlayerController? _video;
+  Directory? _videoFolder;
+  WebsiteStatus? _authorized;
 
-  WebsiteStatus get _item => widget.items[_index];
+  WebsiteStatus get _item => _authorized ?? widget.items[_index];
   bool get _play =>
       _active && !_held && !_paused && !_closing && !_openingLink && !_seeking;
 
@@ -356,6 +370,8 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
   Future<void> _show(int index, {bool playNow = false}) async {
     final generation = ++_generation;
     _discardVideo();
+    if (widget.attachment != null) unawaited(_image?.evict());
+    _expiryTimer?.cancel();
     _readingTimer?.cancel();
     _readingTimer = null;
     _readingMs = 0;
@@ -363,6 +379,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
     _progress.value = 0;
     setState(() {
       _index = index;
+      _authorized = null;
       _image = null;
       _paused = false;
       _seeking = false;
@@ -372,12 +389,45 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
           _item.kind != StatusMedia.text;
     });
     if (_playOnDemand) return;
-    final item = _item;
     try {
+      final source = widget.items[index];
+      final authorize = widget.authorize;
+      final item = authorize == null ? source : await authorize(source);
+      if (!mounted || generation != _generation) return;
+      if (authorize != null && !item.activeAt(DateTime.now())) {
+        _mediaFailed(generation);
+        return;
+      }
+      if (widget.authorize != null) {
+        _authorized = item;
+        if (item.expiresAt case final expiry?) {
+          _expiryTimer = Timer(expiry.difference(DateTime.now()), () => _mediaFailed(generation));
+        }
+      }
       switch (item.kind) {
         case StatusMedia.video:
         case StatusMedia.audio:
-          final video = VideoPlayerController.networkUrl(item.media!);
+          final attachment = widget.attachment;
+          final VideoPlayerController video;
+          if (attachment == null) {
+            video = VideoPlayerController.networkUrl(item.media!);
+          } else {
+            final bytes = await attachment(item);
+            if (!mounted || generation != _generation || _failed) return;
+            final folder = await (await getTemporaryDirectory()).createTemp('noun-status-');
+            try {
+              final file = await File('${folder.path}/status.mp4').writeAsBytes(bytes);
+              if (!mounted || generation != _generation || _failed) {
+                await _clearVideoFolder(folder);
+                return;
+              }
+              _videoFolder = folder;
+              video = VideoPlayerController.file(file);
+            } catch (_) {
+              await _clearVideoFolder(folder);
+              rethrow;
+            }
+          }
           _video = video;
           await video.initialize().timeout(const Duration(seconds: 20));
           if (!mounted || generation != _generation) return;
@@ -390,10 +440,11 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
                       MediaQuery.devicePixelRatioOf(context))
                   .round()
                   .clamp(360, Appearance.instance.dataSaver ? 480 : 1080);
-          final image = ResizeImage(
-            NetworkImage(item.media.toString()),
-            width: width,
-          );
+          final attachment = widget.attachment;
+          final provider = attachment == null
+            ? NetworkImage(item.media.toString()) : MemoryImage(await attachment(item));
+          if (!mounted || generation != _generation || _failed) return;
+          final image = ResizeImage(provider, width: width);
           await precacheImage(
             image,
             context,
@@ -410,14 +461,17 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
     }
     if (!mounted || generation != _generation || _failed) return;
     setState(() => _ready = true);
-    widget.onView(item);
+    widget.onView(_item);
     _syncPlayback();
   }
 
   void _mediaFailed(int generation) {
     if (!mounted || generation != _generation || _failed) return;
     _discardVideo();
-    setState(() => _failed = true);
+    _readingTimer?.cancel();
+    _readingTimer = null;
+    if (widget.attachment != null) unawaited(_image?.evict());
+    setState(() { _failed = true; _ready = false; _image = null; });
   }
 
   void _onVideo() {
@@ -527,10 +581,32 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
 
   void _discardVideo() {
     final video = _video;
+    final folder = _videoFolder;
+    _videoFolder = null;
     _video = null;
     if (video == null) return;
     video.removeListener(_onVideo);
-    unawaited(video.dispose());
+    unawaited(video.dispose().whenComplete(() => _clearVideoFolder(folder)));
+  }
+
+  Future<void> _clearVideoFolder(Directory? folder) async {
+    try { await folder?.delete(recursive: true); } on FileSystemException { /* The OS can clear temporary files. */ }
+  }
+
+  Future<void> _manage() async {
+    final manage = widget.onManage;
+    if (manage == null || !_ready) return;
+    final paused = _paused;
+    setState(() => _paused = true);
+    _syncPlayback();
+    try {
+      if (await manage(_item) && mounted) _close();
+    } finally {
+      if (mounted && !_closing) {
+        setState(() => _paused = paused);
+        _syncPlayback();
+      }
+    }
   }
 
   void _previous() {
@@ -558,6 +634,10 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
+    if (_active && widget.authorize != null) {
+      unawaited(_show(_index));
+      return;
+    }
     _syncPlayback();
   }
 
@@ -565,6 +645,8 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _discardVideo();
+    if (widget.attachment != null) unawaited(_image?.evict());
+    _expiryTimer?.cancel();
     _readingTimer?.cancel();
     _progress.dispose();
     super.dispose();
@@ -575,9 +657,9 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
     final mediaPlayer =
         _item.kind == StatusMedia.video || _item.kind == StatusMedia.audio;
     final posted = DateTime.tryParse(_item.postedAt);
-    final timeLabel = posted == null
+    final timeLabel = _item.audience ?? (posted == null
         ? _item.postedAt
-        : MaterialLocalizations.of(context).formatMediumDate(posted.toLocal());
+        : MaterialLocalizations.of(context).formatMediumDate(posted.toLocal()));
     return Theme(
       data: ThemeData.dark(useMaterial3: true),
       child: Scaffold(
@@ -633,6 +715,9 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
                       onPressed: _close,
                       icon: const Icon(Icons.close),
                     ),
+                    if (widget.onManage != null)
+                      IconButton(tooltip: widget.manageLabel ?? 'Status options',
+                        onPressed: _ready ? _manage : null, icon: const Icon(Icons.more_vert)),
                   ],
                 ),
               ),
@@ -667,7 +752,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
                   ),
                 ),
               ),
-              if ((_item.kind == StatusMedia.image ||
+              if (_ready && (_item.kind == StatusMedia.image ||
                       _item.kind == StatusMedia.video) &&
                   _item.caption.isNotEmpty)
                 ConstrainedBox(
@@ -683,7 +768,7 @@ class _StatusViewerState extends State<StatusViewer> with WidgetsBindingObserver
                     ),
                   ),
                 ),
-              if (_item.link case final link?)
+              if (_item.link case final link? when _ready)
                 TextButton.icon(
                   onPressed: () => _openLink(link),
                   style: TextButton.styleFrom(foregroundColor: Colors.white),

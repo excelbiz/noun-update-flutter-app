@@ -34,7 +34,7 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
   }
 
   Future<Map<String, dynamic>> _fetch() async {
-    final feed = unpack(await widget.api.getJson('/community/updates'));
+    final feed = unpack(await widget.api.getJson('/community/updates?posts_only=1'));
     if (_account != widget.api.sessionGeneration)
       throw const ApiException('Reopen Community for the active account.');
     return feed;
@@ -52,11 +52,11 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
 
   String _path(Map<String, dynamic> item) => '/community/rooms/${item['room']}';
 
-  Future<void> _compose({required bool status}) async {
+  Future<void> _compose() async {
     if (_account != widget.api.sessionGeneration) return;
     final published = await pushNu<bool>(
       context,
-      _PublishUpdate(api: widget.api, rooms: widget.rooms, status: status),
+      CommunityUpdateComposer(api: widget.api, rooms: widget.rooms),
     );
     if (mounted && published == true) await _reload();
   }
@@ -165,7 +165,7 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
     }
   }
 
-  Widget _entry(Map<String, dynamic> item, {required bool status}) {
+  Widget _entry(Map<String, dynamic> item) {
     final reactions = item['reaction_counts'] as Map? ?? {};
     final mine = communityReactions[item['my_reaction']];
     final time = DateTime.fromMillisecondsSinceEpoch(
@@ -194,9 +194,7 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     Text(
-                      status
-                          ? 'Student status · $date'
-                          : 'Student post · ${item['audience']} · $date',
+                      'Student post · ${item['audience']} · $date',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -260,37 +258,20 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
 
   @override
   Widget build(BuildContext context) => NuPage(
-    title: 'Community updates',
+    title: 'Community posts',
     child: RefreshIndicator(
       onRefresh: _reload,
       child: FutureBuilder(
         future: _feed,
         builder: (context, snapshot) {
           final data = snapshot.data;
-          final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-          final statuses = records(data?['statuses'])
-              .where((item) => (item['time'] as int) > now - 86400);
           final posts = records(data?['posts']);
           return ListView(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FilledButton.icon(
-                    onPressed: () => _compose(status: false),
-                    icon: const Icon(Icons.create_outlined),
-                    label: const Text('Write a post'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => _compose(status: true),
-                    icon: const Icon(Icons.add_circle_outline),
-                    label: const Text('Share a status'),
-                  ),
-                ],
-              ),
+              FilledButton.icon(onPressed: _compose, icon: const Icon(Icons.create_outlined),
+                label: const Text('Write a post')),
               if (snapshot.hasError)
                 AsyncError(snapshot.error!, _reload)
               else if (data == null)
@@ -298,17 +279,10 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
                   semanticsLabel: 'Loading Community updates',
                 )
               else ...[
-                const NuTitle(
-                  'Student statuses',
-                  subtitle: 'Statuses are visible for 24 hours.',
-                ),
-                if (statuses.isEmpty)
-                  const Text('Recent student statuses will appear here.'),
-                for (final item in statuses) _entry(item, status: true),
                 const NuTitle('Campus and study centre posts'),
                 if (posts.isEmpty)
                   const Text('Posts from students will appear here.'),
-                for (final item in posts) _entry(item, status: false),
+                for (final item in posts) _entry(item),
               ],
             ],
           );
@@ -318,25 +292,27 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
   );
 }
 
-class _PublishUpdate extends StatefulWidget {
-  const _PublishUpdate({
+class CommunityUpdateComposer extends StatefulWidget {
+  const CommunityUpdateComposer({
+    super.key,
     required this.api,
     required this.rooms,
-    required this.status,
+    this.status = false,
   });
   final ApiClient api;
   final List<Map<String, dynamic>> rooms;
   final bool status;
   @override
-  State<_PublishUpdate> createState() => _PublishUpdateState();
+  State<CommunityUpdateComposer> createState() => _PublishUpdateState();
 }
 
-class _PublishUpdateState extends State<_PublishUpdate> {
+class _PublishUpdateState extends State<CommunityUpdateComposer> {
   final _text = TextEditingController();
   final _picker = ImagePicker();
   XFile? _media;
   bool _busy = false, _picking = false;
-  String _room = 'general', _kind = 'text';
+  String _kind = 'text';
+  late String? _room = widget.status ? null : 'general';
   String? _error, _request;
   late final int _account;
   @override
@@ -398,7 +374,11 @@ class _PublishUpdateState extends State<_PublishUpdate> {
       return;
     }
     final category = widget.status ? 'status' : 'post';
-    final room = widget.status ? 'general' : _room;
+    final room = _room;
+    if (room == null) {
+      setState(() => _error = 'Choose the group that can see your status.');
+      return;
+    }
     final request = _request ??= CommunityVault.requestId();
     setState(() {
       _busy = true;
@@ -444,20 +424,17 @@ class _PublishUpdateState extends State<_PublishUpdate> {
     child: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (widget.status)
-          const Text(
-            'All Student Community members can see this status for 24 hours.',
-          )
-        else
-          DropdownButtonFormField<String>(
+        DropdownButtonFormField<String>(
             initialValue: _room,
-            decoration: const InputDecoration(
-              labelText: 'Who can see this post?',
+            decoration: InputDecoration(
+              labelText: widget.status ? 'Who can see this status?' : 'Who can see this post?',
+              helperText: widget.status ? 'Visible to this group for 24 hours.' : null,
             ),
             isExpanded: true,
             items: [
               for (final room in widget.rooms.where(
-                (room) => room['kind'] == 'general' || room['kind'] == 'centre',
+                (room) => widget.status ? const {'course','centre','programme'}.contains(room['kind'])
+                  : room['kind'] == 'general' || room['kind'] == 'centre',
               ))
                 DropdownMenuItem(
                   value: room['id'] as String,
@@ -475,6 +452,7 @@ class _PublishUpdateState extends State<_PublishUpdate> {
                       setState(() {
                         _room = value;
                         _request = null;
+                        _error = null;
                       });
                   },
           ),

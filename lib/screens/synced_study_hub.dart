@@ -12,6 +12,9 @@ import 'study_coach_lesson.dart';
 import 'study_flashcards.dart';
 import 'study_progress.dart';
 import 'study_sprint.dart';
+import 'native_timetable.dart';
+import 'study_daily_revision.dart';
+import 'study_course_drill.dart';
 
 Map<String, dynamic> _payload(Map<String, dynamic> response) =>
     response['data'] is Map ? unpack(response) : response;
@@ -22,12 +25,15 @@ class SyncedStudyHub extends StatefulWidget {
   const SyncedStudyHub({
     super.key, required this.api, required this.onSignIn, required this.signedIn,
     required this.courses, required this.onFreeTools, required this.onCourses,
+    this.nextExam, this.onExamPractice,
   });
   final ApiClient api;
   final Future<bool> Function() onSignIn;
   final bool signedIn;
   final List<String> courses;
   final VoidCallback onFreeTools, onCourses;
+  final TimetableEntry? nextExam;
+  final VoidCallback? onExamPractice;
 
   @override
   State<SyncedStudyHub> createState() => _SyncedStudyHubState();
@@ -94,6 +100,11 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
   Future<void> _openCourse(String course) async {
     await pushNu(context, _StudyCoursePath(api:widget.api,course:course));
     if(mounted)await _refresh();
+  }
+
+  Future<void> _dailyPlan(Map? next) async {
+    await pushNu(context, DailyRevisionPlan(api:widget.api,nextExam:widget.nextExam,
+      nextActivity:next,onCourse:_openCourse,onExamPractice:widget.onExamPractice));
   }
 
   void _warmUp()=>pushNu(context,const StudySprintScreen.warmUp());
@@ -218,12 +229,24 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                   subtitle: '${sample['course']} · ${sample['title']}', highlight: true,
                   onTap: () => _openActivity(sample, sample: true)),
               if (offline) ...[
-                const NuTitle('Downloaded lessons', subtitle: 'Study while your offline access lasts.'),
+                if (active) GlassRow(icon:Icons.checklist_rounded,title:'Daily revision plan',onTap:()=>_dailyPlan(next is Map?next:null)),
+                const NuTitle('Downloaded activities', subtitle: 'Available until your offline access expires.'),
                 for (final lesson in records(status['offline_lessons']))
                   GlassRow(icon: Icons.offline_pin_outlined, title: '${lesson['title']}', subtitle: '${lesson['course']}',
                     onTap: () => _openActivity(lesson, coached: true, sample: lesson['sample'] == true)),
-                if (records(status['offline_lessons']).isEmpty)
-                  const NuPanel(child: Text('Connect to open a coached lesson and keep it available offline.')),
+                for (final lesson in records(status['offline_sprints']))
+                  GlassRow(icon:Icons.offline_pin_outlined,title:'${lesson['title']}',subtitle:'${lesson['course']}',
+                    onTap:()=>_openActivity({...lesson,'module':lesson['id']})),
+                if (records(status['offline_lessons']).isEmpty && records(status['offline_sprints']).isEmpty)
+                  const NuPanel(child: Text('Open a study activity or save a course pack while connected.')),
+                if (active) ...[
+                  GlassRow(icon:Icons.style_outlined,title:'Study Flashcards',subtitle:'Open an already saved review',
+                    onTap:()=>pushNu(context,WebsiteFlashcards(api:widget.api,courses:{
+                      for (final row in courses.entries) row.key:studyCourseTitle(row.value),
+                    }))),
+                  GlassRow(icon:Icons.replay_rounded,title:'Mistake Notebook',subtitle:'Revisit questions saved on this device',
+                    onTap:()=>pushNu(context,WebsiteMistakeNotebook(api:widget.api))),
+                ],
               ],
               if (snapshot.hasError) AsyncError(snapshot.error!, _refresh)
               else if (offline) const SizedBox.shrink()
@@ -257,6 +280,8 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                   StudyNotice(title:'Learning paths could not sync',message:'Your membership is active. Refresh to reload your courses.',
                     action:'Refresh',onTap:_refresh),
                 const NuTitle('Revise'),
+                GlassRow(icon:Icons.checklist_rounded,title:'Daily revision plan',
+                  subtitle:'Due flashcards, missed questions and your next exam',onTap:()=>_dailyPlan(next is Map?next:null)),
                 GlassRow(icon: Icons.style_outlined, title: 'Study Flashcards',
                   subtitle: 'Flip a course card, review due topics, or make your own',
                   onTap: () => pushNu(context, WebsiteFlashcards(api: widget.api, courses: {
@@ -365,6 +390,7 @@ class _StudyCoursePath extends StatefulWidget {
 class _StudyCoursePathState extends State<_StudyCoursePath> {
   late Future<Map<String, dynamic>> _path = _load();
   bool _generating = false;
+  bool _downloading = false;
   String get _query => _courseQuery(widget.course);
 
   Future<Map<String, dynamic>> _load() async => _payload(await widget.api.getJson('/study-hub/path?$_query'));
@@ -414,6 +440,35 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
     }
   }
 
+  Future<void> _download(List<Map<String,dynamic>> activities, Map<String,dynamic>? next) async {
+    if (_downloading) return;
+    final store=StudyCoachStore.of(widget.api);
+    final generation=widget.api.sessionGeneration;
+    setState(()=>_downloading=true);
+    var saved=0;
+    try {
+      final selected=[if(next!=null)next, ...activities.reversed.where((row)=>
+        !identical(row,next)&&studyFlag(row['complete'])&&!studyFlag(row['needs_review'])).take(next==null?6:5)];
+      for (final row in selected) {
+        if (!mounted || generation!=widget.api.sessionGeneration) return;
+        final id=studyCount(row['id']);
+        if (id==null || id<1) continue;
+        if (row['coach_revision']!=null) {
+          final lesson=await store.lesson(CoachTarget(id));
+          if (store.offlineAllowed(lesson)) saved++;
+        } else {
+          await store.readPractice('/study-hub/module?module=$id','sprint_$id');
+          if (await store.offlinePractice('sprint_$id')!=null) saved++;
+        }
+      }
+      if (mounted) nuMessage(context,saved>0?'$saved ${saved==1?'activity':'activities'} ready for offline study.':'Open Study Hub with active membership to download activities.');
+    } catch (error) {
+      if (mounted) nuMessage(context,saved>0?'$saved activities were saved before the connection stopped.':error);
+    } finally {
+      if (mounted) setState(()=>_downloading=false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => NuPage(
     title: '${widget.course} journey',
@@ -428,6 +483,8 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
         final next = _next(activities);
         final playable=activities.where((activity)=>!studyFlag(activity['needs_review'])).toList();
         final done=playable.where((activity)=>studyFlag(activity['complete'])).length;
+        final drill=playable.reversed.where((activity)=>activity['type']=='quiz'&&studyFlag(activity['complete']))
+          .map((activity)=>studyCount(activity['id'])).whereType<int>().take(5).toList();
         final scheme=Theme.of(context).colorScheme;
         final award=studyCount(game['total_xp']);
         final streak=studyCount(data['streak']);
@@ -460,6 +517,12 @@ class _StudyCoursePathState extends State<_StudyCoursePath> {
                   onPressed: () => pushNu(context, WebsiteFlashcards(api: widget.api, course: widget.course))),
                 OutlinedButton.icon(icon: const Icon(Icons.replay_rounded), label: const Text('Course mistakes'),
                   onPressed: () => pushNu(context, WebsiteMistakeNotebook(api: widget.api, course: widget.course))),
+                if(next!=null||done>0) OutlinedButton.icon(icon:const Icon(Icons.download_outlined),
+                  label:Text(_downloading?'Saving activities…':'Save for offline study'),
+                  onPressed:_downloading?null:()=>_download(activities,next)),
+                if(drill.isNotEmpty) FilledButton.tonalIcon(icon:const Icon(Icons.timer_outlined),
+                  label:const Text('Timed knowledge drill'),onPressed:()=>pushNu(context,
+                    StudyCourseDrill(api:widget.api,course:widget.course,modules:drill))),
               ]),
               const SizedBox(height: 8),
             ]);

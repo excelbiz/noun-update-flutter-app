@@ -166,9 +166,9 @@ const featureHelp = [
     'Study Hub',
     'Study your courses, recall what you learned, and revisit missed questions.',
     [
-      'Open a course journey or continue your last lesson.',
+      'Open Daily revision plan to see due cards, mistakes and your next exam.',
       'Tap a flashcard to reveal its answer, then rate your recall.',
-      'Use the Mistake Notebook to practise questions you missed.',
+      'Save activities in a course journey to have them on your phone offline.',
     ],
     aliases: [
       'scholar ai',
@@ -231,11 +231,11 @@ const featureHelp = [
   FeatureHelp(
     'statuses',
     'Status Views',
-    'View short updates shared by NOUN Update.',
+    'View updates from your groups and official NOUN Update announcements.',
     [
-      'Tap a status to open it.',
+      'Open Community to see updates from the groups you share.',
       'Use the previous and next controls to browse.',
-      'Close the viewer to return to the app.',
+      'Choose one group when sharing a status. It is visible there for 24 hours.',
     ],
   ),
   FeatureHelp(
@@ -303,7 +303,7 @@ const featureHelp = [
     [
       'Sign in, read the community rules and choose a group.',
       'Tap Reply below a message, or use its options to start a private chat.',
-      'Open Posts and statuses to publish or react to a student update.',
+      'Use Status Views to share a 24-hour update with one group.',
     ],
   ),
   FeatureHelp(
@@ -319,14 +319,14 @@ const featureHelp = [
   ),
   FeatureHelp(
     'community-updates',
-    'Community updates',
-    'Share a campus post, a study centre notice or a 24-hour status.',
+    'Community posts',
+    'Share a campus post or a study centre notice.',
     [
-      'Choose Write a post or Share a status.',
+      'Choose Write a post.',
       'Select your audience when posting, then add text, a photo or a video.',
       'Press and hold an update, then tap an emoji. You can also tap React.',
     ],
-    aliases: ['write a student post', 'share a status'],
+    aliases: ['write a student post'],
     openTool: false,
   ),
   FeatureHelp(

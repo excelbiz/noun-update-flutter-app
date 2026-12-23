@@ -128,6 +128,7 @@ final class NuStudyHubMobile
         $access=get_premium_status($this->hub,$id);
         return $data+['active'=>!empty($access['is_premium']),'expires_at'=>$access['expires_at']??null,
             'coach_offline_seconds'=>$sample ? NuStudyCoach::offlineSeconds($access, false) : 0,
+            'study_offline_seconds'=>NuStudyCoach::offlineSeconds($access,false),
             'wallet_ready'=>$wallet!==null && $this->priceReady()];
     }
 
@@ -244,6 +245,23 @@ final class NuStudyHubMobile
         unset($item);
         $streak=(int)$this->run('SELECT current_streak FROM user_streaks WHERE user_id=?',[$id])->fetchColumn();
         return ['course'=>$code,'modules'=>$items,'streak'=>$streak,'game'=>study_game_state($this->hub,$id)];
+    }
+
+    public function revisionPlan(int $id): array
+    {
+        $flashcards=study_v29_table_exists($this->hub,'study_hub_flashcards');
+        $mistakes=study_v29_table_exists($this->hub,'study_hub_mistakes');
+        $cards=$flashcards?$this->run("SELECT course_code, COUNT(*) FROM study_hub_flashcards
+            WHERE user_id=? AND state NOT IN ('new','suspended') AND due_at<=NOW() GROUP BY course_code",[$id])->fetchAll(PDO::FETCH_KEY_PAIR):[];
+        $retries=$mistakes?$this->run("SELECT course_code, COUNT(*) FROM study_hub_mistakes
+            WHERE user_id=? AND status<>'mastered' AND next_review_at<=NOW() GROUP BY course_code",[$id])->fetchAll(PDO::FETCH_KEY_PAIR):[];
+        $codes=array_unique([...array_keys($cards),...array_keys($retries)]);
+        $tasks=[];
+        foreach ($codes as $code) {
+            $tasks[]=['course'=>$code,'cards'=>(int)($cards[$code]??0),'mistakes'=>(int)($retries[$code]??0)];
+        }
+        usort($tasks,static fn($a,$b)=>($b['mistakes']+$b['cards'])<=>($a['mistakes']+$a['cards']) ?: strcmp($a['course'],$b['course']));
+        return ['items'=>array_slice($tasks,0,20),'counts_ready'=>$flashcards&&$mistakes];
     }
 
     public function accessibleModule(int $user,int $module): array
@@ -535,12 +553,13 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             'flashcard-start'=>['POST','startFlashcardSession','handle_start_flashcard_session'],
             'flashcard-rate'=>['POST','rateFlashcard','handle_rate_flashcard'],
             'flashcard-save'=>['POST','saveFlashcard','handle_save_flashcard'],
+            'flashcard-library'=>['GET','getFlashcardLibrary','handle_get_flashcard_library'],
             'mistakes'=>['GET','getMistakeNotebook','handle_get_mistake_notebook'],
             'mistake-retry'=>['POST','retryMistake','handle_retry_mistake'],
             'mistake-rate'=>['POST','rateLegacyMistake','handle_rate_legacy_mistake'],
         ];
         $directActions=['status'=>'GET','connect'=>'POST','courses'=>'GET','path'=>'GET','module'=>'GET','complete'=>'POST','subscribe'=>'POST',
-            'coach-lesson'=>'GET','coach-audio'=>'GET','coach-answer'=>'POST','coach-event'=>'POST','progress-report'=>'GET'];
+            'coach-lesson'=>'GET','coach-audio'=>'GET','coach-answer'=>'POST','coach-event'=>'POST','progress-report'=>'GET','revision-plan'=>'GET'];
         if (!is_string($operation) || $method!==($directActions[$operation]??$websiteActions[$operation][0]??null)) {
             throw new NuFailure(405,'HUB_ACTION','This action is unavailable in Study Hub.');
         }
@@ -621,7 +640,8 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             nu_mobile_limit_identity_action($authDb,'study-hub-purchase',$accountId,10);
             json_response(['data'=>$hub->subscribe($wallet,$id,$body['expected_price_kobo']??null,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
         }
-        if (empty(get_premium_status($studyDb,$id)['is_premium'])) {
+        $membership=get_premium_status($studyDb,$id);
+        if (empty($membership['is_premium'])) {
             throw new NuFailure(403,'HUB_MEMBERSHIP','An active Study Hub membership is required for this learning path.');
         }
         if (isset($websiteActions[$operation])) {
@@ -644,13 +664,15 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             json_response(['data'=>['items'=>$courses,'next'=>$hub->nextActivity($id,$courses)]]);
         }
         if ($operation==='progress-report') json_response(['data'=>$hub->progress($id)]);
+        if ($operation==='revision-plan') json_response(['data'=>$hub->revisionPlan($id)]);
         $module=filter_var($_GET['module']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if (in_array($operation,['module','complete'],true) && !$module) {
             throw new NuFailure(422,'HUB_MODULE','Select a learning activity.');
         }
         $result=match($operation) {
             'path'=>$hub->path($id,$_GET['code']??null),
-            'module'=>$hub->module($id,$module),'complete'=>$hub->complete($id,$module,$body),
+            'module'=>$hub->module($id,$module)+['offline_seconds'=>NuStudyCoach::offlineSeconds($membership,false)],
+            'complete'=>$hub->complete($id,$module,$body),
             default=>throw new NuFailure(405,'HUB_ACTION','This action is unavailable.'),
         };
         json_response(['data'=>$result]);

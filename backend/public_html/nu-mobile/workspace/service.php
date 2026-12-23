@@ -72,6 +72,23 @@ final class NuStudentWorkspace {
         ];
     }
 
+    /** Read only the fields that determine group eligibility for status authors. */
+    public function communityScopes(array $accountIds): array {
+        $ids=array_values(array_unique(array_filter(array_map('intval',$accountIds))));
+        if (!$ids) return [];
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $stmt=$this->pdo->prepare("SELECT account_id,details_json,courses_json FROM nu_mobile_student_workspaces WHERE account_id IN ($marks)");
+        $stmt->execute($ids);
+        $scopes=[];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $scopes[(int)$row['account_id']]=[
+                'details'=>$this->decoded($row['details_json']),
+                'courses'=>$this->decoded($row['courses_json']),
+            ];
+        }
+        return $scopes;
+    }
+
     public function save(int $accountId,array $body): array {
         if(isset($body['account_id']) && $body['account_id']!==(string)$accountId)throw new InvalidArgumentException('The signed-in account changed. Reopen your workspace.');
         $details=$this->normaliseDetails($body['details']??[]);

@@ -31,6 +31,8 @@ class StudySprintScreen extends StatefulWidget {
 
 class _StudySprintScreenState extends State<StudySprintScreen> {
   final _scroll=ScrollController();
+  late final _store=StudyCoachStore.of(widget.api!);
+  String get _snapshot=>'sprint_${widget.module}';
   late Future<Map<String,dynamic>> _lesson=_load();
   _SprintStep? _step;
   int? _selected;
@@ -58,7 +60,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
       'question':'Which is the most useful first step when you have only a few minutes?',
       'options':_warmOptions,
     };
-    return coachPayload(await widget.api!.getJson('/study-hub/module?module=${widget.module}'));
+    return _store.readPractice('/study-hub/module?module=${widget.module}',_snapshot);
   }
 
   void _move(_SprintStep step){
@@ -75,9 +77,13 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
         final chosen=_selected!;
         received={'correct':chosen==0,'completed':chosen==0,'points_awarded':0,'explanation':_warmFeedback[chosen]};
       }else{
-        received=coachPayload(await widget.api!.postJson('/study-hub/complete?module=${widget.module}',{
+        received=await _store.submitPractice('/study-hub/complete?module=${widget.module}',{
           'request_id':_receiptKey,if(answer!=null)'answer':answer,
-        }));
+        },_snapshot);
+        if (received['pending']==true) {
+          if (mounted) setState(()=>_result={...received,'answer':answer});
+          return;
+        }
         if(answer!=null ? received['correct'] is! bool : received['completed'] is! bool){
           throw const ApiException('The activity did not return a result. Try saving again.');
         }
@@ -220,6 +226,18 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
       if(snapshot.hasError)return Center(child:AsyncError(snapshot.error!,()=>setState((){_lesson=_load();})));
       if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
       final data=snapshot.data!;
+      final queued = data['queued_answer'];
+      if (_result?['pending']==true || (_result==null && queued is Map)) {
+        return ListView(padding:const EdgeInsets.all(16),children:[
+          const NuTitle('Saved on this device',subtitle:'Your progress and feedback update when the answer reaches Study Hub.'),
+          if (_submitError!=null) Text(studentMessage(_submitError)),
+          FilledButton(onPressed:_saving?null:(){
+            if (queued is Map) _receiptKey ??= queued['request_id'] as String?;
+            _submit(answer:(_result?['answer'] ?? (queued is Map ? queued['answer'] : null)) as String?);
+          },child:Text(_saving?'Syncing…':'Sync activity')),
+          TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Back to Study Hub')),
+        ]);
+      }
       final lesson=data['lesson'] as Map? ?? const {};
       final notes=_notes(lesson);
       final quiz=data['type']=='quiz';
@@ -235,6 +253,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
       final xp=int.tryParse('${_result?['points_awarded']}')??0;
       final mood=_reading?CoachMood.speaking:_saving?CoachMood.thinking:CoachMood.idle;
       return ListView(controller:_scroll,padding:const EdgeInsets.fromLTRB(16,10,16,28),children:[
+        if (data['offline']==true) const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Downloaded study activity')),
         if(finish)...[
           StudyAnswerFeedback(correct:true,includeDara:!quiz,title:widget.warmUp?'You started. That counts.':quiz?'Knowledge check complete':'Lesson complete',
             message:selectedFeedback.isNotEmpty?selectedFeedback:widget.warmUp?'Take that one-idea approach into your next study session.':
