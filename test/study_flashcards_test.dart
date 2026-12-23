@@ -63,6 +63,7 @@ void _phone(WidgetTester tester, {double width = 390}) {
 Future<void> _tap(WidgetTester tester, String label) async {
   final button = find.text(label);
   await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
   await tester.tap(button);
   await tester.pumpAndSettle();
 }
@@ -198,6 +199,7 @@ void main() {
     await _tap(tester, 'Start or resume review');
     final flip = find.text('Reveal answer');
     await tester.ensureVisible(flip);
+    await tester.pumpAndSettle();
     await tester.tap(flip);
     await tester.pump();
     expect(find.text(_first['back'] as String), findsOneWidget);
