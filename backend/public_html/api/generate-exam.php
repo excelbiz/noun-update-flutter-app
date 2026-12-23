@@ -24,67 +24,95 @@ function openai_api_key(): string
     return $key;
 }
 
-function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeout = 150): array
+function nu_pop_openai_response(array $payload, string $apiKey, int $timeout): array
 {
     if (!function_exists('curl_init')) {
         throw new NuFailure(503, 'POP_GENERATOR_SETUP', 'The website cannot connect to its question-generation service.');
     }
 
-    $endpoint = 'https://api.openai.com/v1/responses';
-    $apiKey = openai_api_key();
-    $httpCode = 0;
-    $transportError = 0;
-    $providerCode = '';
-
-    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-        $requestId = null;
-        $ch = curl_init($endpoint);
+    $requestId = null;
+    $ch = curl_init('https://api.openai.com/v1/responses');
+    try {
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
-            CURLOPT_CONNECTTIMEOUT => 12,
+            CURLOPT_POSTFIELDS => json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            CURLOPT_CONNECTTIMEOUT => min(12, $timeout),
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'Authorization: Bearer ' . $apiKey,
             ],
             CURLOPT_HEADERFUNCTION => static function ($curl, string $header) use (&$requestId): int {
-                $length = strlen($header);
-                if (stripos($header, 'x-request-id:') === 0) {
-                    $requestId = trim(substr($header, strlen('x-request-id:')));
-                }
-                return $length;
+                if (stripos($header, 'x-request-id:') === 0) $requestId = trim(substr($header, strlen('x-request-id:')));
+                return strlen($header);
             },
         ]);
-
         $raw = curl_exec($ch);
-        $transportError = curl_errno($ch);
-        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        return ['data'=>$data, 'request_id'=>$requestId, 'http_code'=>(int)curl_getinfo($ch, CURLINFO_HTTP_CODE),
+            'curl_errno'=>curl_errno($ch)];
+    } finally {
         curl_close($ch);
+    }
+}
 
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+function call_openai_responses(array $payload, int $maxAttempts = 2, int $timeout = 150, ?Closure $transport = null): array
+{
+    if ($transport === null) {
+        $apiKey = openai_api_key();
+        $transport = static fn(array $request, int $seconds): array => nu_pop_openai_response($request, $apiKey, $seconds);
+    }
+
+    $attempt = 1;
+    $remaining = $timeout;
+    while (true) {
+        $start = microtime(true);
+        $response = $transport($payload,$remaining);
+        $decoded = $response['data'];
+        $httpCode = $response['http_code'];
+        $transportError = $response['curl_errno'];
+        $requestId = $response['request_id'];
+
         if ($httpCode >= 200 && $httpCode < 300 && is_array($decoded)) {
             return ['data'=>$decoded, 'request_id'=>$requestId, 'http_code'=>$httpCode];
         }
         $providerCode = $decoded['error']['code'] ?? '';
         if (!is_string($providerCode) || !preg_match('/\A[a-z0-9_]{1,60}\z/i',$providerCode)) $providerCode = '';
+        $parameter = $decoded['error']['param'] ?? '';
+        if (!is_string($parameter) || !preg_match('/\A[a-z0-9_.\[\]-]{1,80}\z/i',$parameter)) $parameter = '';
+
+        // A rejected optional setting can be removed once without switching the site's model.
+        if ($httpCode === 400 && isset($payload['reasoning'])
+            && in_array($parameter,['reasoning','reasoning.effort'],true)
+            && in_array($providerCode,['unsupported_parameter','unsupported_value','invalid_value',''],true)) {
+            $remaining -= (int)ceil(microtime(true)-$start);
+            if ($remaining > 0) {
+                unset($payload['reasoning']);
+                continue;
+            }
+        }
 
         // Retry transient rate-limit/server errors once.
         if ($attempt < $maxAttempts && $providerCode!=='insufficient_quota'
             && in_array($httpCode, [408, 409, 429, 500, 502, 503, 504], true)) {
             usleep(500000 * $attempt);
+            $attempt++;
+            $remaining = $timeout;
             continue;
         }
 
         $reference = is_string($requestId) && preg_match('/\A[a-z0-9_-]{1,100}\z/i',$requestId) ? ' request='.$requestId : '';
-        error_log('[NOUN POP] Provider failure HTTP='.$httpCode.' curl='.$transportError.' code='.$providerCode.$reference);
+        error_log('[NOUN POP] Provider failure HTTP='.$httpCode.' curl='.$transportError.' code='.$providerCode.' param='.$parameter.$reference);
         break;
     }
 
     throw match (true) {
         $providerCode==='insufficient_quota' => new NuFailure(503,'POP_GENERATOR_QUOTA','The website question service has reached its usage limit. Please try later.'),
-        in_array($httpCode,[400,401,403,404],true) => new NuFailure(503,'POP_GENERATOR_SETUP','The website question service has rejected its configuration. Please contact NOUN Update support.'),
+        $httpCode===401 => new NuFailure(503,'POP_GENERATOR_AUTH','The website question service rejected its API credentials. Please contact NOUN Update support.'),
+        $providerCode==='model_not_found' || $httpCode===404 => new NuFailure(503,'POP_GENERATOR_MODEL','The selected question model is unavailable to the website’s API project. Please contact NOUN Update support.'),
+        $httpCode===403 => new NuFailure(503,'POP_GENERATOR_PERMISSION','The website’s API project was denied permission to generate questions. Please contact NOUN Update support.'),
+        $httpCode===400 => new NuFailure(503,'POP_GENERATOR_REQUEST','The website question service rejected a request setting. Please contact NOUN Update support.'),
         $httpCode===429 => new NuFailure(503,'POP_GENERATOR_BUSY','The website question service is busy. Please try again shortly.'),
         $transportError===28 || in_array($httpCode,[408,504],true) => new NuFailure(504,'POP_GENERATOR_TIMEOUT','The website took too long to prepare the paper. Check saved papers, then try again.'),
         default => new NuFailure(502,'POP_GENERATOR_UNAVAILABLE','The website question service is temporarily unavailable. Please try again shortly.'),

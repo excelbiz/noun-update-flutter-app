@@ -292,16 +292,43 @@ try{
             'marking_points'=>[['criterion'=>'Explain the concept','marks'=>10],['criterion'=>'Apply the concept','marks'=>15]],
             'grading_guidance'=>['full_marks'=>'Complete','partial_marks'=>'Partially complete','low_marks'=>'Missing']];
     }
+    $providerRequests=[];
     $materialPaper=nu_generate_pop_paper($bank->connection(),'BIO411','hard',true,
-        static function(array $payload) use($fixtureQuestions): array {
+        static function(array $payload) use($fixtureQuestions,&$providerRequests): array {
             if (!str_contains($payload['input'],'DIFFICULTY: hard')||!str_contains($payload['input'],'Written source')) {
                 throw new RuntimeException('The generator must use the requested difficulty and actual course material.');
             }
-            return ['data'=>['output_text'=>json_encode(['questions'=>$fixtureQuestions],JSON_THROW_ON_ERROR)]];
+            return call_openai_responses($payload,1,80,static function(array $request) use($fixtureQuestions,&$providerRequests): array {
+                $providerRequests[]=$request;
+                if (count($providerRequests)===1) {
+                    return ['http_code'=>400,'curl_errno'=>0,'request_id'=>'fixture-reasoning-rejection',
+                        'data'=>['error'=>['code'=>'unsupported_parameter','param'=>'reasoning.effort']]];
+                }
+                return ['http_code'=>200,'curl_errno'=>0,'request_id'=>'fixture-paper',
+                    'data'=>['output_text'=>json_encode(['questions'=>$fixtureQuestions],JSON_THROW_ON_ERROR)]];
+            });
         });
     check(array_column($materialPaper['questions'],'marks')===[25,15,15,15,15,15]
         &&$materialPaper['difficulty']==='hard'&&$materialPaper['cacheStatus']['savedThisRequest']===6,
         'The website engine generates the correct written exam from course text and saves each question');
+    $correctedRequest=$providerRequests[0];
+    unset($correctedRequest['reasoning']);
+    check(count($providerRequests)===2&&isset($providerRequests[0]['reasoning'])&&$providerRequests[1]===$correctedRequest,
+        'POP retries a rejected optional reasoning setting once with the same model, context and schema');
+    foreach ([[401,'invalid_api_key','POP_GENERATOR_AUTH'],[404,'model_not_found','POP_GENERATOR_MODEL'],
+        [403,'insufficient_permissions','POP_GENERATOR_PERMISSION'],[400,'invalid_json_schema','POP_GENERATOR_REQUEST']] as [$http,$code,$expected]) {
+        $rejections=0;
+        try {
+            call_openai_responses(['model'=>'fixture','reasoning'=>['effort'=>'low']],1,80,
+                static function() use($http,$code,&$rejections): array {
+                    $rejections++;
+                    return ['http_code'=>$http,'curl_errno'=>0,'request_id'=>'fixture-rejection','data'=>['error'=>['code'=>$code]]];
+                });
+            throw new RuntimeException('A rejected provider request must not be treated as successful.');
+        } catch (NuFailure $error) {
+            check($error->reason===$expected&&$rejections===1,'POP reports '.$expected.' without another generation attempt');
+        }
+    }
     try {
         decode_structured_output(['status'=>'incomplete','output_text'=>'{"questions":[]}']);
         throw new RuntimeException('An incomplete provider response must not be published.');
