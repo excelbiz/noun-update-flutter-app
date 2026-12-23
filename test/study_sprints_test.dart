@@ -64,7 +64,7 @@ void main(){
   testWidgets('an existing course works as a native sprint without a published coach revision',(tester)async{
     _phone(tester);
     final answers=<Map<String,dynamic>>[];
-    final api=ApiClient(sessionStore:_Session(),client:MockClient((request)async{
+    final api=ApiClient(offline: () async => false, sessionStore:_Session(),client:MockClient((request)async{
       switch(request.url.queryParameters['mobile_action']){
         case 'status':return _success({'linked':true,'active':true,'expires_at':'2030-01-01'});
         case 'courses':return _success({
@@ -135,7 +135,7 @@ void main(){
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     SharedPreferences.setMockInitialValues({});
-    final api = ApiClient(sessionStore: _Session(), client: MockClient((_) async => _json({'items': [
+    final api = ApiClient(offline: () async => false, sessionStore: _Session(), client: MockClient((_) async => _json({'items': [
       {'id': 22, 'due': true, 'question': 'A practice question', 'options': ['One idea', 'Several ideas'], 'has_options': true},
     ]})));
     await tester.pumpWidget(_app(const StudySprintScreen.warmUp()));
@@ -182,7 +182,7 @@ void main(){
   testWidgets('Dara waves and takes the student to the next due notebook question',(tester)async{
     _phone(tester);
     final attempts=<Map<String,dynamic>>[];
-    final api=ApiClient(sessionStore:_Session(),client:MockClient((request)async{
+    final api=ApiClient(offline: () async => false, sessionStore:_Session(),client:MockClient((request)async{
       switch(request.url.queryParameters['mobile_action']){
         case 'mistakes':return _json({'items':[
           {'id':11,'topic':'A later review','course_code':'GST111','due':false},
@@ -229,7 +229,7 @@ void main(){
   testWidgets('Study progress combines real data and opens named course journeys',(tester)async{
     _phone(tester);
     String? opened;
-    final api=ApiClient(sessionStore:_Session(),client:MockClient((request)async{
+    final api=ApiClient(offline: () async => false, sessionStore:_Session(),client:MockClient((request)async{
       expect(request.url.queryParameters['mobile_action'],'progress-report');
       return _success({'courses':[{..._courses.first,'quizzes_completed':2,'answered':4,'correct':3}],
         'today':'2026-12-17','weekly_activity':{'2026-12-17':2},'recent':[],
@@ -253,7 +253,7 @@ void main(){
 
   testWidgets('course progress remains readable on a server with an older router',(tester)async{
     _phone(tester);
-    final api=ApiClient(sessionStore:_Session(),client:MockClient((_)async=>http.Response('{}',405)));
+    final api=ApiClient(offline: () async => false, sessionStore:_Session(),client:MockClient((_)async=>http.Response('{}',405)));
     await tester.pumpWidget(_app(StudyProgressScreen(api:api,courses:_courses,onCourse:(_){},onReview:(){})));
     await tester.pumpAndSettle();
     expect(find.text('Showing your course progress'),findsOneWidget);

@@ -628,11 +628,18 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(shortcut('Status Views'));
+      await tester.pumpAndSettle();
+      expect(find.text('Community'), findsWidgets);
+      await tester.tap(find.widgetWithText(Tab, 'NOUN Update'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Revision support is live').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 430));
       expect(find.byType(StatusViewer), findsOneWidget);
-      expect(find.text('Revision support is live'), findsOneWidget);
+      expect(find.descendant(of: find.byType(StatusViewer), matching: find.text('Revision support is live')), findsOneWidget);
       await tester.tap(find.byTooltip('Close status'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
       await tester.pumpAndSettle();
 
       await tester.tap(shortcut('Announcement Posts'));

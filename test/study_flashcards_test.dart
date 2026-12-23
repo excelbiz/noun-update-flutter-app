@@ -42,7 +42,7 @@ http.Response _json(Map<String, dynamic> body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
 ApiClient _api(Future<http.Response> Function(http.Request) request) =>
-    ApiClient(sessionStore: _Session(), client: MockClient(request));
+    ApiClient(offline: () async => false, sessionStore: _Session(), client: MockClient(request));
 
 Widget _app(Widget screen, {bool reduced = true, double textScale = 1, bool dark = false}) => MaterialApp(
   theme: dark ? ThemeData.dark(useMaterial3: true) : buildGreenGlass(),

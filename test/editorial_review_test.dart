@@ -46,6 +46,10 @@ void main(){
    Widget wrap(Widget child)=>RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:theme,builder:(context,child)=>MediaQuery(data:MediaQuery.of(context).copyWith(textScaler:TextScaler.linear(scenario.$3)),child:child!),home:child));
    await tester.pumpWidget(wrap(LivePortal(apiClient:api,preview:true,previewData:editorialPreviewData())));
    await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/skins/editorial-emblem.webp'),tester.element(find.byType(LivePortal))));await tester.pumpAndSettle();
+   if (find.text('65% complete').evaluate().isEmpty) {
+     await tester.scrollUntilVisible(find.text('65% complete'),80,scrollable:find.byType(Scrollable).first);
+     await tester.pumpAndSettle();
+   }
    expect(find.text('CIT321'),findsWidgets);expect(find.text('65% complete'),findsOneWidget);expect(tester.takeException(),isNull);
    final suffix='${scenario.$2.toInt()}-${scenario.$4?'dark':'light'}';
    if(scenario.$1==390&&scenario.$3==1)await capture(tester,key,'editorial-home-$suffix');

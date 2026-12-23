@@ -38,7 +38,7 @@ Map<String, dynamic> _lesson({Map<String, dynamic>? audio}) => {
 
 void main() {
   testWidgets('signed-in Study Hub opens a linked membership without an email prompt', (tester) async {
-    final api = ApiClient(sessionStore: _CoachSession(), client: MockClient((request) async {
+    final api = ApiClient(offline: () async => false, sessionStore: _CoachSession(), client: MockClient((request) async {
       if (request.url.queryParameters['mobile_action'] == 'status') {
         return _json({'linked':true,'active':true,'email_verified':false,'expires_at':'2030-01-01'});
       }
@@ -56,7 +56,7 @@ void main() {
 
   testWidgets('a signed-in student can prove an existing profile without re-verifying email', (tester) async {
     var linked = false;
-    final api = ApiClient(sessionStore: _CoachSession(), client: MockClient((request) async {
+    final api = ApiClient(offline: () async => false, sessionStore: _CoachSession(), client: MockClient((request) async {
       final action = request.url.queryParameters['mobile_action'];
       if (action == 'connect') {
         expect(jsonDecode(request.body), {'password':'website-only-fixture'});
@@ -87,7 +87,7 @@ void main() {
     var audioRequests = 0;
     var offline = false;
     var clock = DateTime.now();
-    final api = ApiClient(sessionStore: _CoachSession(), client: MockClient((request) async {
+    final api = ApiClient(offline: () async => false, sessionStore: _CoachSession(), client: MockClient((request) async {
       expect(request.headers['Authorization'], 'Bearer fixture-token');
       if (offline) throw http.ClientException('fixture offline');
       if (request.url.queryParameters['mobile_action'] == 'coach-audio') {
@@ -121,7 +121,7 @@ void main() {
     final session = _CoachSession();
     var interrupted = true;
     final received = <Map<String, dynamic>>[];
-    final api = ApiClient(sessionStore:session,client:MockClient((request) async {
+    final api = ApiClient(offline: () async => false, sessionStore:session,client:MockClient((request) async {
       if (request.method=='POST') {
         received.add(Map<String,dynamic>.from(jsonDecode(request.body) as Map));
         if (interrupted) throw http.ClientException('response was dropped');
@@ -155,7 +155,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final root = Directory.systemTemp.createTempSync('coach-widget-test');
     addTearDown(() => root.delete(recursive:true));
-    final api=ApiClient(sessionStore:_CoachSession(),client:MockClient((request) async {
+    final api=ApiClient(offline: () async => false, sessionStore:_CoachSession(),client:MockClient((request) async {
       if (request.url.queryParameters['mobile_action']=='coach-answer') {
         final right=(jsonDecode(request.body) as Map)['answer_index']==0;
         return _json({
