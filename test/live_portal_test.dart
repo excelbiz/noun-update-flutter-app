@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'package:noun_update_student_app/screens/student_search.dart';
+import 'package:noun_update_student_app/screens/study_daily_revision.dart';
+import 'package:noun_update_student_app/screens/community/community_statuses.dart';
+import 'package:noun_update_student_app/screens/storage_data.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -36,6 +40,18 @@ import 'package:noun_update_student_app/screens/personalisation.dart';
 import 'package:noun_update_student_app/widgets/study_ui.dart';
 import 'package:noun_update_student_app/screens/native_notifications.dart';
 import 'package:noun_update_student_app/screens/native_timetable.dart';
+
+class CompanionPreviewApi extends ApiClient{
+ @override Future<String?> coachCacheScope({bool create=false})async=>null;
+ @override Future<Map<String,dynamic>> getJson(String path)async{
+   if(path=='/community/statuses'){
+     final now=DateTime.now().millisecondsSinceEpoch~/1000;
+     return {'data':{'posting_enabled':true,'audiences':[{'id':'course-gst111','title':'GST111','kind':'course'}],
+       'items':[{'id':'a'*32,'room':'course-gst111','sender_id':'2','sender':'Study partner','text':'Revision reminder','kind':'text','time':now,'expires_at':now+86400,'mine':false,'audience':'GST111'}]}};
+   }
+   return {'data':{'counts_ready':true,'items':[{'course':'GST111','cards':4,'mistakes':2}]}};
+ }
+}
 
 class DirectoryApi extends ApiClient {
   DirectoryApi(this.services,{this.signedIn=false});
@@ -977,6 +993,15 @@ void main() {
       await capture(tester,key,name);
     }
 
+    final preview=CompanionPreviewApi();
+    await show(CommunityStatusViews(api:preview,accountId:'1',official:Future.value([])),'companion-status');
+    expect(find.text('Study partner'),findsOneWidget);
+    await show(DailyRevisionPlan(api:preview,onCourse:(_)async{}),'companion-revision');
+    expect(find.text('GST111 · 4 due flashcards'),findsOneWidget);
+    await show(StudentSearch(api:preview,scope:'guest',courses:const ['GST111','CIT101'],services:const [],posts:const [],
+      onOpen:(_){},onPost:(_){},onMaterial:(_,__){},onSummary:(_){},onPaper:(_){},onSaved:(){},onStorage:(){},onCourse:(_){}),'companion-search');
+    await show(StorageDataPage(api:preview,measure:()async=>[0,0]),'companion-storage');
+    await show(const FocusTimer(minutes:15),'companion-focus');
     await show(NativeMockSetup(api:api,signedIn:true,onLogin:()async=>true),'inside-mock');
     await tester.tap(find.text('Choose a course'));
     await tester.pumpAndSettle();

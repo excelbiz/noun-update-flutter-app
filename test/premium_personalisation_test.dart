@@ -96,7 +96,13 @@ void main(){
    await capture(tester,key,'skin-${skin.name}-dark');expect(PremiumService.instance.isPremium,isFalse);
    expect(find.byType(LivePortal),findsOneWidget);
    for(final label in ['Study','Tools','Updates','Profile']){
-     if(skin==AppSkin.futureTech&&label=='Updates'){await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();await tester.scrollUntilVisible(find.text('News, guides & scholarships'),300,scrollable:find.byType(Scrollable).first);await tester.tap(find.text('News, guides & scholarships'));}else await tester.tap(find.text(skin==AppSkin.elegantEditorial?(label=='Tools'?'More':label=='Profile'?'Wallet':label):skin==AppSkin.boldPremium&&label=='Updates'?'Wallet':label).last);await tester.pumpAndSettle();expect(tester.takeException(),isNull);
+     if(skin==AppSkin.futureTech&&label=='Updates'){await tester.tap(find.text('Tools').last);await tester.pumpAndSettle();await tester.scrollUntilVisible(find.text('News, guides & scholarships'),300,scrollable:find.byType(Scrollable).first);await tester.pumpAndSettle();
+       final updates=find.text('News, guides & scholarships');
+       await Scrollable.ensureVisible(tester.element(updates),alignment:.5);
+       await tester.pumpAndSettle();
+       await tester.tap(updates.hitTestable());
+       await tester.pumpAndSettle();
+       expect(find.text('Latest'),findsWidgets);}else await tester.tap(find.text(skin==AppSkin.elegantEditorial?(label=='Tools'?'More':label=='Profile'?'Wallet':label):skin==AppSkin.boldPremium&&label=='Updates'?'Wallet':label).last);await tester.pumpAndSettle();expect(tester.takeException(),isNull);
      if(label=='Tools')expect(find.text('No tools match your search.'),findsNothing);
      if(label=='Study'||label=='Tools')await capture(tester,key,'skin-${skin.name}-${label.toLowerCase()}-dark');
    }

@@ -16,13 +16,14 @@ Future<int> folderBytes(Directory folder) async {
 }
 
 class StorageDataPage extends StatefulWidget {
-  const StorageDataPage({super.key,required this.api});
+  const StorageDataPage({super.key,required this.api,this.measure});
+  final Future<List<int>> Function()? measure;
   final ApiClient api;
   @override
   State<StorageDataPage> createState()=>_StorageDataState();
 }
 class _StorageDataState extends State<StorageDataPage>{
-  late Future<List<int>> _sizes=_measure();
+  late Future<List<int>> _sizes=widget.measure?.call()??_measure();
   bool _busy=false;
   Future<List<int>> _measure()async{
     final cache=await getApplicationCacheDirectory();

@@ -889,8 +889,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     GlassRow(icon:Icons.download_outlined,title:'Downloads',onTap:()=>_push(NativeDownloads(api:api))),
     GlassRow(icon:Icons.groups_outlined,title:'Student Community',subtitle:'NOUN course and study-centre groups',
       onTap:()=>_dashboardAction('community')),
-    GlassRow(icon:Icons.upcoming_outlined,title:'Coming Soon',subtitle:'Lectures, voice reader and more',
-      onTap:()=>_dashboardAction('coming-soon')),
+    GlassRow(icon:Icons.storage_rounded,title:'Storage & Data',subtitle:'Manage downloads and temporary files',onTap:()=>_push(StorageDataPage(api:api))),
     MotivationCard(api:api,preview:widget.preview),
   ]);
   if(_tech)return _techResources(_studyServices,true);
@@ -1192,7 +1191,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     icon:const Icon(Icons.chevron_left_rounded,size:28),color:Theme.of(context).colorScheme.primary),
    title:Text(switch(tab){1=>'Study',2=>'Tools',3=>_updatesSource?.label??'News & posts',8=>'Connect',6=>'Scholar AI',7=>'Academic Calendar',_=>'My Account'}),
    actions:[
-    if(tab==1||tab==3)IconButton(tooltip:'Search NOUN Update',onPressed:_openSearch,icon:const Icon(Icons.search)),
+    if(tab==1||tab==2||tab==3||tab==8)IconButton(tooltip:'Search NOUN Update',onPressed:_openSearch,icon:const Icon(Icons.search)),
     IconButton(tooltip:'App guide',onPressed:_openAppGuide,icon:const Icon(Icons.help_outline_rounded)),
     NotificationBell(updates:_published,onTap:_openNotifications),
    ],

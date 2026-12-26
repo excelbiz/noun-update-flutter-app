@@ -82,15 +82,15 @@ class TechResourceLayout extends StatelessWidget{
  final List<Map<String,dynamic>> services;final bool study;final void Function(Map<String,dynamic>) onOpen,onTogglePin;
  final VoidCallback onCourses,onSearch,onUpdates;final ValueChanged<String> onSearchChanged;final String search;final Set<String> pinned;
  @override Widget build(BuildContext c){
-  final ids=study?['my-courses','course-summary','exam-summary','past-questions','courses','study-hub']:['fees','personalized-timetable','exam-summary','cgpa-calculator','mock','project-topic-generator'];
+  final ids=study?['my-courses','course-summary','exam-summary','past-questions','courses','study-hub']:['fees','personalized-timetable','exam-summary','cgpa-calculator','mock','pop-practice'];
   const captions={'my-courses':'View and manage all your courses','course-summary':'Key points and simplified notes','exam-summary':'Likely questions and exam focus','past-questions':'Access past questions & answers','courses':'Download study materials','study-hub':'Smart resources for better learning',
-   'fees':'Check current school fees','personalized-timetable':'Create and manage your study plan','cgpa-calculator':'Calculate your CGPA instantly','mock':'Practise with CBT-style questions','project-topic-generator':'Get research project topic ideas'};
+   'fees':'Check current school fees','personalized-timetable':'Create and manage your study plan','cgpa-calculator':'Calculate your CGPA instantly','mock':'Practise with CBT-style questions','pop-practice':'Practise written papers and review feedback'};
   final rows=<Widget>[];
   for(final id in ids){if(id=='my-courses'){rows.add(TechResourceRow(id:id,title:'My Courses',caption:captions[id]!,onTap:onCourses));continue;}
    final found=services.where((s)=>s['id']==id);if(found.isEmpty)continue;final s=found.first;
    rows.add(TechResourceRow(id:id,title:serviceLabel(id,'${s['label']}'),caption:captions[id]!,onTap:()=>onOpen(s)));
   }
-  return ListView(key:PageStorageKey(study?'study':'tools'),padding:const EdgeInsets.fromLTRB(16,7,16,24),children:[...rows,
+  return ListView(key:PageStorageKey(study?'study':'tools'),padding:const EdgeInsets.fromLTRB(16,7,16,40),children:[...rows,
    if(study)ClipRRect(borderRadius:BorderRadius.circular(12),child:ExcludeSemantics(child:Image.asset('assets/images/skins/study.webp',height:135,fit:BoxFit.cover,alignment:Alignment.bottomRight))),
    const SizedBox(height:14),Text(study?'Your library':'All tools',style:techText(c,size:16,weight:FontWeight.w700)),const SizedBox(height:10),
    if(!study)TextField(onChanged:onSearchChanged,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Find a tool')),
