@@ -135,7 +135,7 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
         'Pick one small action. Read a passage or answer this question, then take a short break if you need one.',
     };
     showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,
-      builder:(_)=>SprintAdvice(replies:replies));
+      builder:(_)=>SprintAdvice(replies:replies,passage:quiz?'':notes.values.join('\n')));
   }
 
   List<Widget> _read(Map<String,String> notes,bool completed){
@@ -329,7 +329,7 @@ class _SprintAdviceState extends State<SprintAdvice> {
   Widget build(BuildContext context){
     final content=widget.replies[_choice];
     return ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.78),
-      child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
+      child:ListView(shrinkWrap:true,padding:EdgeInsets.fromLTRB(16,16,16,16+MediaQuery.viewInsetsOf(context).bottom),children:[
         SprintHero(title:'Timi, your study coach',message:'Choose a prompt and we’ll take one small step.',mood:_speaking?CoachMood.speaking:CoachMood.encouraging),
         const SizedBox(height:12),
         if(widget.passage.isNotEmpty)...[

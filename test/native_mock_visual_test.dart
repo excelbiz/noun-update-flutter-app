@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -50,6 +51,8 @@ final mockResult = <String, dynamic>{
 };
 
 class FixtureApi extends ApiClient {
+  @override Future<String?> coachCacheScope({bool create=false})async=>null;
+  bool disconnected=false;
   final List<(String, Map<String, dynamic>)> requests = [];
   Map<String, dynamic> start = {...attempt, 'status': 'active'};
   Map<String, dynamic>? active, resumed;
@@ -81,6 +84,7 @@ class FixtureApi extends ApiClient {
     String? idempotencyKey,
   }) async {
     requests.add((path, body));
+    if(disconnected)throw offlineApiError;
     if (path.endsWith('/start')) return {'data': start};
     final save = pendingSave;
     pendingSave = null;
@@ -107,6 +111,37 @@ Future<void> _capture(WidgetTester tester, GlobalKey key, String name) =>
     }).then((_) {});
 
 void main() {
+  testWidgets('an interrupted answer restores only in its session and clears on acknowledgement',(tester)async{
+    FlutterSecureStorage.setMockInitialValues({});
+    final api=FixtureApi()..disconnected=true;
+    Future<void> open(String scope)async{
+      await tester.pumpWidget(MaterialApp(theme:buildGreenGlass(),home:MockQuestions(api:api,attempt:attempt,draftScope:scope)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds:800));
+      await tester.pumpAndSettle();
+    }
+    Future<void> close()async{
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+    await open('one');
+    await tester.tap(find.text('A. Timeliness'));
+    await tester.pump(const Duration(milliseconds:800));
+    await tester.pumpAndSettle();
+    expect(api.requests.single.$2['answer'],'a');
+    await close();
+    api.disconnected=false;
+    await open('two');
+    expect(api.requests.length,1);
+    await close();
+    await open('one');
+    expect(api.requests.length,2);
+    expect(api.requests.last.$2,{'index':11,'answer':'a'});
+    await close();
+    await open('one');
+    expect(api.requests.length,2);
+    await close();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     final font = FontLoader('NUSans');

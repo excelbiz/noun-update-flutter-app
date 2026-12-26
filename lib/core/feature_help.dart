@@ -24,7 +24,7 @@ const featureHelp = [
     'Home',
     'See your next exam, saved courses and shortcuts in one place.',
     [
-      'Use the bottom menu to open Study, Calendar or your account.',
+      'Use the bottom menu to open Study, Tools or your account.',
       'Tap a named shortcut such as Course Materials or Premium Past Questions.',
       'Open App guide again whenever you want step-by-step help.',
     ],
@@ -358,7 +358,7 @@ const featureHelp = [
     [
       'Type a word such as timetable, fees or past questions.',
       'Read the description beneath each tool before opening it.',
-      'Tap the pin next to a tool to save it in Pinned.',
+      'Open Tools to pin your favourites.',
     ],
     aliases: ['tools', 'tools & wallet', 'study tools'],
   ),

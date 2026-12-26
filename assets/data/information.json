@@ -51,7 +51,7 @@
   },
   "privacy-policy": {
     "title": "Privacy Policy",
-    "updated_at": "2026-11-28",
+    "updated_at": "2026-12-26",
     "source_url": "https://nounupdate.com/privacy-policy",
     "sections": [
       {
@@ -73,6 +73,10 @@
       {
         "heading": "Your device and account",
         "text": "Some settings, downloaded files and study progress are kept on your device. Signing in can sync supported information to your central account. The app may ask for camera or photo access when you choose to add a picture and notification permission when you request alerts. You can manage permissions through your device."
+      },
+      {
+        "heading": "Community and your device",
+        "text": "Course, study centre and programme groups follow the details students save in their NOUN Update accounts. These details are not proof of university enrolment. A status is shared with one group for up to 24 hours. Viewers may keep copies. Moderators can review reported posts and attachments. Block a sender or report content from Community. Microphone access is used for voice messages. You can change permissions in your phone settings. Search history, downloads, drafts and chat history may remain on this device. Clearing temporary lists does not remove them. Use your own device for private work."
       },
       {
         "heading": "Study tools and AI processing",

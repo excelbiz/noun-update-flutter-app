@@ -9,7 +9,7 @@ import '../core/appearance.dart';
 enum GlassDockTab {
   home('Home', CupertinoIcons.house),
   study('Study', CupertinoIcons.book),
-  updates('Updates', Icons.newspaper_outlined),
+  tools('Tools', Icons.grid_view_rounded),
   connect('Connect', Icons.forum_outlined),
   account('Profile', CupertinoIcons.person);
 

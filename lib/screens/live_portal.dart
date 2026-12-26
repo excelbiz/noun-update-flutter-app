@@ -107,7 +107,8 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   programme:workspace.details['Programme'],faculty:workspace.details['Faculty'],
   onSignIn:()async=>await _signInForStudy()?workspace.scope:null,
   openResource:(id,label)=>_service({'id':id,'label':label,'course':code})));
- void _saved()=>_push(NativeSavedResourcesPage(api:api,userId:profile?['id']?.toString(),onOpen:(item){
+ void _saved()=>_push(NativeSavedResourcesPage(api:api,userId:profile?['id']?.toString(),onOpen:_openBookmark));
+ void _openBookmark(Map<String,dynamic> item){
   final code='${item['course_code']??''}'.replaceAll(' ','').toUpperCase();
   if(RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(code)){
    final type=item['resource_type'];
@@ -116,11 +117,16 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    if(type=='course_material'){_push(SavedMaterialPage(api:api,code:code,userId:profile?['id']?.toString()));return;}
   }
   final route='${item['route']??''}'.trim();if(route.isNotEmpty)_service({'id':route.replaceFirst(RegExp(r'^/'),''),'label':'${item['title']??'Saved resource'}'});
- }));
+ }
  Widget _row(String title,String subtitle,IconData icon,VoidCallback tap)=>ListTile(leading:Icon(icon,color:Theme.of(context).colorScheme.primary),title:Text(title),subtitle:Text(subtitle),trailing:const Icon(Icons.chevron_right),onTap:tap);
 
  List<Map<String,dynamic>> services=[];
  Map<String,dynamic>? profile,wallet;
+ bool _offline=false;
+ int _networkEvent=0;
+ Widget get _networkNotice=>Material(color:Theme.of(context).colorScheme.secondaryContainer,
+   child:Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:6),
+    child:Semantics(liveRegion:true,child:Text('Offline · open saved resources. Pending study activity will retry on reconnect.'))));
  int tab=0;bool busy=false,_fundDialogOpen=false;String search='';
  String? accountError,pendingReference;
  late Future<Map<String,dynamic>> feed=_feed();
@@ -171,8 +177,18 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    if(widget.apiClient==null){
     final coach=StudyCoachStore.of(api);
     unawaited(coach.sync());
+    final initial=_networkEvent;
+    unawaited(api.networkUnavailable().then((offline){
+      if(mounted&&initial==_networkEvent&&_offline!=offline)setState(()=>_offline=offline);
+    }));
     _coachConnection=Connectivity().onConnectivityChanged.listen((connection){
-     if(connection.any((value)=>value!=ConnectivityResult.none))unawaited(coach.sync());
+     if(!mounted)return;
+     _networkEvent++;
+     final offline=!connection.any((value)=>value!=ConnectivityResult.none);
+     final reconnect=_offline&&!offline;
+     if(offline!=_offline)setState(()=>_offline=offline);
+     if(!offline)unawaited(coach.sync());
+     if(reconnect){unawaited(_loadAccount());if(!Appearance.instance.dataSaver)unawaited(_refreshStatusUpdates());}
     },onError:(Object _){});
    }
    unawaited(_refreshStatusUpdates(rebuild:false));
@@ -665,6 +681,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    case 'settings':_push(AppearanceSettings(api:api),introduction:guideForService('settings'));return;
    case 'reminders':_openReminders();return;
    case 'saved-items':_saved();return;
+   case 'search':_openSearch();return;
    case 'statuses':_openStatusViews();return;
    case 'quote-dashboard':
     _push(NuPage(title:'Quote of the Day',child:ListView(
@@ -693,7 +710,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
 
  void _openSearch()=>_push(StudentSearch(
   api:api,scope:workspace.scope,courses:List<String>.of(workspace.courses),services:services,
-  onCourse:_courseHub,onSaved:_saved,onCourses:_courses,onStorage:()=>_push(StorageDataPage(api:api)),
+  onCourse:_courseHub,onBookmark:_openBookmark,onSaved:_saved,onCourses:_courses,onStorage:()=>_push(StorageDataPage(api:api)),
   posts:_published.posts(PostSource.values),onOpen:_service,onPost:_openStory,
   onMaterial:(id,title)=>_push(NativePdf(api:api,path:'/materials/$id/pdf',title:title)),
   onSummary:(code)=>_push(NativeSummary(api:api,code:code,signedIn:profile!=null,
@@ -1155,7 +1172,9 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    GlassRow(icon:Icons.view_carousel_outlined,title:'Status Views',
      onTap:_openStatusViews),
    GlassRow(icon:Icons.support_agent_rounded,title:'Support Centre',onTap:()=>_openSupport()),
-   GlassRow(icon:Icons.upcoming_outlined,title:'Coming Soon',onTap:()=>_dashboardAction('coming-soon')),
+   GlassRow(icon:Icons.newspaper_rounded,title:'News & posts',onTap:()=>_showUpdates(null)),
+   GlassRow(icon:Icons.campaign_outlined,title:'Announcements',onTap:()=>_showUpdates(PostSource.announcements)),
+   GlassRow(icon:Icons.school_outlined,title:'Scholarships',onTap:()=>_showUpdates(PostSource.scholarships)),
   ],
  );
  Widget _portal(BuildContext context){
@@ -1187,7 +1206,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    final dockInset=translucent?GlassDock.scrollInset(context):0.0;
    return Scaffold(key:_scaffoldKey,drawer:_glassDrawer(),appBar:appBar,extendBody:translucent,
    body:SkinBackdrop(child:SafeArea(top:false,bottom:!translucent,child:Column(children:[
-    if(busy)const LinearProgressIndicator(minHeight:2),
+    if(_offline)_networkNotice,if(busy)const LinearProgressIndicator(minHeight:2),
     Expanded(child:switch(tab){
      0=>_home(dockInset:dockInset),1=>_study(dockInset:dockInset),
      2=>_tools(dockInset:dockInset),3=>_updates(dockInset:dockInset),
@@ -1201,17 +1220,17 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
     translucent:translucent,
     selected:switch(tab){
      0=>GlassDockTab.home,1=>GlassDockTab.study,4=>GlassDockTab.account,
-     3=>GlassDockTab.updates,8=>GlassDockTab.connect,_=>null,
+     2=>GlassDockTab.tools,3||8=>GlassDockTab.connect,_=>null,
     },
     onSelected:(destination)=>_openTab(switch(destination){
      GlassDockTab.home=>0,GlassDockTab.study=>1,GlassDockTab.account=>4,
-     GlassDockTab.updates=>3,GlassDockTab.connect=>8,
+     GlassDockTab.tools=>2,GlassDockTab.connect=>8,
     }),
    ));
    });
   }
   return Scaffold(backgroundColor:SkinTokens.of(context).skin==AppSkin.elegantEditorial?const Color(0xff003c29):premium?SkinTokens.of(context).background:nuDeep,appBar:appBar,
-   body:ClipRRect(borderRadius:BorderRadius.vertical(top:Radius.circular((_bold||_tech)?0:premium?SkinTokens.of(context).radius:25)),child:SkinBackdrop(child:Column(children:[if(busy)const LinearProgressIndicator(minHeight:2),Expanded(child:SafeArea(top:false,child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),5=>_bold?_boldWallet():_profile(),_=>_profile()}))]))),
+   body:ClipRRect(borderRadius:BorderRadius.vertical(top:Radius.circular((_bold||_tech)?0:premium?SkinTokens.of(context).radius:25)),child:SkinBackdrop(child:Column(children:[if(_offline)_networkNotice,if(busy)const LinearProgressIndicator(minHeight:2),Expanded(child:SafeArea(top:false,child:switch(tab){0=>_home(),1=>_study(),2=>_tools(),3=>_updates(),5=>_bold?_boldWallet():_profile(),_=>_profile()}))]))),
    bottomNavigationBar:_tech?TechNavigation(index:_visibleTab,onChanged:_openTab,onCourses:_courses):premium?PremiumBottomNavigation(index:_visibleTab,onChanged:_openTab):NavigationBar(height:64,selectedIndex:_visibleTab,onDestinationSelected:_openTab,destinations:[NavigationDestination(icon:const Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded,color:Theme.of(context).colorScheme.primary),label:'Home'),const NavigationDestination(icon:Icon(Icons.menu_book_outlined),label:'Study'),const NavigationDestination(icon:Icon(Icons.grid_view_rounded),label:'Tools'),const NavigationDestination(icon:Icon(Icons.newspaper_outlined),label:'Updates'),const NavigationDestination(icon:Icon(Icons.person_outline_rounded),label:'Profile')]),
   );
  }

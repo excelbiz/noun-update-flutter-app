@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/appearance.dart';
+import '../core/app_config.dart';
 import '../core/feature_help.dart';
 import '../widgets/feature_guidance.dart';
 import '../widgets/native_ui.dart';
@@ -79,7 +80,7 @@ class _AppGuideState extends State<AppGuide> {
         ),
         const SizedBox(height: 10),
         for (final guide in featureHelp.where(
-          (g) => '${g.title} ${g.purpose} ${g.aliases.join(' ')}'
+          (g) => (!AppConfig.playStoreEdition || !const {'wallet','hire-project-writer','premium','tma-solver','exam-summary','mock','course-summary'}.contains(g.id)) && '${g.title} ${g.purpose} ${g.aliases.join(' ')}'
               .toLowerCase()
               .contains(_search),
         ))

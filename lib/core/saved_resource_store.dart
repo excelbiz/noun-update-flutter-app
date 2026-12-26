@@ -42,6 +42,7 @@ class SavedResourceStore {
       if(item is Map)Map<String,dynamic>.from(item),
   ];
 
+  Future<void> loadDeviceBookmarks()=>_serial(_loadLocal);
   Future<void> load({bool force=true})=>_serial(()async{
     await _loadLocal();
     if(!signedIn)return;

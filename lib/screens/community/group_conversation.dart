@@ -79,7 +79,7 @@ class _GroupConversationState extends State<GroupConversation>
 
   bool get _archive => widget.room['local_only'] == true;
   bool get _direct => _roomDetails['kind'] == 'direct';
-  bool _posting=true;
+  late bool _posting=_room!='general';
   bool get _canWrite => _posting &&
       !_archive &&
       (!_direct ||

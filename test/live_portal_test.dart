@@ -495,13 +495,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(isSelected('Study'), isTrue);
 
-    await tester.tap(tab('Updates'));
+    await tester.tap(tab('Tools'));
     await tester.pumpAndSettle();
-    expect(isSelected('Updates'), isTrue);
+    expect(isSelected('Tools'), isTrue);
+    await capture(tester,key,'companion-tools');
     await tester.tap(tab('Connect'));
     await tester.pumpAndSettle();
     expect(find.text('Support Centre'), findsOneWidget);
     expect(isSelected('Connect'), isTrue);
+    await capture(tester,key,'companion-connect');
+    await tester.tap(find.text('News & posts').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Latest'),findsWidgets);
+    expect(isSelected('Connect'),isTrue);
     await tester.tap(tab('Study'));
     await tester.pumpAndSettle();
 

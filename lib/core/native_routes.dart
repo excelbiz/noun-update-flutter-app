@@ -101,6 +101,7 @@ List<Map<String,dynamic>> studentDirectory(Iterable<Map<String,dynamic>> entries
     final title=switch(id){
       'course-summary'=>'Smart Course Summary',
       'pop-practice'=>'POP Exam Practice',
+      'tma-solver' when play=>'Saved TMA answers',
       'exam-summary' when play=>'Purchased Summaries',
       'support'=>'Support Centre',
       _=>'${row['label']??''}'.trim(),

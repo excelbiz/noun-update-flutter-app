@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../core/saved_resource_store.dart';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,9 +15,10 @@ import '../widgets/study_ui.dart';
 class StudentSearch extends StatefulWidget {
   const StudentSearch({super.key,required this.api,required this.scope,required this.courses,
     required this.services,required this.posts,required this.onOpen,required this.onPost,
-    this.onCourse,this.onSaved,this.onCourses,this.onStorage,required this.onMaterial,required this.onSummary,required this.onPaper});
+    this.onCourse,this.onBookmark,this.onSaved,this.onCourses,this.onStorage,required this.onMaterial,required this.onSummary,required this.onPaper});
   final ApiClient api;
   final ValueChanged<String>? onCourse;
+  final ValueChanged<Map<String,dynamic>>? onBookmark;
   final VoidCallback? onSaved,onCourses,onStorage;
   final String scope;
   final List<String> courses;
@@ -39,6 +41,7 @@ class _StudentSearchState extends State<StudentSearch> {
   int _revision=0;
   String _query='',_group='All';
   List<String> _recent=[];
+  List<Map<String,dynamic>> _saved=[];
   List<Map<String,dynamic>> _materials=[],_summaries=[],_papers=[];
   bool _loading=false,_limited=false;
   String get _history=>'nu-global-search-v1.${widget.scope}';
@@ -49,8 +52,17 @@ class _StudentSearchState extends State<StudentSearch> {
   void initState(){
     super.initState();
     unawaited(_loadHistory());
+    if(widget.onBookmark!=null)unawaited(_loadSaved());
   }
 
+  Future<void> _loadSaved()async{
+    final generation=widget.api.sessionGeneration;
+    final bookmarks=SavedResourceStore(api:widget.api,userId:_account?widget.scope:null);
+    await bookmarks.loadDeviceBookmarks();
+    if(mounted&&generation==widget.api.sessionGeneration)setState(()=>_saved=bookmarks.items.values.where((row)=>
+      const {'course_hub','course_material','course_summary'}.contains(row['resource_type'])&&
+      RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch('${row['course_code']}')).toList());
+  }
   Future<void> _loadHistory()async{
     try{final values=(await _prefs).getStringList(_history)??[];
       if(mounted)setState(()=>_recent=values);}
@@ -137,6 +149,10 @@ class _StudentSearchState extends State<StudentSearch> {
         GlassRow(icon:Icons.bookmark_outline,title:'Saved resources',onTap:widget.onSaved),
       if(show('Tools')&&widget.onStorage!=null&&match('storage & data offline downloads cache'))
         GlassRow(icon:Icons.storage_rounded,title:'Storage & Data',onTap:widget.onStorage),
+      if(show('Tools')&&widget.onBookmark!=null)
+        for(final row in _saved.where((r)=>match("${r['course_code']} ${r['title']}")).take(6))
+          GlassRow(icon:Icons.bookmark_rounded,title:"${row['title']??row['course_code']}",subtitle:'Saved on this device',
+            onTap:(){unawaited(_remember(_query));widget.onBookmark!(row);}),
       if(tools.isNotEmpty)const NuTitle('Tools and help'),
       for(final tool in tools)GlassRow(icon:serviceIcon('${tool['id']}'),title:serviceLabel('${tool['id']}','${tool['label']}'),
         onTap:(){unawaited(_remember(_query));widget.onOpen(tool);}),
