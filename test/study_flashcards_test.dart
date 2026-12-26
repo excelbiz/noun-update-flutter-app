@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'preview_fonts.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -46,7 +47,7 @@ http.Response _json(Map<String, dynamic> body, [int status = 200]) =>
 ApiClient _api(Future<http.Response> Function(http.Request) request) =>
     ApiClient(offline: () async => false, sessionStore: _Session(), client: MockClient(request));
 
-Widget _app(Widget screen, {bool reduced = true, double textScale = 1, bool dark = false}) => MaterialApp(
+Widget _app(Widget screen, {bool reduced = true, double textScale = 1, bool dark = false}) => MaterialApp(debugShowCheckedModeBanner: false,
   theme: dark ? ThemeData.dark(useMaterial3: true) : buildGreenGlass(),
   builder: (context, body) => MediaQuery(
     data: MediaQuery.of(context).copyWith(disableAnimations: reduced, textScaler: TextScaler.linear(textScale)),
@@ -83,6 +84,8 @@ Future<void> _capture(WidgetTester tester, GlobalKey frame, String name) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadPreviewFonts);
   testWidgets('a course pamphlet turns in both directions and reveals only the visible face', (tester) async {
     _phone(tester);
     final api = _api((request) async => _json(_review()));

@@ -45,6 +45,11 @@ void main() {
     expect(await reopened.submitPractice('/study-hub/flashcard-rate',rating,'cards_GST111_due'),{'pending':true});
     expect((await reopened.offlinePractice('cards_GST111_due'))?['session']['current_position'],1);
     expect((await reopened.offlinePractice('sprint_7'))?['queued_answer'],lesson);
+    for (var i = 100; i < 135; i++) {
+      expect(await reopened.rememberPractice('sprint_$i', {'id': i}), isTrue);
+    }
+    expect((await reopened.offlinePractice('cards_GST111_due'))?['pending_reviews'],1);
+    expect((await reopened.offlinePractice('sprint_7'))?['queued_answer'],lesson);
     expect(requests,isEmpty);
     offline=false;
     await reopened.sync();

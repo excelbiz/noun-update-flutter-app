@@ -197,7 +197,14 @@ class StudyCoachStore extends ChangeNotifier {
         if (files.length > 32) {
           final dates = await Future.wait(files.map((file) async => (file, await file.lastModified())));
           dates.sort((a, b) => b.$2.compareTo(a.$2));
-          for (final entry in dates.skip(32)) { await entry.$1.delete(); }
+          // Preserve the context needed to resume a review until its receipt arrives.
+          final pinned = _pendingPractice(await _read(dir, 'review-outbox'))
+              .map((row) => 'practice_${row['snapshot']}.json').toSet();
+          for (final entry in dates.skip(32)) {
+            if (!pinned.contains(entry.$1.uri.pathSegments.last)) {
+              await entry.$1.delete();
+            }
+          }
         }
         return true;
       });

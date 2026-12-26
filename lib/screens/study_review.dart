@@ -96,7 +96,7 @@ class _WebsiteMistakeNotebookState extends State<WebsiteMistakeNotebook> {
           for (final row in rows)
             GlassRow(icon: row['due'] == true ? Icons.schedule : Icons.quiz_outlined,
               title: '${row['topic'] ?? 'Review question'}',
-              subtitle: '${row['course_code'] ?? ''} · ${row['mastery_pct'] ?? 0}% mastery',
+              subtitle: [row['course_code'] ?? '', if (row['mastery_pct'] != null) '${row['mastery_pct']}% mastery'].join(' · '),
               onTap: () => _openRetry(row,offline)),
         ]);
       },
@@ -164,12 +164,12 @@ class _RetryWebsiteMistakeState extends State<_RetryWebsiteMistake> {
         ] else ...[
           if (result['correct'] == true)
             StudyAnswerFeedback(correct: true, title: 'Well remembered',
-              message: '${result['mastery_pct'] ?? 0}% mastery · review progress synced')
+              message: result['mastery_pct'] == null ? 'Review progress synced' : '${result['mastery_pct']}% mastery · review progress synced')
           else if (result['correct'] == false)
             StudyAnswerFeedback(correct: false, title: 'Keep practising',
               message: 'Take your time with this one. You can come back to it in the notebook.',
               explanation: '${result['explanation'] ?? ''}'.trim())
-          else NuTitle('Review saved', subtitle: '${result['mastery_pct'] ?? 0}% mastery · review progress synced'),
+          else NuTitle('Review saved', subtitle: result['mastery_pct'] == null ? 'Review progress synced' : '${result['mastery_pct']}% mastery · review progress synced'),
           if (result['correct'] != false && '${result['explanation'] ?? ''}'.trim().isNotEmpty)
             NuPanel(child: Text('${result['explanation']}')),
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to notebook')),

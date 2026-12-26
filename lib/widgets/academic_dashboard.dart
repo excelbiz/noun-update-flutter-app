@@ -1,3 +1,4 @@
+import '../core/app_config.dart';
 import '../core/green_glass.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
@@ -559,9 +560,9 @@ class DashboardTools extends StatelessWidget {
     ('mock', 'Mock E-Exam', Icons.laptop_mac_outlined),
     ('pop-practice', 'POP\nPractice', Icons.ondemand_video_outlined),
     ('course-summary', 'Smart\nSummary', Icons.text_snippet_outlined),
-    ('tma-solver', 'TMA Solver', Icons.edit_note_outlined),
+    ('tma-solver', AppConfig.playStoreEdition ? 'Saved TMA' : 'TMA Solver', Icons.edit_note_outlined),
     ('study-hub', 'Study Hub', Icons.layers_outlined),
-    ('exam-summary', 'Exam\nSummary', Icons.summarize_outlined),
+    ('exam-summary', AppConfig.playStoreEdition ? 'My exam\nsummaries' : 'Exam\nSummary', Icons.summarize_outlined),
     ('personalized-timetable', 'Timetable', Icons.calendar_month_outlined),
     (
       'academic-calendar-tab',

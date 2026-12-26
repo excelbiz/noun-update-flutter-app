@@ -1,3 +1,4 @@
+import '../core/app_config.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/glass_components.dart';
@@ -73,8 +74,8 @@ class ScholarStudy extends StatelessWidget {
         ),
         GlassRow(
           icon: Icons.edit_note_outlined,
-          title: 'TMA Solver',
-          subtitle: 'Work through a question and its explanation',
+          title: AppConfig.playStoreEdition ? 'Saved TMA' : 'TMA Solver',
+          subtitle: AppConfig.playStoreEdition ? 'Review answers saved to this account' : 'Work through a question and its explanation',
           onTap: () => onOpen('tma-solver'),
         ),
         const NuTitle('Practise for exams'),

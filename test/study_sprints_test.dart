@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'preview_fonts.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -34,7 +35,7 @@ const _courses=[
   {'course_code':'GST112','title':'Nigerian Peoples and Culture','total':18,'completed':3},
 ];
 
-Widget _app(Widget child,{bool reduceMotion=true})=>MaterialApp(theme:buildGreenGlass(),builder:(context,home)=>MediaQuery(
+Widget _app(Widget child,{bool reduceMotion=true})=> MaterialApp(debugShowCheckedModeBanner: false, theme:buildGreenGlass(),builder:(context,home)=>MediaQuery(
   data:MediaQuery.of(context).copyWith(disableAnimations:reduceMotion),child:home!,
 ),home:child);
 
@@ -52,7 +53,9 @@ void _phone(WidgetTester tester){
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-void main(){
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadPreviewFonts);
   test('read-aloud preserves passage text and bounds each device request',(){
     final long='GST111 gives this example. ${List.filled(100,'A short idea.').join(' ')}';
     final passages=studyPassages(long);
