@@ -323,7 +323,7 @@ class ApiClient {
     return await _publicRead(path, () => _readJson(path)) as Map<String, dynamic>;
   });
 
-  bool _communityOrStudy(String path) => path.startsWith('/community/') || path.startsWith('/study-hub/');
+  bool _communityOrStudy(String path) => path.startsWith('/community/') || path.startsWith('/study-hub/') || path.startsWith('/mock/attempt/');
 
   Future<Map<String, dynamic>> _bootstrap() async {
     final generation = sessionGeneration;

@@ -6,6 +6,7 @@ import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/study_sprint_ui.dart';
 import 'native_timetable.dart';
+import 'native_tools.dart';
 import 'study_flashcards.dart';
 import 'study_review.dart';
 
@@ -24,6 +25,7 @@ class DailyRevisionPlan extends StatefulWidget {
 }
 
 class _DailyRevisionPlanState extends State<DailyRevisionPlan> {
+  int minutes=15;
   late Future<Map<String, dynamic>> _plan = _load();
 
   Future<Map<String, dynamic>> _load() => StudyCoachStore.of(widget.api)
@@ -61,6 +63,17 @@ class _DailyRevisionPlanState extends State<DailyRevisionPlan> {
               subtitle:MaterialLocalizations.of(context).formatFullDate(date.toLocal()),onTap:()=>widget.onCourse(course)),
             if (widget.onExamPractice != null) OutlinedButton.icon(onPressed: widget.onExamPractice,
               icon: const Icon(Icons.timer_outlined),label: const Text('Practise for this exam')),
+          ],
+          const NuTitle('Time available'),
+          Wrap(spacing:8,children:[for(final m in [5,15,25,45])ChoiceChip(label:Text('$m min'),selected:minutes==m,onSelected:(_)=>setState(()=>minutes=m))]),
+          OutlinedButton.icon(onPressed:()=>pushNu(context,FocusTimer(minutes:minutes)),icon:const Icon(Icons.timer_outlined),label:const Text('Start focus timer')),
+          if(items.isNotEmpty)...[
+            Text('Start with ${items.first['course']} · ${minutes<15?'one quick review':'review mistakes, then recall without notes'}'),
+            ExpansionTile(title:const Text('Suggested next 7 days'),subtitle:const Text('Based on the current review queue. These are personal targets.'),
+              children:[for(var i=0;i<7;i++)ListTile(
+                title:Text('${items[i%items.length]['course']} · $minutes min'),
+                subtitle:Text(MaterialLocalizations.of(context).formatFullDate(DateTime.now().add(Duration(days:i)))),
+                onTap:()=>widget.onCourse('${items[i%items.length]['course']}'))]),
           ],
           const NuTitle('Due for review'),
           if (snapshot.hasError) AsyncError(snapshot.error!,_refresh)

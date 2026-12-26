@@ -1,0 +1,7 @@
+# NOUN Update 0.10.36 preview
+
+Use a staging clone with the 0.10.35 PHP deployment and existing companion.sql tables. No new migration. Retain previous PHP copies outside public_html. Record previous nu_mobile_configuration.features_json securely. Replace public_html/admin/mobile/index.php first, followed by public_html/api/central/index.php. Preserve the existing Power Space wrapper. Opening Power Space → Mobile App Management requires the existing admin session.
+
+General chat publishing, community posts and group statuses default to read-only. Leave publication off until reviewers can access the report queue and remove test content. Test with three consenting staging users. Enable the moderation checkbox with an audit reason, confirm a shared student sees a status and an outsider cannot fetch it or its media. Test report, block, moderator action and owner deletion. Switch posting off and verify a direct write is refused. Private and course chat remain available. Verify the POP, mock start and TMA answer switches independently using stub providers. Existing results and histories must still open.
+
+For rollback stop new posting, revert both PHP files from backup and remove only the mobile_release property from the configuration JSON if required. Older server versions do not enforce the new switches. Restrict posting upstream during rollback. Keep the 0.10.35 preview installed until pending reviews and mock answers have synced. Do not overwrite production configuration with test values.

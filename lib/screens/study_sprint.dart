@@ -298,14 +298,30 @@ class _StudySprintScreenState extends State<StudySprintScreen> {
 }
 
 class SprintAdvice extends StatefulWidget {
-  const SprintAdvice({super.key,required this.replies});
+  const SprintAdvice({super.key,required this.replies,this.passage=''});
+  final String passage;
   final Map<String,String> replies;
 
   @override
   State<SprintAdvice> createState()=>_SprintAdviceState();
 }
 
+List<String> lessonMatches(String passage,String query){
+  Set<String> words(String input)=>RegExp(r'[a-z0-9]+').allMatches(input.toLowerCase())
+    .map((m)=>m.group(0)!).where((w)=>w.length>=3&&!const {'the','and','explain','what','how','why','this','are','for','does','from','that','can','you'}.contains(w)).toSet();
+  final terms=words(query);
+  if(terms.isEmpty)return [];
+  final hits=<(int,int,String)>[];
+  for(final line in passage.split(RegExp(r'(?<=[.!?])\s+|[\r\n]+')).toSet()){
+    final count=words(line).intersection(terms).length;
+    if(count>0)hits.add((count,hits.length,line.trim()));
+  }
+  hits.sort((a,b)=>a.$1==b.$1?a.$2.compareTo(b.$2):b.$1.compareTo(a.$1));
+  return hits.take(3).map((hit)=>hit.$3).toList();
+}
+
 class _SprintAdviceState extends State<SprintAdvice> {
+  String _query='';
   String? _choice;
   bool _speaking=false;
 
@@ -316,6 +332,15 @@ class _SprintAdviceState extends State<SprintAdvice> {
       child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
         SprintHero(title:'Timi, your study coach',message:'Choose a prompt and we’ll take one small step.',mood:_speaking?CoachMood.speaking:CoachMood.encouraging),
         const SizedBox(height:12),
+        if(widget.passage.isNotEmpty)...[
+          TextField(maxLength:120,decoration:const InputDecoration(labelText:'Ask about this lesson',hintText:'Enter a term or question',prefixIcon:Icon(Icons.search)),
+            onChanged:(v)=>setState(()=>_query=v.trim())),
+          if(_query.isNotEmpty)SprintPanel(child:Builder(builder:(context){
+            final matches=lessonMatches(widget.passage,_query);
+            return SelectableText(matches.isEmpty?'No passage matches. Try a key term from the lesson.':
+              'From this lesson\n\n${matches.join('\n\n')}');
+          })),
+        ],
         for(final label in widget.replies.keys) Padding(padding:const EdgeInsets.only(bottom:6),child:
           OutlinedButton(onPressed:()=>setState((){_choice=label;_speaking=false;}),child:Text(label))),
         if(content!=null) SprintPanel(child:Semantics(liveRegion:true,child:

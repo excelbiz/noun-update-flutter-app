@@ -14,8 +14,10 @@ import '../widgets/study_ui.dart';
 class StudentSearch extends StatefulWidget {
   const StudentSearch({super.key,required this.api,required this.scope,required this.courses,
     required this.services,required this.posts,required this.onOpen,required this.onPost,
-    required this.onMaterial,required this.onSummary,required this.onPaper});
+    this.onCourse,this.onSaved,this.onCourses,this.onStorage,required this.onMaterial,required this.onSummary,required this.onPaper});
   final ApiClient api;
+  final ValueChanged<String>? onCourse;
+  final VoidCallback? onSaved,onCourses,onStorage;
   final String scope;
   final List<String> courses;
   final List<Map<String,dynamic>> services;
@@ -125,7 +127,16 @@ class _StudentSearchState extends State<StudentSearch> {
       return studentRoute(id)!=null&&match('${serviceLabel(id,'${row['label']}')} ${guideForService(id)?.purpose??''}');
     }).take(10).toList():<Map<String,dynamic>>[];
     final posts=show('Updates')?widget.posts.where((post)=>match('${post.title} ${post.excerpt}')).take(10).toList():<PublishedPost>[];
+    final compact=lower.replaceAll(RegExp(r'[^a-z0-9]'),'');
     final rows=<Widget>[
+      if(show('Tools')&&compact.isNotEmpty&&widget.onCourse!=null)
+        for(final code in widget.courses.where((c)=>c.toLowerCase().replaceAll(' ','').contains(compact)).take(6))
+          GlassRow(icon:Icons.school_outlined,title:'$code · Course hub',subtitle:'Read, revise and practise',
+            onTap:(){unawaited(_remember(_query));widget.onCourse!(code);}),
+      if(show('Tools')&&widget.onSaved!=null&&match('saved resources bookmarks downloads'))
+        GlassRow(icon:Icons.bookmark_outline,title:'Saved resources',onTap:widget.onSaved),
+      if(show('Tools')&&widget.onStorage!=null&&match('storage & data offline downloads cache'))
+        GlassRow(icon:Icons.storage_rounded,title:'Storage & Data',onTap:widget.onStorage),
       if(tools.isNotEmpty)const NuTitle('Tools and help'),
       for(final tool in tools)GlassRow(icon:serviceIcon('${tool['id']}'),title:serviceLabel('${tool['id']}','${tool['label']}'),
         onTap:(){unawaited(_remember(_query));widget.onOpen(tool);}),
@@ -158,6 +169,10 @@ class _StudentSearchState extends State<StudentSearch> {
         StudySearch(hint:'Search for a course, resource or update',controller:_input,onChanged:_changed,onSubmit:_use),
         const SizedBox(height:8),
         if(_query.length<2)...[
+          Wrap(spacing:8,children:[
+            if(widget.onSaved!=null)ActionChip(label:const Text('Saved resources'),onPressed:widget.onSaved),
+            if(widget.onStorage!=null)ActionChip(label:const Text('Storage & Data'),onPressed:widget.onStorage),
+          ]),
           if(widget.courses.isNotEmpty)...[
             const NuTitle('Your courses'),
             Wrap(spacing:7,children:[for(final code in widget.courses.take(12))ActionChip(label:Text(code),onPressed:()=>_use(code))]),
@@ -176,6 +191,8 @@ class _StudentSearchState extends State<StudentSearch> {
           if(_loading)const LinearProgressIndicator(minHeight:2),
           if(_limited)TextButton.icon(onPressed:()=>_changed(_query,immediately:true),icon:const Icon(Icons.refresh),
             label:const Text('Retry unavailable catalogues')),
+          if(!_loading&&rows.isEmpty&&widget.onCourses!=null)
+            OutlinedButton(onPressed:widget.onCourses,child:const Text('Browse My Courses')),
           if(!_loading&&rows.isEmpty)const StudyNotice(title:'No matches here',message:'Try a course code, a shorter title, or another filter.'),
           for(final row in rows)Padding(padding:const EdgeInsets.only(bottom:5),child:row),
         ],

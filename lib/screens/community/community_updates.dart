@@ -270,8 +270,10 @@ class _CommunityUpdatesState extends State<CommunityUpdates> {
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              FilledButton.icon(onPressed: _compose, icon: const Icon(Icons.create_outlined),
-                label: const Text('Write a post')),
+              if(data?['posting_enabled']==true)
+                FilledButton.icon(onPressed: _compose, icon: const Icon(Icons.create_outlined),
+                label: const Text('Write a post'))
+              else if(data!=null)const Text('Student posts are read-only while moderation is paused.'),
               if (snapshot.hasError)
                 AsyncError(snapshot.error!, _reload)
               else if (data == null)

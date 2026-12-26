@@ -1,3 +1,4 @@
+import 'storage_data.dart';
 import 'package:flutter/material.dart';
 import '../core/appearance.dart';
 import '../core/ad_policy.dart';
@@ -107,6 +108,7 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
             }catch(_){if(context.mounted)nuMessage(context,'Appearance could not be reset.');}
           },child:const Text('Restore default appearance')),
           const NuTitle('Performance and storage'),
+          ListTile(leading:const Icon(Icons.storage_rounded),title:const Text('Storage & Data'),onTap:()=>pushNu(context,StorageDataPage(api:widget.api))),
           SwitchListTile(title:const Text('Data Saver'),subtitle:const Text('Reuse saved lists, load smaller reader pages, and load news images and status media on demand.'),
             value:a.dataSaver,onChanged:saving?null:(value)=>save(dataSaver:value)),
           TextButton.icon(

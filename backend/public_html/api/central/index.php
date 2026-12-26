@@ -177,7 +177,19 @@ try {
         failure(405,'METHOD_NOT_ALLOWED','This account action is unavailable.');
     }
 
+    $release=[];
+    if (str_starts_with($route,'/community/') || in_array($route,['/mock/start','/pop-bank/generate','/tma-solver/answer'],true)) {
+        try {
+            $json=$pdo->query('SELECT features_json FROM nu_mobile_configuration WHERE id=1')->fetchColumn();
+            $release=json_decode((string)$json,true)['mobile_release']??[];
+        } catch (PDOException $error) {error_log('[mobile] release configuration unavailable');}
+        $switch=['/mock/start'=>'pause_mock','/pop-bank/generate'=>'pause_pop','/tma-solver/answer'=>'pause_solver'][$route]??null;
+        if ($switch && ($release[$switch]??false)===true) {
+            failure(503,'SERVICE_PAUSED','This service is paused for maintenance. Try again later.');
+        }
+    }
     if (str_starts_with($route,'/community/')) {
+        $posting=($release['moderated_posts']??false)===true;
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/community/service.php';
         $studentWorkspace=new NuStudentWorkspace($pdo);
@@ -190,10 +202,10 @@ try {
             response(['data'=>$community->profile($accountId,$rooms)]);
         }
         if ($method==='GET' && $route==='/community/updates') {
-            response(['data'=>$community->updates($accountId,$rooms,($_GET['posts_only']??null)!=='1')]);
+            response(['data'=>['posting_enabled'=>$posting]+$community->updates($accountId,$rooms,($_GET['posts_only']??null)!=='1')]);
         }
         if ($method==='GET' && $route==='/community/statuses') {
-            response(['data'=>$community->statuses($accountId,$rooms)]);
+            response(['data'=>['posting_enabled'=>$posting]+$community->statuses($accountId,$rooms)]);
         }
         if ($method==='POST' && $route==='/community/blocks') {
             $community->setBlock($accountId,$body['student_id']??null,$body['blocked']??null);
@@ -225,9 +237,13 @@ try {
             if ($method==='GET' && $action==='messages') {
                 $after=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
                 if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the conversation to continue.');
-                response(['data'=>$community->messages($accountId,$room,$after)]);
+                response(['data'=>['posting_enabled'=>$room!=='general'||$posting]+$community->messages($accountId,$room,$after)]);
             }
             if ($method==='POST' && ($action==='messages' || $action==='attachment')) {
+                $category=($communityUpload?$_POST:$body)['category']??'chat';
+                if (!$posting && ($room==='general'||in_array($category,['post','status'],true))) {
+                    failure(403,'POSTING_PAUSED','Posting is paused while moderation is unavailable.');
+                }
                 if ($communityUpload && ((int)($_SERVER['CONTENT_LENGTH']??0)>NuCommunity::MAX_MEDIA+65536 || !$_FILES)) {
                     failure(413,'COMMUNITY_UPLOAD_SIZE','This file exceeded the website upload limit. Try a smaller attachment.');
                 }

@@ -230,7 +230,8 @@ class _CommunityStatusViewsState extends State<CommunityStatusViews> {
           else ...[
             if (audiences.isEmpty) const NuPanel(child: Text('Add a course, study centre or programme to your profile to share statuses with that group.'))
             else ...[
-              FilledButton.icon(onPressed: () => _compose(audiences), icon: const Icon(Icons.add_circle_outline), label: const Text('Share a status')),
+              if(data?['posting_enabled']==false)const Text('Sharing is paused while moderation is unavailable.')
+              else FilledButton.icon(onPressed: () => _compose(audiences), icon: const Icon(Icons.add_circle_outline), label: const Text('Share a status')),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(key: ValueKey(choice), initialValue: choice, isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Show statuses from'),

@@ -1,3 +1,4 @@
+import 'storage_data.dart';
 import 'student_search.dart';
 import '../core/app_config.dart';
 import '../core/app_support.dart';
@@ -26,7 +27,6 @@ import '../core/study_coach_store.dart';
 import '../core/archive_catalogue.dart';
 import '../core/notification_service.dart';
 import '../core/notification_destination.dart';
-import '../core/mobile_content.dart';
 import '../core/premium_service.dart';
 import '../core/profile_photo.dart';
 import '../core/published_updates.dart';
@@ -103,14 +103,19 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  });await _refreshTimetable();}}
  void _courses()=>_push(MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label})),introduction:guideForService('my-courses')).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
  void _setup()=>_push(StudentSetup(workspace:workspace)).then((_) {if(mounted)setState((){});});
+ void _courseHub(String code)=>_push(GlassCourseOverview(api:api,code:code,userId:profile?['id']?.toString(),
+  programme:workspace.details['Programme'],faculty:workspace.details['Faculty'],
+  onSignIn:()async=>await _signInForStudy()?workspace.scope:null,
+  openResource:(id,label)=>_service({'id':id,'label':label,'course':code})));
  void _saved()=>_push(NativeSavedResourcesPage(api:api,userId:profile?['id']?.toString(),onOpen:(item){
   final code='${item['course_code']??''}'.replaceAll(' ','').toUpperCase();
   if(RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(code)){
    final type=item['resource_type'];
+   if(type=='course_hub'){_courseHub(code);return;}
    if(type=='course_summary'){_push(NativeSummary(api:api,code:code,signedIn:profile!=null,userId:profile?['id']?.toString(),onSignIn:_signInForStudy));return;}
    if(type=='course_material'){_push(SavedMaterialPage(api:api,code:code,userId:profile?['id']?.toString()));return;}
   }
-  final route='${item['route']??''}'.trim();if(route.isNotEmpty)_service({'id':route,'label':'${item['title']??'Saved resource'}'});
+  final route='${item['route']??''}'.trim();if(route.isNotEmpty)_service({'id':route.replaceFirst(RegExp(r'^/'),''),'label':'${item['title']??'Saved resource'}'});
  }));
  Widget _row(String title,String subtitle,IconData icon,VoidCallback tap)=>ListTile(leading:Icon(icon,color:Theme.of(context).colorScheme.primary),title:Text(title),subtitle:Text(subtitle),trailing:const Icon(Icons.chevron_right),onTap:tap);
 
@@ -277,13 +282,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  Future<void> _loadServices()async{
   final rows=records(jsonDecode(await (widget.serviceBundle??rootBundle).loadString('assets/data/services.json')));
-  List<Map<String,dynamic>> appDirectory(List<Map<String,dynamic>> entries)=>[
-   for(final service in entries)
-    if(!['quizly','result'].contains(service['id'])&&!isPasService(service['id']))
-     service['id']=='course-summary'?{...service,'label':'Smart Course Summary'}:service,
-  ];
+  List<Map<String,dynamic>> appDirectory(List<Map<String,dynamic>> entries) =>
+      studentDirectory(entries,play:AppConfig.playStoreEdition);
   if(mounted)setState(()=>services=appDirectory(rows));
-  try{final d=unpack(await api.getJson('/services'));if(mounted)setState(()=>services=appDirectory(records(d['items'])));}catch(_){/* Retain bundled directory. */}
+  try{final d=unpack(await api.getJson('/services'));if(mounted)setState(()=>services=appDirectory([...records(d['items']),...rows]));}catch(_){/* Retain bundled directory. */}
  }
  Future<void> _loadAccount()async{if(widget.preview)return;final generation=api.sessionGeneration;try{
   if(!await api.hasSession())return;
@@ -399,7 +401,12 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
  }
  void _service(Map<String,dynamic> s){
-  final id='${s['id']}',title=serviceLabel('${s['id']}','${s['label']}');
+  final id=canonicalService('${s['id']}');
+  if(!availableService(id,play:AppConfig.playStoreEdition)){
+    nuMessage(context,'This tool is unavailable in this edition. Try Search for related resources.');
+    return;
+  }
+  final title=serviceLabel('${s['id']}','${s['label']}');
   if(id=='support'||id=='help-support'){_openSupport();return;}
   final route=studentRoute(id),uid=profile?['id']?.toString();
   switch(route){
@@ -686,6 +693,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
 
  void _openSearch()=>_push(StudentSearch(
   api:api,scope:workspace.scope,courses:List<String>.of(workspace.courses),services:services,
+  onCourse:_courseHub,onSaved:_saved,onCourses:_courses,onStorage:()=>_push(StorageDataPage(api:api)),
   posts:_published.posts(PostSource.values),onOpen:_service,onPost:_openStory,
   onMaterial:(id,title)=>_push(NativePdf(api:api,path:'/materials/$id/pdf',title:title)),
   onSummary:(code)=>_push(NativeSummary(api:api,code:code,signedIn:profile!=null,
@@ -829,11 +837,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(_tech)return RefreshIndicator(onRefresh:_refreshHome,child:TechHomeLayout(
    services:services,api:api,courses:List<String>.from(workspace.courses),feed:feed,examSummary:_nextExamSubtitle,
    exam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,centre:workspace.details['Study centre'],userId:profile?['id']?.toString(),preview:widget.preview,
-   onOpen:_service,onCourses:_courses,onSearch:()=>setState(()=>tab=2),onPremiumPapers:_openPremiumPapers,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
+   onOpen:_service,onCourses:_courses,onSearch:_openSearch,onPremiumPapers:_openPremiumPapers,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
    onArticle:(r)=>_push(ArticlePage(api:api,item:r)),extra:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),if(workspace.details.isEmpty)NuPanel(child:TextButton(onPressed:_setup,child:const Text('Set up your student details'))),MotivationCard(api:api,preview:widget.preview)]));
   if(SkinTokens.of(context).skin.isPremium){
     return RefreshIndicator(onRefresh:_refreshHome,child:PremiumHomeLayout(
-      greeting:_greeting,meta:_meta,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>_push(ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:()=>setState(()=>tab=2),nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
+      greeting:_greeting,meta:_meta,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>_push(ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:_openSearch,nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
       birthday:BirthdayBanner(name:'${profile?['name']??'Student'}'),motivation:MotivationCard(api:api,preview:widget.preview),latestUpdates:_news(compact:true),
       onSetup:_setup,onCourses:_courses,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),onStudy:()=>setState(()=>tab=1),onPremiumPapers:_openPremiumPapers,onOpen:_service,
     ));
@@ -870,7 +878,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   ]);
   if(_tech)return _techResources(_studyServices,true);
   if(SkinTokens.of(context).skin.isPremium){
-    return PremiumStudyLayout(onSearch:()=>setState(()=>tab=2),motivation:MotivationCard(api:api,preview:widget.preview),courseCount:workspace.courses.length,services:_studyServices,onCourses:_courses,onOpen:_service,onSaved:_saved,onDownloads:()=>_push(NativeDownloads(api:api)),onFocus:()=>_push(const FocusTimer()));
+    return PremiumStudyLayout(onSearch:_openSearch,motivation:MotivationCard(api:api,preview:widget.preview),courseCount:workspace.courses.length,services:_studyServices,onCourses:_courses,onOpen:_service,onSaved:_saved,onDownloads:()=>_push(NativeDownloads(api:api)),onFocus:()=>_push(const FocusTimer()));
   }
   return ListView(key:const PageStorageKey('study'),padding:const EdgeInsets.all(20),children:[
    const NuTitle('Study smarter',subtitle:'Your courses. Your pace. Your next step.'),const ServiceHero(title:'Make room for understanding',subtitle:'Your courses, notes and revision in one place.',icon:Icons.menu_book_rounded),
@@ -878,7 +886,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    NuTitle('Your study library'),_grid(_studyServices),NuTitle('Your collection'),NuPanel(padding:0,child:Column(children:[_row('Saved resources','Bookmarks and reading lists',Icons.bookmark_border,_saved),_row('Downloads','Offline study resources',Icons.download_outlined,()=>_push(NativeDownloads(api:api)))])),NuPanel(padding:0,child:_row('Focus timer','Make time for one focused session',Icons.timer_outlined,()=>_push(const FocusTimer()))),
   ]);
  }
- Widget _techResources(List<Map<String,dynamic>> rows,bool study)=>TechResourceLayout(services:rows,study:study,onOpen:_service,onCourses:_courses,onSearch:()=>setState(()=>tab=2),search:search,onSearchChanged:(v)=>setState(()=>search=v),pinned:workspace.pins,onUpdates:()=>setState(()=>tab=3),onTogglePin:(s)=>_run(()async{final id='${s['id']}',old=Set<String>.from(workspace.pins);if(!workspace.pins.add(id))workspace.pins.remove(id);try{await workspace.save();}catch(_){workspace.pins=old;rethrow;}if(mounted)setState((){});}));
+ Widget _techResources(List<Map<String,dynamic>> rows,bool study)=>TechResourceLayout(services:rows,study:study,onOpen:_service,onCourses:_courses,onSearch:_openSearch,search:search,onSearchChanged:(v)=>setState(()=>search=v),pinned:workspace.pins,onUpdates:()=>setState(()=>tab=3),onTogglePin:(s)=>_run(()async{final id='${s['id']}',old=Set<String>.from(workspace.pins);if(!workspace.pins.add(id))workspace.pins.remove(id);try{await workspace.save();}catch(_){workspace.pins=old;rethrow;}if(mounted)setState((){});}));
  Widget _tools({double dockInset=0}){
   if(_glass)return StudyToolsCatalogue(services:services,pins:workspace.pins,onOpen:_service,bottomInset:dockInset,
     onPin:(id)=>_run(()async{

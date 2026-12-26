@@ -222,6 +222,14 @@ try{
     [$status]=request('/community/rooms/course-cit341/messages',identity:'b');
     check($status===404,'A student outside a course room cannot retrieve its messages');
     $chatBody=['request_id'=>str_repeat('4',32),'kind'=>'text','text'=>'Fixture course discussion'];
+    $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_REMOVE(features_json,'$.mobile_release') WHERE id=1");
+    [$status,$paused]=request('/community/rooms/general/messages','POST',$chatBody);
+    check($status===403 && $paused['error']['code']==='POSTING_PAUSED','General publishing defaults to off without moderation');
+    $gate=$pdo->prepare("UPDATE nu_mobile_configuration SET features_json=JSON_SET(features_json,'$.mobile_release',CAST(? AS JSON)) WHERE id=1");
+    $gate->execute([json_encode(['moderated_posts'=>true,'pause_pop'=>true])]);
+    [$status,$paused]=request('/pop-bank/generate','POST',[]);
+    check($status===503 && $paused['error']['code']==='SERVICE_PAUSED','Paused generation stops before provider access');
+    $gate->execute([json_encode(['moderated_posts'=>true])]);
     [$status,$sent]=request('/community/rooms/course-cit341/messages','POST',$chatBody);
     $chatId=$sent['data']['id']??'';
     [$status,$retry]=request('/community/rooms/course-cit341/messages','POST',$chatBody);

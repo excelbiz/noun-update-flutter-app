@@ -302,7 +302,7 @@ class _StudyCoachLessonScreenState extends State<StudyCoachLessonScreen> with Wi
     if(playing!=null)unawaited(playing.pause());
     final data=lesson.data;
     showModalBottomSheet<void>(context:context,useSafeArea:true,isScrollControlled:true,builder:(_)=>
-      SprintAdvice(replies:{
+      SprintAdvice(passage:[data['introduction'],data['explanation'],data['transcript'],_result?['explanation']].whereType<String>().join('\n'),replies:{
         'Walk me through the concept':'${data['explanation']}',
         'What should I look for?':'Find the course term used in the question. Recall its meaning before choosing an answer.',
         if(_result?['explanation'] case final String feedback when feedback.isNotEmpty) 'Review my feedback':feedback,

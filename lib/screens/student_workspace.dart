@@ -1,3 +1,6 @@
+import 'synced_study_hub.dart';
+import 'study_flashcards.dart';
+import '../core/study_coach_store.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -362,7 +365,14 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   NuTitle('$course Course Hub',subtitle:'Your resources, together.',trailing:IconButton(tooltip:saved.contains(bookmarkKey(course))?'Remove saved course':'Save course hub',onPressed:bookmarksReady?()=>toggleBookmark(course):null,icon:Icon(saved.contains(bookmarkKey(course))?Icons.bookmark_rounded:Icons.bookmark_border_rounded))),
   AssessmentPreparation(api:widget.workspace.api,course:course,signedIn:studentId!=null,scope:widget.workspace.scope,
     components:_assessments?.forCourse(course)??const [],onSignIn:widget.onSignIn),
-  for(final item in [('courses','Course Material'),('course-summary','Smart Course Summary'),('exam-summary','Exam Summary'),('past-questions','Past Questions'),('study-hub','Study Hub')])NuPanel(padding:0,child:ListTile(title:Text(item.$2),subtitle:Text('Open the library and search $course'),leading:const Icon(Icons.menu_book_outlined),trailing:const Icon(Icons.chevron_right),onTap:()=>widget.openResource(item.$1,item.$2))),
+  CourseRevision(api:widget.workspace.api,code:course,userId:studentId,open:widget.openResource),
+  ListTile(leading:const Icon(Icons.menu_book_outlined),title:const Text('Course material'),
+    onTap:()=>pushNu(context,SavedMaterialPage(api:widget.workspace.api,code:course,userId:studentId))),
+  ListTile(leading:const Icon(Icons.description_outlined),title:const Text('Smart Course Summary'),
+    onTap:()=>pushNu(context,NativeSummary(api:widget.workspace.api,code:course,userId:studentId,signedIn:studentId!=null))),
+  ListTile(leading:const Icon(Icons.library_books_outlined),title:const Text('Past Questions'),
+    onTap:()=>pushNu(context,NativePastQuestions(api:widget.workspace.api,course:course))),
+  ListTile(title:const Text('Units, notes and exam summaries'),onTap:()=>glassHub(course)),
  ])));
  @override Widget build(BuildContext context)=>NuPage(title:'My Courses',child:ListenableBuilder(listenable:widget.workspace,builder:(context,_)=>glass?glassCourses(context):ListView(padding:const EdgeInsets.all(20),children:[
   const NuTitle('Your semester starts here',subtitle:'Keep your registered courses in one place.'),
@@ -386,6 +396,7 @@ class GlassCourseOverview extends StatefulWidget {
   @override State<GlassCourseOverview> createState()=>_GlassCourseOverviewState();
 }
 class _GlassCourseOverviewState extends State<GlassCourseOverview>{
+  late final assessment=AssessmentSnapshot.fetch(widget.api,[widget.code],programme:widget.programme,faculty:widget.faculty);
   String tab='Overview';
   String get scope=>widget.userId??'guest';
   bool get supportsLegacyStudy=>RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(widget.code);
@@ -419,6 +430,13 @@ class _GlassCourseOverviewState extends State<GlassCourseOverview>{
           if(row?['units']!=null)GlassRow(icon:Icons.format_list_numbered_rounded,title:'Units',subtitle:'${row!['units']}',compact:true),
           if(widget.programme?.trim().isNotEmpty==true)GlassRow(icon:Icons.school_outlined,title:'Programme',subtitle:widget.programme,compact:true),
           if(widget.faculty?.trim().isNotEmpty==true)GlassRow(icon:Icons.account_balance_outlined,title:'Faculty',subtitle:widget.faculty,compact:true),
+          CourseRevision(api:widget.api,code:widget.code,userId:widget.userId,open:widget.openResource),
+          if(widget.assessments.isEmpty)
+            FutureBuilder<AssessmentSnapshot>(future:assessment,builder:(context,snapshot){
+              if(!snapshot.hasData)return const SizedBox.shrink();
+              return AssessmentPreparation(api:widget.api,course:widget.code,signedIn:widget.userId!=null,
+                scope:scope,components:snapshot.data!.forCourse(widget.code),onSignIn:widget.onSignIn);
+            }),
           if(widget.assessments.isNotEmpty)
             AssessmentPreparation(api:widget.api,course:widget.code,signedIn:widget.userId!=null,
               scope:scope,components:widget.assessments,onSignIn:widget.onSignIn),
@@ -498,3 +516,41 @@ class WorkspaceConflictNotice extends StatelessWidget {
  }
 }
 
+
+class CourseRevision extends StatelessWidget {
+  const CourseRevision({super.key,required this.api,required this.code,required this.userId,required this.open});
+  final ApiClient api;
+  final String code;
+  final String? userId;
+  final void Function(String,String) open;
+  Future<void> _progress(BuildContext context)async{
+    final session=api.sessionGeneration;
+    try{
+      final report=coachPayload(await api.getJson('/study-hub/progress-report'));
+      if(!context.mounted||session!=api.sessionGeneration)return;
+      final course=records(report['courses']).where((r)=>r['course_code']==code).firstOrNull;
+      final n=int.tryParse('${course?['answered']}'), correct=int.tryParse('${course?['correct']}');
+      final score=n!=null&&n>0&&correct!=null&&correct>=0&&correct<=n
+        ? '$correct of $n correct · ${(100*correct/n).round()}% practice accuracy'
+        : 'No recorded practice score for this course yet.';
+      await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(title:Text('$code practice'),
+        content:Text('$score\n\nThis is a Study Hub record, not an official NOUN result.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Close'))]));
+    }catch(e){if(context.mounted)nuMessage(context,e);}
+  }
+  @override
+  Widget build(BuildContext context)=>NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text('Revise $code',style:Theme.of(context).textTheme.titleMedium),
+    const SizedBox(height:6),
+    Wrap(spacing:8,runSpacing:4,children:[
+      ActionChip(avatar:const Icon(Icons.event_outlined),label:const Text('Timetable'),onPressed:()=>open('personalized-timetable','Personalised Timetable')),
+      ActionChip(avatar:const Icon(Icons.timer_outlined),label:const Text('Focus'),onPressed:()=>pushNu(context,const FocusTimer())),
+      ActionChip(label:const Text('Study Hub'),onPressed:()=>open('study-hub','Study Hub')),
+      if(userId!=null)...[
+        ActionChip(label:const Text('Course path'),onPressed:()=>pushNu(context,StudyCoursePath(api:api,course:code))),
+        ActionChip(label:const Text('Flashcards'),onPressed:()=>pushNu(context,WebsiteFlashcards(api:api,course:code))),
+        ActionChip(label:const Text('Practice accuracy'),onPressed:()=>_progress(context)),
+      ],
+    ]),
+  ]));
+}

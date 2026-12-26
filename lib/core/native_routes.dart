@@ -71,3 +71,42 @@ String? serviceIdFromInternalAction(String value) {
   if (!RegExp(r'^[a-z][a-z0-9-]{0,79}$').hasMatch(value)) return null;
   return studentRoute(value) == null ? null : value;
 }
+
+String canonicalService(String id) => switch(id) {
+  'exam-practice.html' => 'pop-practice',
+  'personalised-timetable' => 'personalized-timetable',
+  'course-materials' => 'courses',
+  'fee-check' => 'fees',
+  'hire-project-writer' => 'project-seminar',
+  'career-hub' => 'career',
+  'contact' || 'help-support' => 'support',
+  _ => id,
+};
+
+bool availableService(String id,{required bool play}) {
+  final key=canonicalService(id);
+  if (const {'result','study-planner'}.contains(key)) return false;
+  final route=studentRoute(key);
+  if (route==null) return false;
+  return !play || !const {StudentRoute.projectWriter,StudentRoute.wallet}.contains(route);
+}
+
+List<Map<String,dynamic>> studentDirectory(Iterable<Map<String,dynamic>> entries,{required bool play}) {
+  final output=<String,Map<String,dynamic>>{};
+  final disabled=<String>{};
+  for(final row in entries){
+    final id=canonicalService('${row['id']??''}'.trim());
+    if(row.containsKey('enabled') && row['enabled']!=true){disabled.add(id);continue;}
+    if(!availableService(id,play:play)||const {StudentRoute.tools,StudentRoute.home,StudentRoute.account}.contains(studentRoute(id)))continue;
+    final title=switch(id){
+      'course-summary'=>'Smart Course Summary',
+      'pop-practice'=>'POP Exam Practice',
+      'exam-summary' when play=>'Purchased Summaries',
+      'support'=>'Support Centre',
+      _=>'${row['label']??''}'.trim(),
+    };
+    if(title.isNotEmpty)output.putIfAbsent(id,()=>{...row,'id':id,'label':title,'mode':'native'});
+  }
+  output.removeWhere((key,_)=>disabled.contains(key));
+  return output.values.toList();
+}

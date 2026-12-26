@@ -50,7 +50,7 @@ class _StudentCommunityState extends State<StudentCommunity>
     WidgetsBinding.instance.addObserver(this);
     if (_account != null) unawaited(_load());
     _poll = Timer.periodic(const Duration(seconds: 22), (_) {
-      if (_active &&
+      if (!Appearance.instance.dataSaver && _active &&
           !_conversationOpen &&
           _directory?['accepted'] == true &&
           ModalRoute.of(context)?.isCurrent == true) {
@@ -330,7 +330,7 @@ class _StudentCommunityState extends State<StudentCommunity>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
-    if (_active && !_conversationOpen && _directory?['accepted'] == true)
+    if (!Appearance.instance.dataSaver && _active && !_conversationOpen && _directory?['accepted'] == true)
       unawaited(_load(quiet: true));
   }
 

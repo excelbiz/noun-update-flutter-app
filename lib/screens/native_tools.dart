@@ -432,6 +432,14 @@ class _NativeStudyState extends State<NativeStudy>{
  String get code=>'${widget.row['course_code']}'.replaceAll(' ','').toUpperCase();
  @override void initState(){super.initState();state=StudyStateStore(api:widget.api,courseCode:code,userId:widget.userId);load();}
  @override void dispose(){notes.dispose();super.dispose();}
+ Future<void> _draftWrites=Future.value();
+ void draftNote(String value){
+   _draftWrites=_draftWrites.then((_)async{
+     final storage=await SharedPreferences.getInstance();
+     if(value==state.notes){await storage.remove('${state.slot}-draft');}
+     else if(!await storage.setString('${state.slot}-draft',value)){throw StateError('Draft unavailable');}
+   }).catchError((Object e){if(mounted)nuMessage(context,'Could not store this draft. Save your notes before leaving.');});
+ }
  void syncFromState(){done=Set<int>.from(state.done);if(notes.text!=state.notes)notes.text=state.notes;}
  Future<void> load()async{
   if(mounted)setState(()=>loading=true);Object? materialError;
@@ -442,11 +450,13 @@ class _NativeStudyState extends State<NativeStudy>{
     try{await state.rememberUnitCount(sections.length);}catch(_){/* Cache metadata is optional. */}
   }catch(e){materialError=e;}
   await state.load();
-  if(mounted)setState((){syncFromState();stateReady=true;error=materialError;loading=false;});
+  String? draft;
+  try{draft=(await SharedPreferences.getInstance()).getString('${state.slot}-draft');}catch(_){}
+  if(mounted)setState((){syncFromState();if(draft!=null){notes.text=draft;tab='Notes';}stateReady=true;error=materialError;loading=false;});
  }
  Future<void> save()async{
   if(!stateReady||saving)return;setState(()=>saving=true);
-  try{await state.save(done,notes.text);if(!mounted)return;setState(syncFromState);if(state.hasConflict){nuMessage(context,'Your notes changed on another device. Review both versions below.');}else if(state.syncPending){nuMessage(context,'Saved on this device. It will sync when your connection returns.');}else{nuMessage(context,widget.userId==null?'Study progress saved on this device.':'Study progress synced to your account.');}}
+  try{await _draftWrites;await state.save(done,notes.text);if(!state.hasConflict)draftNote(state.notes);if(!mounted)return;setState(syncFromState);if(state.hasConflict){nuMessage(context,'Your notes changed on another device. Review both versions below.');}else if(state.syncPending){nuMessage(context,'Saved on this device. It will sync when your connection returns.');}else{nuMessage(context,widget.userId==null?'Study progress saved on this device.':'Study progress synced to your account.');}}
   catch(e){if(mounted)nuMessage(context,e);}finally{if(mounted)setState(()=>saving=false);}
  }
  Future<void> resolveConflict(bool keepLocal)async{
@@ -457,7 +467,7 @@ class _NativeStudyState extends State<NativeStudy>{
  Widget conflictPanel(){final remote=state.conflictNotes;if(remote==null)return const SizedBox.shrink();return NuPanel(color:const Color(0xfffff3cd),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[Icon(Icons.sync_problem_rounded),SizedBox(width:8),Expanded(child:Text('Your notes changed on another device',style:TextStyle(fontWeight:FontWeight.w800)))]),const SizedBox(height:8),const Text('Completed units have been merged safely. Choose which note text should be kept on your account.'),const SizedBox(height:12),const Text('OTHER DEVICE NOTES',style:TextStyle(fontSize:10,fontWeight:FontWeight.w800)),const SizedBox(height:5),SelectableText(remote,maxLines:8),const SizedBox(height:12),Wrap(spacing:8,runSpacing:8,children:[FilledButton(onPressed:saving?null:()=>resolveConflict(true),child:const Text('Keep my notes')),OutlinedButton(onPressed:saving?null:()=>resolveConflict(false),child:const Text('Use other device notes'))]) ]));}
  @override Widget build(BuildContext context){final percent=sections.isEmpty?0.0:done.where((i)=>i<sections.length).length/sections.length;return NuPage(title:'Study',actions:[ResourceBookmarkButton(api:widget.api,userId:widget.userId,resource:courseBookmark(code))],child:ListView(padding:EdgeInsets.all(16),children:[NuPanel(child:Row(children:[GlossIcon(Icons.work_rounded),SizedBox(width:14),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('YOUR COURSE',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.primary)),Text('$code · ${widget.row['title']??''}',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800)),if(state.syncPending)Padding(padding:EdgeInsets.only(top:5),child:Text(state.hasConflict?'Sync needs your choice':'Saved locally · sync pending',style:TextStyle(fontSize:10,fontWeight:FontWeight.w700,color:Theme.of(context).colorScheme.primary)))])),SizedBox(width:54,height:54,child:Stack(alignment:Alignment.center,children:[CircularProgressIndicator(value:percent,backgroundColor:nuMint,strokeWidth:6),Text('${(percent*100).round()}%',style:TextStyle(fontWeight:FontWeight.w800))]))])),
  SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[for(final t in ['Overview','Modules','Reader','Quiz','Notes'])Padding(padding:EdgeInsets.only(right:6),child:ChoiceChip(label:Text(t),selected:tab==t,onSelected:(_)=>setState(()=>tab=t)))])),SizedBox(height:14),
- if(tab=='Notes')... [NuTitle('My notes & review',subtitle:'Keep your own explanations, highlights and revision questions.'),if(state.hasConflict)conflictPanel(),TextField(controller:notes,maxLines:14,enabled:stateReady&&!saving,decoration:InputDecoration(hintText:'What did you learn today?')),FilledButton(onPressed:stateReady&&!saving?save:null,child:Text(saving?'Saving…':'Save notes'))]
+ if(tab=='Notes')... [NuTitle('My notes & review',subtitle:'Keep your own explanations, highlights and revision questions.'),if(state.hasConflict)conflictPanel(),TextField(controller:notes,onChanged:draftNote,maxLines:14,enabled:stateReady&&!saving,decoration:InputDecoration(hintText:'What did you learn today?')),FilledButton(onPressed:stateReady&&!saving?save:null,child:Text(saving?'Saving…':'Save notes'))]
  else if(tab=='Quiz')...[NuTitle('Active recall'),Text('Practise recalling a course unit, then reveal the material to check your understanding.'),FilledButton(onPressed:sections.isEmpty?null:()=>pushNu(context,StudyRecall(sections)),child:Text('Start recall practice'))]
  else if(tab=='Reader')... [NuTitle('Course material'),FilledButton.icon(onPressed:()=>pushNu(context,NativePdf(api:widget.api,path:'/materials/${widget.row['id']}/pdf',title:code)),icon:Icon(Icons.menu_book),label:Text('Open PDF reader'))]
  else ...[NuPanel(color:nuMint,child:Row(children:[Expanded(child:Text('Build your knowledge, one unit at a time.',style:TextStyle(fontWeight:FontWeight.w700,color:nuInk(context)))),ToolArtwork(icon:Icons.menu_book_rounded)])),NuTitle('Course modules'),if(loading)LinearProgressIndicator(),if(error!=null)AsyncError(error!,load),for(var i=0;i<sections.length;i++)NuPanel(padding:4,child:ListTile(leading:GlossIcon(Icons.menu_book_rounded,label:'${i+1}',size:40,color:i%3==1?nuGold:i%3==2?nuRed:nuGreen),title:Text('${sections[i]['unit_title']}',style:TextStyle(fontSize:14,fontWeight:FontWeight.w700)),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${sections[i]['module_title']}',style:TextStyle(fontSize:11)),SizedBox(height:6),LinearProgressIndicator(value:done.contains(i)?1:0,backgroundColor:nuMint)]),trailing:Icon(done.contains(i)?Icons.check_circle:Icons.chevron_right,color:nuGreen),onTap:()async{final complete=await pushNu<bool>(context,NuPage(title:'${sections[i]['unit_title']}',child:ListView(padding:EdgeInsets.all(22),children:[SelectableText('${sections[i]['source_text']}',style:TextStyle(fontSize:16,height:1.7)),SizedBox(height:24),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Mark as read'))])));if(complete==true&&mounted&&stateReady&&!saving&&!done.contains(i)){setState(()=>done.add(i));await StudyActivity.completed(widget.userId??'guest',DateTime.now());if(mounted)await save();}}))],
@@ -750,8 +760,38 @@ class _NativeCalendarState extends State<NativeCalendar>{
  }
 }
 
-class FocusTimer extends StatefulWidget{const FocusTimer({super.key});@override State<FocusTimer> createState()=>_FocusTimerState();}
-class _FocusTimerState extends State<FocusTimer>{int seconds=1500;Timer? timer;@override void dispose(){timer?.cancel();super.dispose();}void toggle(){if(timer?.isActive==true){timer?.cancel();setState((){});return;}timer=Timer.periodic(Duration(seconds:1),(t){if(seconds==0){t.cancel();}else{setState(()=>seconds--);}});setState((){});}@override Widget build(BuildContext context)=>NuPage(title:'Pomodoro focus',child:Center(child:Padding(padding:EdgeInsets.all(30),child:Column(mainAxisSize:MainAxisSize.min,children:[GlossIcon(Icons.timer_rounded,size:100),NuTitle('One focused session'),Text('${seconds~/60}:${(seconds%60).toString().padLeft(2,'0')}',style:TextStyle(fontSize:62,fontWeight:FontWeight.w800,color:Theme.of(context).colorScheme.primary)),FilledButton(onPressed:toggle,child:Text(timer?.isActive==true?'Pause':'Start')),TextButton(onPressed:(){timer?.cancel();setState(()=>seconds=1500);},child:Text('Reset 25 minutes'))]))));}
+class FocusTimer extends StatefulWidget{
+ const FocusTimer({super.key,this.minutes=25});
+ final int minutes;
+ @override State<FocusTimer> createState()=>_FocusTimerState();
+}
+class _FocusTimerState extends State<FocusTimer>{
+ late int seconds=widget.minutes*60;
+ Timer? timer;
+ @override void dispose(){timer?.cancel();super.dispose();}
+ void toggle(){
+   if(timer?.isActive==true){timer?.cancel();setState((){});return;}
+   final start=seconds;
+   final watch=Stopwatch()..start();
+   timer=Timer.periodic(const Duration(milliseconds:250),(t){
+     final left=(start-watch.elapsed.inSeconds).clamp(0,start);
+     if(left==0)t.cancel();
+     if(left!=seconds)setState(()=>seconds=left.toInt());
+   });
+   setState((){});
+ }
+ @override Widget build(BuildContext context)=>NuPage(title:'Pomodoro focus',child:ListView(
+  padding:const EdgeInsets.all(26),children:[
+   const SizedBox(height:36),
+   Center(child:GlossIcon(Icons.timer_rounded,size:88)),
+   NuTitle(seconds==0?'Session complete':'One focused session'),
+   LinearProgressIndicator(value:1-seconds/(widget.minutes*60)),
+   const SizedBox(height:18),
+   FittedBox(fit:BoxFit.scaleDown,child:Text('${seconds~/60}:${(seconds%60).toString().padLeft(2,'0')}',style:TextStyle(fontSize:62,fontWeight:FontWeight.w800,color:Theme.of(context).colorScheme.primary))),
+   FilledButton(onPressed:seconds==0?null:toggle,child:Text(timer?.isActive==true?'Pause':'Start')),
+   TextButton(onPressed:(){timer?.cancel();setState(()=>seconds=widget.minutes*60);},child:Text('Reset ${widget.minutes} minutes')),
+ ]));
+}
 
 class NativeCgpa extends StatefulWidget{const NativeCgpa({super.key});@override State<NativeCgpa> createState()=>_NativeCgpaState();}
 class _NativeCgpaState extends State<NativeCgpa>{final units=TextEditingController();List<(int,int)> rows=[];int grade=5;@override void dispose(){units.dispose();super.dispose();}@override Widget build(BuildContext context){final total=rows.fold<int>(0,(v,r)=>v+r.$1),points=rows.fold<int>(0,(v,r)=>v+r.$1*r.$2);return NuPage(title:'CGPA Calculator',child:ListView(padding:EdgeInsets.all(20),children:[GreenBanner(title:total==0?'Your CGPA':'${(points/total).toStringAsFixed(2)} / 5.00',text:'Manual estimate · $total course units',icon:Icons.calculate),NuTitle('Add a course'),TextField(controller:units,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:'Course units')),DropdownButton<int>(value:grade,items:[for(var i=5;i>=0;i--)DropdownMenuItem(value:i,child:Text('${['F','E','D','C','B','A'][i]} · $i points'))],onChanged:(v)=>setState(()=>grade=v!)),FilledButton(onPressed:(){final n=int.tryParse(units.text);if(n==null||n<1||n>30){nuMessage(context,'Enter valid course units.');return;}setState(()=>rows.add((n,grade)));units.clear();},child:Text('Add course')),for(var i=0;i<rows.length;i++)ListTile(title:Text('Course ${i+1} · ${rows[i].$1} units'),subtitle:Text('${rows[i].$2} grade points'),trailing:IconButton(icon:Icon(Icons.close),onPressed:()=>setState(()=>rows.removeAt(i)))),Text('This is a manual estimate. Your institution’s official result remains authoritative.') ]));}}

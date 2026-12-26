@@ -33,6 +33,8 @@ function textInput(string $key,int $max=500):string{$v=$_POST[$key]??'';if(!is_s
 function moneyInput(string $key):int{$v=textInput($key,16);if(!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D',$v))throw new InvalidArgumentException('Enter a valid price.');$p=explode('.',$v);return (int)$p[0]*100+(int)str_pad($p[1]??'',2,'0');}
 function dateInput(string $key,bool $dateOnly=false):?string{$v=textInput($key,25);if($v==='')return null;$format=$dateOnly?'Y-m-d':'Y-m-d\TH:i';$d=DateTimeImmutable::createFromFormat('!'.$format,$v,new DateTimeZone('UTC'));if(!$d||$d->format($format)!==$v)throw new InvalidArgumentException('Enter a valid date.');return $d->format($dateOnly?'Y-m-d':'Y-m-d H:i:s');}
 function row(PDO $db,string $sql,array $args=[]):array{$s=$db->prepare($sql);$s->execute($args);return $s->fetch(PDO::FETCH_ASSOC)?:[];}
+$releaseOptions=['moderated_posts'=>'Enable public posts and group statuses with active moderation',
+ 'pause_mock'=>'Pause new mock starts','pause_pop'=>'Pause new POP generation','pause_solver'=>'Pause new TMA answers'];
 $message='';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  try{
@@ -40,7 +42,17 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
   $reason=textInput('reason');if($reason==='')throw new InvalidArgumentException('Enter an audit reason.');
   $action=textInput('action',50);$target=null;$old=[];$new=[];
   $pdo->beginTransaction();
-  if($action==='configuration'){
+  if($action==='release_controls'){
+   if($powerSpaceId===null)throw new InvalidArgumentException('Use Power Space for release controls.');
+   $row=row($pdo,'SELECT features_json FROM nu_mobile_configuration WHERE id=1 FOR UPDATE');
+   if(!$row)throw new InvalidArgumentException('Missing mobile configuration.');
+   $features=json_decode($row['features_json'],true,512,JSON_THROW_ON_ERROR);
+   $old=$features['mobile_release']??[];
+   foreach($releaseOptions as $key=>$label)$new[$key]=isset($_POST[$key]);
+   if($new['moderated_posts']&&!is_readable($root.'/power-space/mobile-community.php'))throw new InvalidArgumentException('Install the moderation dashboard first.');
+   $features['mobile_release']=$new;
+   $pdo->prepare('UPDATE nu_mobile_configuration SET features_json=? WHERE id=1')->execute([json_encode($features,JSON_THROW_ON_ERROR)]);
+  }elseif($action==='configuration'){
    $old=row($pdo,'SELECT * FROM nu_mobile_configuration WHERE id=1 FOR UPDATE');
    $features=json_decode($old['features_json']??'{}',true)?:[];
    // Only implemented benefits may currently be enabled in this administrator UI.
@@ -144,6 +156,27 @@ function dateValue(?string $v):string{return $v?substr(str_replace(' ','T',$v),0
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile App Management | NOUN Update</title><style>
 body{font:16px system-ui;background:#f4f7f2;color:#173a2a;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,details{background:white;padding:22px;border:1px solid #d9e4dc;border-radius:14px;margin:16px 0}h1,h2{line-height:1.2}label{display:block;margin:12px 0}input,textarea,select{display:block;padding:10px;border:1px solid #a7bbb0;border-radius:6px;width:100%;box-sizing:border-box;font:inherit}input[type=checkbox]{display:inline;width:auto}button{background:#005538;color:white;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}small{color:#53685e}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.notice{padding:15px;background:#fff0c0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #ddd}</style></head><body><main>
 <h1>Mobile App Management</h1>
+<?php if($powerSpaceId!==null):
+$release=$pushFeatures['mobile_release']??[];
+$pending='Unavailable';
+try{
+ require_once $root.'/nu-mobile/bootstrap.php';
+ require_once $root.'/nu-mobile/community/service.php';
+ $count=count((new NuCommunity($nuConfig))->reports());$pending=$count===100?'100+':(string)$count;
+}catch(Throwable $e){error_log('[mobile] Community queue unavailable');}
+$lessons='Unavailable';
+try{$lessons=(string)$pdo->query('SELECT COUNT(*) FROM study_hub_coach_publication')->fetchColumn();}catch(Throwable $e){}
+?>
+<section><h2>Mobile release · 0.10.36 preview</h2>
+<p>Open community reports <strong><?=h($pending)?></strong> · Published coach modules <strong><?=h($lessons)?></strong></p>
+<p>Notification registration · Direct <?=empty($pushConfig['direct'])?'missing':'configured'?> · Play <?=empty($pushConfig['play'])?'missing':'configured'?></p>
+<p>Installed components only. Run staging checks to verify service responses.</p>
+<ul><?php foreach(['Community'=>'community/service.php','Mock'=>'mock/service.php','POP'=>'pop-practice/website-engine.php','Study Hub'=>'study-hub/mobile.php','TMA'=>'tma/solver.php'] as $label=>$file):?>
+<li><?=h($label)?> · <?=is_readable($root.'/nu-mobile/'.$file)?'present':'missing'?></li><?php endforeach;?></ul>
+<p>Tutor, Summarize &amp; Explain and Scan-to-Solve spend unavailable until usage is metered.</p>
+<form method="post"><?php hiddenFields('release_controls');foreach($releaseOptions as $key=>$label):?>
+<label><input type="checkbox" name="<?=h($key)?>" <?=!empty($release[$key])?'checked':''?>> <?=h($label)?></label><br>
+<?php endforeach;reason();?></form></section><?php endif;?>
 <nav><?php if($powerSpaceId!==null):?><a href="/power-space/">Power Space</a> · <?php if(is_readable($root.'/power-space/mobile-study-setup.php')):?><a href="/power-space/mobile-study-setup.php">Study setup</a> · <?php endif;?><?php endif;?><?php if($powerSpaceId!==null && is_readable($root.'/power-space/mobile-account-requests.php')):?><a href="/power-space/mobile-account-requests.php">Referrals and account requests</a> · <?php endif;?><a href="#posts">Announcement and Exam Posts</a> · <a href="#quotes">Quote Dashboard</a> · <a href="#papers">Premium Papers</a> · <a href="/admin/mobile/academics.php">Course and Examination Management</a></nav>
 <?php if($powerSpaceId!==null&&is_readable($root.'/power-space/mobile-community.php')):?><p><a href="/power-space/mobile-community.php">Student Community reports</a></p><?php endif;?>
 <?php if($powerSpaceId!==null&&is_readable($root.'/power-space/study-coach.php')):?><p><a href="/power-space/study-coach.php">Nigerian Study Coach</a></p><?php endif;?>

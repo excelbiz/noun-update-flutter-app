@@ -79,7 +79,8 @@ class _GroupConversationState extends State<GroupConversation>
 
   bool get _archive => widget.room['local_only'] == true;
   bool get _direct => _roomDetails['kind'] == 'direct';
-  bool get _canWrite =>
+  bool _posting=true;
+  bool get _canWrite => _posting &&
       !_archive &&
       (!_direct ||
           _roomDetails['state'] == 'accepted' ||
@@ -124,7 +125,7 @@ class _GroupConversationState extends State<GroupConversation>
     unawaited(_refresh());
     _poll = Timer.periodic(
       const Duration(seconds: 7),
-      (_) => unawaited(_refresh()),
+      (_) { if (!Appearance.instance.dataSaver) unawaited(_refresh()); },
     );
     _connection = Connectivity().onConnectivityChanged.listen((connection) {
       if (connection.any((value) => value != ConnectivityResult.none)) unawaited(_refresh(force: true));
@@ -149,6 +150,7 @@ class _GroupConversationState extends State<GroupConversation>
       final data = unpack(
         await widget.api.getJson('$_route/messages?after=$_cursor'),
       );
+      if(_current && _room=='general')setState(()=>_posting=data['posting_enabled']==true);
       if (!_current || _clearing) return;
       _retryAfter = null;
       final removed = (data['removed'] as List? ?? [])
@@ -1360,6 +1362,7 @@ class _GroupConversationState extends State<GroupConversation>
                           itemBuilder: (context, i) => _bubble(visible[i]),
                         ),
                 ),
+                if(!_posting)const SafeArea(child:Text('General chat is currently read-only.')),
                 if (!restricted && _canWrite && !_searching) _buildComposer(),
               ],
             ),

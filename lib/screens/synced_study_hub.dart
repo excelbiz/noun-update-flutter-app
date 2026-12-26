@@ -98,7 +98,7 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
   }
 
   Future<void> _openCourse(String course) async {
-    await pushNu(context, _StudyCoursePath(api:widget.api,course:course));
+    await pushNu(context, StudyCoursePath(api:widget.api,course:course));
     if(mounted)await _refresh();
   }
 
@@ -378,16 +378,16 @@ class _StudyHubPasswordState extends State<_StudyHubPassword> {
   );
 }
 
-class _StudyCoursePath extends StatefulWidget {
-  const _StudyCoursePath({required this.api, required this.course});
+class StudyCoursePath extends StatefulWidget {
+  const StudyCoursePath({required this.api, required this.course});
   final ApiClient api;
   final String course;
 
   @override
-  State<_StudyCoursePath> createState() => _StudyCoursePathState();
+  State<StudyCoursePath> createState() => StudyCoursePathState();
 }
 
-class _StudyCoursePathState extends State<_StudyCoursePath> {
+class StudyCoursePathState extends State<StudyCoursePath> {
   late Future<Map<String, dynamic>> _path = _load();
   bool _generating = false;
   bool _downloading = false;

@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:math' as math;
 import 'dart:ui' show FontFeature;
 
@@ -319,7 +322,11 @@ class _NativeMockSetupState extends State<NativeMockSetup> {
     if (attempt['status'] == 'finished') {
       await pushNu(context, MockResult(result: attempt));
     } else {
-      await pushNu(context, MockQuestions(api: widget.api, attempt: attempt));
+      final generation=widget.api.sessionGeneration;
+      String? scope;
+      try{scope=await widget.api.coachCacheScope(create:true);}catch(_){}
+      if(!mounted||generation!=widget.api.sessionGeneration)return;
+      await pushNu(context, MockQuestions(api: widget.api, attempt: attempt,draftScope:scope));
     }
     if (mounted) await _load();
   }
@@ -789,7 +796,8 @@ class _MockHistory extends StatelessWidget {
 }
 
 class MockQuestions extends StatefulWidget {
-  const MockQuestions({super.key, required this.api, required this.attempt});
+  const MockQuestions({super.key, required this.api, required this.attempt,this.draftScope});
+  final String? draftScope;
   final ApiClient api;
   final Map<String, dynamic> attempt;
   @override
@@ -814,6 +822,41 @@ class _MockQuestionsState extends State<MockQuestions> {
   Timer? _clock, _debounce;
   Future<void>? _autosave;
   bool _sending = false, _closing = false, _changed = false;
+  static const _storage=FlutterSecureStorage();
+  late final int _generation;
+  StreamSubscription<List<ConnectivityResult>>? _connection;
+  static Future<void> _disk=Future.value();
+  bool _localFailure=false;
+  String get _slot=>'nu_mock_${widget.draftScope}_${widget.attempt['id']}';
+  void _storeDraft(String? value){
+    if(widget.draftScope==null)return;
+    final key=_slot;
+    final payload=value==null?null:jsonEncode({'index':_index,'text':value,'base':_confirmed[_index]??''});
+    _disk=_disk.then((_)=>payload==null?_storage.delete(key:key):_storage.write(key:key,value:payload))
+      .catchError((Object e){if(mounted)setState(()=>_localFailure=true);});
+  }
+  late final Map<int,String> _confirmed;
+  Future<void> _restore()async{
+    try{
+      await _disk;
+      final raw=await _storage.read(key:_slot);
+      if(!mounted||_generation!=widget.api.sessionGeneration||raw==null||_changed||_blocked||_closing)return;
+      final draft=jsonDecode(raw) as Map;
+      final index=draft['index'] as int;
+      if(index!=_index||index>=_questions.length)return;
+      final value=draft['text'] as String;
+      if(value==(_answers[index]??'')){_storeDraft(null);return;}
+      if(draft['base']!=(_answers[index]??'')){
+        final use=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+          title:const Text('Two answers saved'),content:Text('Device: $value\nAccount: ${_answers[index]??''}'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Keep account')),
+            FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Use device'))]));
+        if(!mounted||_changed||_blocked||index!=_index||_generation!=widget.api.sessionGeneration)return;
+        if(use!=true){if(use==false)_storeDraft(null);return;}
+      }
+      setState((){_text.text=value;_setAnswer(value);});
+    }catch(_){if(mounted)setState(()=>_localFailure=true);}
+  }
   bool get _timed => widget.attempt['mode'] == 'timed';
   bool get _expired => _remaining.value == 0;
   bool get _blocked => _sending || _closing || _expired;
@@ -821,6 +864,14 @@ class _MockQuestionsState extends State<MockQuestions> {
   @override
   void initState() {
     super.initState();
+    _generation=widget.api.sessionGeneration;
+    _confirmed=Map.of(_answers);
+    if(widget.draftScope!=null){
+      unawaited(_restore());
+      _connection=Connectivity().onConnectivityChanged.listen((states){
+        if(states.any((s)=>s!=ConnectivityResult.none)&&_changed&&_generation==widget.api.sessionGeneration)_scheduleSave();
+      },onError:(Object _){});
+    }
     if (!_timed) return;
     final deadline = int.tryParse('${widget.attempt['deadline']}');
     final serverNow = int.tryParse('${widget.attempt['server_now']}');
@@ -840,6 +891,7 @@ class _MockQuestionsState extends State<MockQuestions> {
   void dispose() {
     _clock?.cancel();
     _debounce?.cancel();
+    _connection?.cancel();
     _remaining.dispose();
     _text.dispose();
     super.dispose();
@@ -853,6 +905,7 @@ class _MockQuestionsState extends State<MockQuestions> {
       _answers[_index] = value;
     }
     _changed = true;
+    _storeDraft(value);
     _scheduleSave();
   }
 
@@ -870,6 +923,7 @@ class _MockQuestionsState extends State<MockQuestions> {
   }
 
   Future<bool> _writeAnswer({int? next, bool finish = false}) async {
+    if(_generation!=widget.api.sessionGeneration)return false;
     final index = _index, answer = _answers[_index] ?? '';
     try {
       final result = unpack(
@@ -888,7 +942,11 @@ class _MockQuestionsState extends State<MockQuestions> {
           'Mock e-Exam did not confirm that the answer was saved. Try again.',
         );
       }
-      if ((_answers[index] ?? '') == answer) _changed = false;
+      _confirmed[index]=answer;
+      if ((_answers[index] ?? '') == answer) {
+        _changed = false;
+        _storeDraft(null);
+      }else{_storeDraft(_answers[index]??'');}
       if (next != null || _error != null) {
         setState(() {
           _error = null;
@@ -916,6 +974,7 @@ class _MockQuestionsState extends State<MockQuestions> {
     _clock?.cancel();
     _debounce?.cancel();
     setState(() => _closing = true);
+    _storeDraft(null);
     final navigator = Navigator.of(context);
     final examRoute = ModalRoute.of(context);
     if (examRoute != null && !examRoute.isCurrent) {
@@ -1132,6 +1191,7 @@ class _MockQuestionsState extends State<MockQuestions> {
                           _error!,
                           () => _send(finish: _expired)),
                   ])),
+              if(_localFailure)const Text('Device backup unavailable. Confirm your save before leaving.'),
               if (_sending) const LinearProgressIndicator(minHeight: 2),
               Padding(
                   padding: const EdgeInsets.fromLTRB(13, 5, 13, 12),
