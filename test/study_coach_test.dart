@@ -40,18 +40,19 @@ void main() {
   testWidgets('signed-in Study Hub opens a linked membership without an email prompt', (tester) async {
     final api = ApiClient(offline: () async => false, sessionStore: _CoachSession(), client: MockClient((request) async {
       if (request.url.queryParameters['mobile_action'] == 'status') {
-        return _json({'linked':true,'active':true,'email_verified':false,'expires_at':'2030-01-01'});
+        return _json({'linked':true,'active':true,'email_verified':false,'expires_at':'2030-01-01','semester':'2027_1'});
       }
-      return _json({'items':[{'course_code':'GST111','completed':1,'total':10}],
+      return _json({'items':[{'course_code':'GST111','completed':1,'total':10},{'course_code':'PHS401','completed':1,'total':10}],
         'next':{'course':'GST111','title':'Fixture concept','module':51}});
     }));
-    await tester.pumpWidget(MaterialApp(home: SyncedStudyHub(api:api,signedIn:true,courses:const [],
+    await tester.pumpWidget(MaterialApp(home: SyncedStudyHub(api:api,signedIn:true,courses:const ['GST111'],semester:'2027_1',
       onSignIn:() async=>true,onFreeTools:(){},onCourses:(){})));
     await tester.pumpAndSettle();
     expect(find.text('Continue studying'), findsOneWidget);
     expect(find.text('Study Hub membership active'), findsOneWidget);
     expect(find.text('Verify your email'), findsNothing);
     expect(find.text('Connect existing profile'), findsNothing);
+    expect(find.textContaining('PHS401'),findsNothing);
   });
 
   testWidgets('a signed-in student can prove an existing profile without re-verifying email', (tester) async {

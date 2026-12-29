@@ -69,7 +69,7 @@ void main() {
     final answers=<Map<String,dynamic>>[];
     final api=ApiClient(offline: () async => false, sessionStore:_Session(),client:MockClient((request)async{
       switch(request.url.queryParameters['mobile_action']){
-        case 'status':return _success({'linked':true,'active':true,'expires_at':'2030-01-01'});
+        case 'status':return _success({'linked':true,'active':true,'expires_at':'2030-01-01','semester':'2027_1'});
         case 'courses':return _success({
           'items':_courses,'next':{'module':21,'course':'GST111','title':'Find the main idea','type':'quiz'},
         });
@@ -87,7 +87,7 @@ void main() {
     }));
     final capture=GlobalKey();
     await tester.pumpWidget(RepaintBoundary(key:capture,child:_app(SyncedStudyHub(api:api,signedIn:true,
-      courses:const [],onSignIn:()async=>true,onFreeTools:(){},onCourses:(){}))));
+      courses:const ['GST111'],semester:'2027_1',onSignIn:()async=>true,onFreeTools:(){},onCourses:(){}))));
     await tester.pumpAndSettle();
     expect(find.text('Study with Timi'),findsOneWidget);
     expect(find.text('Continue studying'),findsOneWidget);
