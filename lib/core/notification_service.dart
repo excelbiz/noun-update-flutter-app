@@ -14,6 +14,8 @@ class NotificationService {
   static const _device = MethodChannel('nounupdate/device_notifications');
   static bool get pushAvailable => _onlineConfigured;
   static bool _onlineConfigured = false;
+  static bool _fetching = false;
+  static Future<String?> Function()? _fetchAppId;
   static Map<String, dynamic> _preferences = {};
   static String? _student;
   static final _appId = RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$', caseSensitive: false);
@@ -38,11 +40,36 @@ class NotificationService {
     }
     if (_appId.hasMatch(AppConfig.oneSignalAppId)) {
       _initialisePush(AppConfig.oneSignalAppId);
-    } else if (fetchAppId != null) {
-      unawaited(fetchAppId().then((id) {
-        if (id != null && _appId.hasMatch(id)) _initialisePush(id);
-      }).catchError((Object _) {}));
+    } else {
+      _fetchAppId = fetchAppId;
+      unawaited(retryPushConfiguration());
     }
+  }
+
+  static Future<void> retryPushConfiguration() async {
+    final fetch = _fetchAppId;
+    if (_onlineConfigured || _fetching || fetch == null || kIsWeb) return;
+    _fetching = true;
+    try {
+      final id = await fetch();
+      if (id != null && _appId.hasMatch(id)) _initialisePush(id);
+    } catch (_) {
+      // Retry when the app returns to the foreground or reconnects.
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  static Future<void> _offerInitialPermission() async {
+    if (!deviceAvailable || !pushAvailable ||
+        _preferences['notifications_enabled'] == false ||
+        OneSignal.Notifications.permission) return;
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'nu-push-permission-offered-v1';
+    if (prefs.getBool(key) == true) return;
+    await prefs.setBool(key, true);
+    final granted = await OneSignal.Notifications.requestPermission(false);
+    if (granted) await applyPreferences(_preferences);
   }
 
   static void _initialisePush(String id) {
@@ -73,7 +100,10 @@ class NotificationService {
       _pendingDestination = destination;
       inboxOpens.value++;
     });
-    unawaited(_applyPushIdentity().catchError((Object _) {}));
+    unawaited(_applyPushIdentity().then((_) async {
+      await Future<void>.delayed(const Duration(seconds: 3));
+      await _offerInitialPermission();
+    }).catchError((Object _) {}));
   }
 
   static Future<void> _applyPushIdentity() async {

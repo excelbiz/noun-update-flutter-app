@@ -265,7 +265,7 @@ class ApiClient {
     final value=Uri.tryParse(path);
     if(value==null||value.hasAuthority||value.hasScheme)return false;
     final route=value.path;
-    return route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
+    return route.startsWith('/semester-learning/')||route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
       ||route=='/app/notifications/config'||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
       ||route.startsWith('/study-hub/')||route=='/referrals'||route=='/referrals/claim'||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
@@ -315,6 +315,36 @@ class ApiClient {
       return value as Object;
     }));
     return decodeWebsiteStatuses(jsonEncode(data), source, now: DateTime.now());
+  }
+
+  /// Authenticated media requests stay on the configured NOUN Update API.
+  Future<({Uri uri, Map<String, String> headers})> semesterVideoAccess(
+    int id, String semester, {bool download = false}
+  ) async {
+    if (id < 1 || !RegExp(r'^20[0-9]{2}_[12]$').hasMatch(semester)) {
+      throw const ApiException('Invalid lecture.');
+    }
+    final path = Uri(path: '/semester-learning/video/$id', queryParameters: {
+      'semester': semester, if (download) 'download': '1',
+    }).toString();
+    final generation = sessionGeneration;
+    final headers = await _headers(path);
+    if (generation != sessionGeneration || !headers.containsKey('Authorization')) {
+      throw const ApiException('Sign in to watch this lecture.');
+    }
+    return (uri: _uri(path), headers: headers);
+  }
+
+  Future<http.StreamedResponse> downloadSemesterVideo(int id, String semester) async {
+    final access = await semesterVideoAccess(id, semester, download: true);
+    final request = http.Request('GET', access.uri)..followRedirects = false;
+    request.headers.addAll(access.headers);
+    final response = await _client.send(request).timeout(const Duration(seconds: 60));
+    if (response.statusCode != 200 || !(response.headers['content-type'] ?? '').startsWith('video/mp4')) {
+      await response.stream.drain<void>();
+      throw const ApiException('This lecture could not be downloaded. Refresh and try again.');
+    }
+    return response;
   }
 
   Future<Map<String, dynamic>> getJson(String path) => _friendly(() async {

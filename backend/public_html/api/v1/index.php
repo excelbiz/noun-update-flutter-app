@@ -98,7 +98,8 @@ try {
                 $codes[$code]=true;
             }
             if(count($codes)>60)throw new InvalidArgumentException('Check at most 60 courses at a time.');
-            $semester=NuAssessmentClassifier::semester($_GET['semester']??$nuConfig['academic_timetable_semester']??'');
+            require_once dirname(__DIR__,2).'/nu-mobile/semester-learning/service.php';
+            $semester=NuAssessmentClassifier::semester($_GET['semester']??nu_learning_current_semester($nuConfig));
             $programme=NuAssessmentClassifier::context($_GET['programme']??'');
             $faculty=NuAssessmentClassifier::context($_GET['faculty']??'');
         }catch(InvalidArgumentException $e){
@@ -128,7 +129,8 @@ try {
             }
         }
         try{
-            $semester=NuAssessmentClassifier::semester($nuConfig['academic_timetable_semester']??'');
+            require_once dirname(__DIR__,2).'/nu-mobile/semester-learning/service.php';
+            $semester=NuAssessmentClassifier::semester(nu_learning_current_semester($nuConfig));
             $faculty=NuAssessmentClassifier::context($_GET['faculty']??'');
             $programme=NuAssessmentClassifier::context($_GET['programme']??'');
         }catch(InvalidArgumentException $e){

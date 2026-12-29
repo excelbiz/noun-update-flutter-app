@@ -1,0 +1,423 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
+import '../core/api_client.dart';
+import '../core/app_config.dart';
+import '../core/semester_video_store.dart';
+import '../core/study_coach_store.dart';
+import '../widgets/native_ui.dart';
+
+class SemesterLearningScreen extends StatefulWidget {
+  const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy});
+  final ApiClient api;
+  final Future<bool> Function()? onSignIn;
+  final Widget? legacy;
+  @override
+  State<SemesterLearningScreen> createState() => _SemesterLearningScreenState();
+}
+class _SemesterLearningScreenState extends State<SemesterLearningScreen>
+    with WidgetsBindingObserver {
+  final store = const SemesterVideoStore();
+  Map<String, dynamic>? status;
+  List<Map<String, dynamic>> lessons = [], downloads = [];
+  String? error, downloading;
+  bool busy = false;
+  double? fraction;
+  Map<String, dynamic> data(Map<String, dynamic> r) => Map<String, dynamic>.from(r['data'] as Map);
+  List<Map<String, dynamic>> rows(Object? v) => v is List
+      ? v.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    refresh();
+  }
+  @override
+  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !busy && downloading == null) refresh();
+  }
+  Future<void> refresh() async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final current = data(await widget.api.getJson('/semester-learning/status'));
+      await store.rememberAccount(current['account_id'].toString());
+      final library = data(await widget.api.getJson('/semester-learning/lessons'));
+      final saved = await store.list();
+      if (!mounted) return;
+      if (current['semester'] != library['semester']) {
+        setState(() { status = null; error = 'The semester changed. Refresh to continue.'; });
+        return;
+      }
+      setState(() { status = current; lessons = rows(library['items']); downloads = saved; });
+    } catch (e) {
+      final saved = await store.list();
+      if (mounted) setState(() {
+        status = null; lessons = []; downloads = saved; error = studentMessage(e);
+      });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+  Future<void> selectCourses() async {
+    final current = status;
+    if (current == null) return;
+    final saved = await pushNu<bool>(context, _CourseSelection(api: widget.api,
+      semester: current['semester'].toString(), initial: List<String>.from(current['courses'] as List),
+      onRequest: (code) => requestResource(code)));
+    if (saved == true && mounted) await refresh();
+  }
+  Future<void> activate() async {
+    final current = status;
+    if (current == null || busy || AppConfig.playStoreEdition) return;
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Activate Study Hub'),
+      content: Text('Pay ₦7,000 from your Central Wallet for ' + current['semester'].toString() +
+          '? Access lasts while this semester is active.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm ₦7,000')),
+      ],
+    ));
+    if (confirm != true || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await widget.api.postJson('/semester-learning/activate', {
+        'semester': current['semester'], 'price_kobo': current['price_kobo'],
+      }, idempotencyKey: coachRequestId());
+    } catch (e) {
+      if (mounted) nuMessage(context, studentMessage(e));
+    } finally {
+      if (mounted) { setState(() => busy = false); await refresh(); }
+    }
+  }
+  Future<void> requestResource([String initial = '']) async {
+    final current = status;
+    if (current == null) return;
+    final input = TextEditingController(text: initial);
+    final code = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Request a lecture'),
+      content: TextField(controller: input, textCapitalization: TextCapitalization.characters,
+        decoration: const InputDecoration(labelText: 'Course code', hintText: 'PHS401')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, input.text.trim().toUpperCase()),
+          child: const Text('Continue')),
+      ],
+    ));
+    input.dispose();
+    if (code == null || !mounted) return;
+    if (!RegExp(r'^[A-Z]{2,8}[0-9]{3,4}$').hasMatch(code)) {
+      nuMessage(context, 'Enter a valid course code.'); return;
+    }
+    try {
+      await widget.api.postJson('/semester-learning/request', {'semester': current['semester'], 'course': code});
+      if (!mounted) return;
+      final uri = Uri.https('wa.me', '/' + AppConfig.supportWhatsAppNumber, {
+        'text': 'Hello NOUN Update Support, I request a Study Hub lecture for ' + code +
+            ' in ' + current['semester'].toString() + '. Please let me know when it is available.',
+      });
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) nuMessage(context, 'Request recorded. WhatsApp could not be opened.');
+    } catch (e) {
+      if (mounted) nuMessage(context, studentMessage(e));
+    }
+  }
+  Future<void> saveVideo(Map<String, dynamic> lesson) async {
+    final current = status;
+    if (current == null || downloading != null) return;
+    final expires = DateTime.tryParse(current['offline_until'].toString());
+    if (expires == null) return;
+    setState(() { downloading = lesson['id'].toString(); fraction = null; });
+    try {
+      await store.save(widget.api, current['account_id'].toString(), current['semester'].toString(),
+        lesson, expires, (count, total) {
+          if (mounted && total != null && total > 0) setState(() => fraction = count / total);
+        });
+      final saved = await store.list();
+      if (mounted) setState(() => downloads = saved);
+    } catch (e) {
+      if (mounted) nuMessage(context, studentMessage(e, fallback: 'Download failed. Check connection and storage.'));
+    } finally {
+      if (mounted) setState(() { downloading = null; fraction = null; });
+    }
+  }
+  Future<void> play(Map<String, dynamic> lesson, {bool offline = false}) async {
+    await pushNu(context, _LecturePlayer(api: widget.api, lesson: lesson,
+      semester: offline ? lesson['semester'].toString() : status?['semester'].toString() ?? '', offline: offline));
+  }
+  Future<void> remove(Map<String, dynamic> item) async {
+    await store.remove(item);
+    final saved = await store.list();
+    if (mounted) setState(() => downloads = saved);
+  }
+  @override
+  Widget build(BuildContext context) {
+    final current = status;
+    final active = current?['active'] == true;
+    final chosen = current?['courses'] is List ? List<String>.from(current!['courses'] as List) : <String>[];
+    return NuPage(title: 'Semester Study Hub', actions: [
+      IconButton(onPressed: busy ? null : refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
+    ], child: ListView(padding: const EdgeInsets.all(16), children: [
+      Text('Learn your semester courses', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      if (busy) const LinearProgressIndicator(),
+      if (error != null) ...[
+        Text(error!),
+        if (widget.onSignIn != null) TextButton(onPressed: () async {
+          if (await widget.onSignIn!() && mounted) await refresh();
+        }, child: const Text('Sign in')),
+      ],
+      if (current != null) ...[
+        Text('Active semester · ' + current['semester'].toString()),
+        const SizedBox(height: 12),
+        FilledButton.tonalIcon(onPressed: selectCourses, icon: const Icon(Icons.school_outlined),
+          label: Text('Select my courses (' + chosen.length.toString() + ')')),
+        if (!active) ...[
+          const SizedBox(height: 12),
+          const Text('Activate Study Hub for ₦7,000 per semester. New lecture videos are added gradually.'),
+          if (!AppConfig.playStoreEdition)
+            FilledButton(onPressed: busy ? null : activate, child: const Text('Activate Study Hub · ₦7,000'))
+          else const Text('Sign in with an account that already has semester access.'),
+        ] else ...[
+          const SizedBox(height: 14),
+          Text('Lecture videos', style: Theme.of(context).textTheme.titleLarge),
+          if (chosen.isEmpty) const Text('Select your registered courses to see available lectures.'),
+          for (final code in chosen) ...[
+            Padding(padding: const EdgeInsets.only(top: 14, bottom: 4),
+              child: Text(code, style: Theme.of(context).textTheme.titleMedium)),
+            if (!lessons.any((row) => row['course_code'] == code))
+              const Text('No lectures published yet. Request this course below.'),
+            for (final row in lessons.where((l) => l['course_code'] == code))
+              ListTile(leading: const Icon(Icons.play_circle_outline),
+                title: Text(row['title'].toString()),
+                subtitle: Text('Module ' + row['module_number'].toString() + ' · Unit ' + row['unit_number'].toString() +
+                  (row['best_correct'].toString() == '1' ? ' · Knowledge check passed' : '')),
+                onTap: () => play(row),
+                trailing: row['offline_allowed'].toString() == '1'
+                  ? IconButton(tooltip: 'Save offline', onPressed: downloading == null ? () => saveVideo(row) : null,
+                    icon: const Icon(Icons.download_outlined)) : null),
+          ],
+        ],
+        TextButton.icon(onPressed: requestResource, icon: const Icon(Icons.support_agent),
+          label: const Text('Request a missing resource on WhatsApp')),
+      ],
+      if (downloading != null) ...[
+        Text('Saving lecture ' + downloading!), LinearProgressIndicator(value: fraction),
+      ],
+      if (widget.legacy != null) TextButton.icon(
+        onPressed: () => pushNu(context, widget.legacy!),
+        icon: const Icon(Icons.history), label: const Text('Previous Study Hub activities')),
+      const Divider(height: 32),
+      Text('Saved lectures', style: Theme.of(context).textTheme.titleLarge),
+      if (downloads.isEmpty) const Text('No offline lectures saved on this account.'),
+      for (final item in downloads)
+        ListTile(leading: const Icon(Icons.offline_pin_outlined), title: Text(item['title'].toString()),
+          subtitle: Text(item['course_code'].toString() + ' · ' + item['semester'].toString()),
+          onTap: () => play(item, offline: true),
+          trailing: IconButton(tooltip: 'Remove download', icon: const Icon(Icons.delete_outline),
+            onPressed: () => remove(item))),
+    ]));
+  }
+}
+class _CourseSelection extends StatefulWidget {
+  const _CourseSelection({required this.api, required this.semester, required this.initial, required this.onRequest});
+  final Future<void> Function(String) onRequest;
+  final ApiClient api;
+  final String semester;
+  final List<String> initial;
+  @override
+  State<_CourseSelection> createState() => _CourseSelectionState();
+}
+class _CourseSelectionState extends State<_CourseSelection> {
+  late final selected = widget.initial.toSet();
+  final query = TextEditingController();
+  List<Map<String, dynamic>> items = [];
+  String? error;
+  bool busy = false;
+  int request = 0;
+  @override
+  void initState() { super.initState(); search(); }
+  @override
+  void dispose() { query.dispose(); super.dispose(); }
+  Future<void> search() async {
+    final generation = ++request;
+    setState(() { busy = true; error = null; });
+    try {
+      final response = await widget.api.getJson('/semester-learning/catalogue?q=' + Uri.encodeQueryComponent(query.text.trim()));
+      final data = response['data'] as Map;
+      final found = (data['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      if (mounted && request == generation) setState(() => items = found);
+    } catch (e) {
+      if (mounted && request == generation) setState(() => error = studentMessage(e));
+    } finally {
+      if (mounted && request == generation) setState(() => busy = false);
+    }
+  }
+  Future<void> save() async {
+    setState(() { busy = true; error = null; });
+    try {
+      await widget.api.postJson('/semester-learning/enrol', {
+        'semester': widget.semester, 'courses': selected.toList(),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) setState(() => error = studentMessage(e));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => NuPage(title: 'My semester courses', child: Column(children: [
+    Padding(padding: const EdgeInsets.all(12), child: TextField(controller: query,
+      onSubmitted: (_) => search(), decoration: InputDecoration(labelText: 'Search course code or title',
+        suffixIcon: IconButton(onPressed: search, icon: const Icon(Icons.search))))),
+    if (busy) const LinearProgressIndicator(),
+    if (error != null) Padding(padding: const EdgeInsets.all(8), child: Text(error!)),
+    Expanded(child: ListView(children: [
+      if (selected.isNotEmpty) Padding(padding: const EdgeInsets.all(12),
+        child: Wrap(spacing: 6, children: [
+          for (final code in selected) InputChip(label: Text(code), onDeleted: busy ? null : () => setState(() => selected.remove(code))),
+        ])),
+      for (final item in items) CheckboxListTile(title: Text(item['course_code'].toString()),
+        subtitle: Text(item['title'].toString()), value: selected.contains(item['course_code']),
+        onChanged: busy ? null : (checked) => setState(() {
+          final code = item['course_code'].toString();
+          if (checked == true && selected.length < 60) { selected.add(code); } else if (checked != true) { selected.remove(code); }
+        })),
+      if (!busy && items.isEmpty) ListTile(title: const Text('No matching courses.'),
+        subtitle: const Text('Request this course on WhatsApp.'),
+        onTap: () async {
+          final code = query.text.trim().toUpperCase();
+          if (RegExp(r'^[A-Z]{2,8}[0-9]{3,4}$').hasMatch(code)) {
+            await widget.onRequest(code);
+          } else {
+            nuMessage(context, 'Enter the course code to request it.');
+          }
+        }),
+    ])),
+    SafeArea(child: Padding(padding: const EdgeInsets.all(12), child: FilledButton(
+      onPressed: busy ? null : save, child: Text('Save ' + selected.length.toString() + ' courses · ' + widget.semester)))),
+  ]));
+}
+class _LecturePlayer extends StatefulWidget {
+  const _LecturePlayer({required this.api, required this.lesson, required this.semester, required this.offline});
+  final ApiClient api;
+  final Map<String, dynamic> lesson;
+  final String semester;
+  final bool offline;
+  @override
+  State<_LecturePlayer> createState() => _LecturePlayerState();
+}
+class _LecturePlayerState extends State<_LecturePlayer> {
+  VideoPlayerController? controller;
+  String? error;
+  @override
+  void initState() { super.initState(); open(); }
+  Future<void> open() async {
+    try {
+      final VideoPlayerController next;
+      if (widget.offline) {
+        final expiry = DateTime.tryParse(widget.lesson['expires'].toString());
+        if (expiry == null || !DateTime.now().toUtc().isBefore(expiry)) {
+          throw const ApiException('Offline access has expired. Connect to refresh.');
+        }
+        next = VideoPlayerController.file(File(widget.lesson['path'].toString()));
+      } else {
+        final access = await widget.api.semesterVideoAccess(int.parse(widget.lesson['id'].toString()), widget.semester);
+        next = VideoPlayerController.networkUrl(access.uri, httpHeaders: access.headers);
+      }
+      if (!mounted) { await next.dispose(); return; }
+      controller = next;
+      await next.initialize();
+      if (!mounted) return;
+      setState(() {});
+      await next.play();
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) setState(() => error = studentMessage(e, fallback: 'Could not play this lecture.'));
+    }
+  }
+  @override
+  void dispose() { controller?.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final player = controller;
+    return NuPage(title: widget.lesson['course_code'].toString() + ' lecture', child: ListView(
+      padding: const EdgeInsets.all(16), children: [
+        if (error != null) Text(error!)
+        else if (player == null || !player.value.isInitialized) const LinearProgressIndicator()
+        else ...[
+          AspectRatio(aspectRatio: player.value.aspectRatio, child: VideoPlayer(player)),
+          VideoProgressIndicator(player, allowScrubbing: true),
+          IconButton(icon: Icon(player.value.isPlaying ? Icons.pause : Icons.play_arrow),
+            onPressed: () async {
+              if (player.value.isPlaying) { await player.pause(); } else { await player.play(); }
+              if (mounted) setState(() {});
+            }),
+        ],
+        Text(widget.lesson['title'].toString(), style: Theme.of(context).textTheme.titleLarge),
+        Text('Module ' + widget.lesson['module_number'].toString() + ' · Unit ' + widget.lesson['unit_number'].toString()),
+        if (!widget.offline) _LessonCheck(api: widget.api, id: widget.lesson['id'].toString(), semester: widget.semester),
+      ]));
+  }
+}
+
+class _LessonCheck extends StatefulWidget {
+  const _LessonCheck({required this.api, required this.id, required this.semester});
+  final ApiClient api;
+  final String id, semester;
+  @override
+  State<_LessonCheck> createState() => _LessonCheckState();
+}
+class _LessonCheckState extends State<_LessonCheck> {
+  Map<String, dynamic>? check, result;
+  int? selected;
+  bool busy = false;
+  String? error;
+  Future<void> load() async {
+    setState(() { busy = true; error = null; });
+    try {
+      final response = await widget.api.getJson('/semester-learning/check/' + widget.id + '?semester=' + widget.semester);
+      if (mounted) setState(() => check = Map<String, dynamic>.from(response['data'] as Map));
+    } catch (e) {
+      if (mounted) setState(() => error = studentMessage(e));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+  Future<void> submit() async {
+    if (selected == null) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final response = await widget.api.postJson('/semester-learning/check/' + widget.id,
+        {'semester': widget.semester, 'answer': selected});
+      if (mounted) setState(() => result = Map<String, dynamic>.from(response['data'] as Map));
+    } catch (e) {
+      if (mounted) setState(() => error = studentMessage(e));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final options = check?['options'];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Divider(),
+      if (busy) const LinearProgressIndicator(),
+      if (error != null) Text(error!),
+      if (check == null) TextButton(onPressed: busy ? null : load, child: const Text('Load knowledge check')),
+      if (check?['available'] == false) const Text('A knowledge check has not been published yet.'),
+      if (options is List) ...[
+        Text(check!['question'].toString(), style: Theme.of(context).textTheme.titleMedium),
+        for (var i = 0; i < options.length; i++)
+          RadioListTile<int>(value: i, groupValue: selected,
+            onChanged: busy || result != null ? null : (value) => setState(() => selected = value),
+            title: Text(options[i].toString())),
+        if (result == null) FilledButton(onPressed: busy || selected == null ? null : submit, child: const Text('Check answer'))
+        else ...[
+          Text(result!['correct'] == true ? 'Correct' : 'Try again'),
+          Text(result!['explanation'].toString()),
+          TextButton(onPressed: () => setState(() { result = null; selected = null; }), child: const Text('Practice again')),
+        ],
+      ],
+    ]);
+  }
+}

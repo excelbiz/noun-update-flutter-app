@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
-import '../core/app_config.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
@@ -44,7 +43,6 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
   late final _coach = StudyCoachStore.of(widget.api);
   late Future<Map<String, dynamic>> _account = _fetch();
   bool _busy = false;
-  String? _purchaseKey;
 
   Future<Map<String, dynamic>> _fetch() async {
     if (!_signedIn) return {};
@@ -142,24 +140,6 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
     });
   }
 
-  Future<void> _subscribe(int amount) async {
-    if (AppConfig.playStoreEdition || _busy) return;
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Activate Study Hub'),
-        content: Text('Use ${naira(amount)} from your Central Wallet for 30 days of access. Renewal is manual.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text('Confirm ${naira(amount)}')),
-        ],
-      ),
-    );
-    if (confirm != true || !mounted) return;
-    _purchaseKey ??= coachRequestId();
-    await _send('/study-hub/subscribe', {'expected_price_kobo': amount}, key: _purchaseKey);
-  }
-
   Future<void> _send(String path, Map<String, dynamic> data, {String? key}) async {
     if (_busy || !mounted) return;
     setState(() => _busy = true);
@@ -167,7 +147,6 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
     try {
       await widget.api.postJson(path, data, idempotencyKey: key);
       if (!mounted || session != widget.api.sessionGeneration) return;
-      if (key != null) _purchaseKey = null;
       await _refresh();
     } catch (error) {
       if (mounted) nuMessage(context, error);
@@ -267,15 +246,13 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
                 SprintPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   const Text('Study your courses, practise knowledge checks, and track progress with your Study Hub membership.'),
                   const SizedBox(height:8),
-                  if (!AppConfig.playStoreEdition && status['wallet_ready'] == true && amount is int)
-                    FilledButton.icon(onPressed: _busy ? null : () => _subscribe(amount),
-                      icon: const Icon(Icons.account_balance_wallet_outlined), label: Text('${naira(amount)} for 30 days')),
+                  const Text('This page opens previous Study Hub activities. New activations are available in Semester Study Hub.'),
                   TextButton(onPressed: _busy ? null : _refresh, child: const Text('Check my membership')),
                 ]))
               else if (ready && active) ...[
                 if (expires != null)
                   GlassRow(icon: Icons.verified_outlined, title: 'Study Hub membership active',
-                    subtitle: 'Access until ${MaterialLocalizations.of(context).formatMediumDate(expires.toLocal())}'),
+                    subtitle: status['semester'] != null ? 'Semester ${status['semester']}' : 'Access until ${MaterialLocalizations.of(context).formatMediumDate(expires.toLocal())}'),
                 if (status['course_sync_failed']==true)
                   StudyNotice(title:'Learning paths could not sync',message:'Your membership is active. Refresh to reload your courses.',
                     action:'Refresh',onTap:_refresh),

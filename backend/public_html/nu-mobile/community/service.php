@@ -386,11 +386,10 @@ final class NuCommunity
         if ($message['category']==='chat') {
             $quote=$this->quote($message);
             $message['quote']=$quote+['proof'=>$this->signQuote($room,$account,$quote)];
-        } else {
-            $reactions=$message['reactions']??[];
-            $message['my_reaction']=$reactions[$account]??null;
-            $message['reaction_counts']=(object)array_count_values($reactions);
         }
+        $reactions=$message['reactions']??[];
+        $message['my_reaction']=$reactions[$account]??null;
+        $message['reaction_counts']=(object)array_count_values($reactions);
         unset($message['reactions']);
         return $message;
     }
@@ -407,8 +406,16 @@ final class NuCommunity
         $page=array_slice($since,0,80);
         $cursor=$page ? $page[count($page)-1]['sequence'] : $after;
         $visible=array_values(array_filter($page,static fn($row)=>!isset($member['blocked'][$row['sender_id']])));
+        // Refresh reactions on recent messages even when their sequence has not changed.
+        $updates=[];
+        foreach (array_slice($messages,-80) as $msg) {
+            if (!empty($msg['removed']) || isset($member['blocked'][$msg['sender_id']])) continue;
+            $wire=$this->wire($msg,$account,$room);
+            $updates[]=['id'=>$wire['id'],'my_reaction'=>$wire['my_reaction']??null,
+                'reaction_counts'=>$wire['reaction_counts']??(object)[]];
+        }
         return ['items'=>array_map(fn($msg)=>$this->wire($msg,$account,$room),$visible),'cursor'=>$cursor,
-            'direct'=>$direct,'has_more'=>count($since)>count($page),
+            'reaction_updates'=>$updates,'direct'=>$direct,'has_more'=>count($since)>count($page),
             'removed'=>array_values(array_column(array_filter($messages,static fn($row)=>!empty($row['removed'])),'id'))];
     }
 
@@ -528,7 +535,7 @@ final class NuCommunity
             $dir=$this->roomPath($room);
             $target=$this->find($dir,$id);
             if (($target['category']??'')==='status') $this->requireVisibleStatus($account,$room,$target,$member);
-            if (!in_array($target['category']??'chat',['post','status'],true) || !empty($target['removed']) || isset($member['blocked'][$target['sender_id']])) {
+            if (!in_array($target['category']??'chat',['chat','post','status'],true) || !empty($target['removed']) || isset($member['blocked'][$target['sender_id']])) {
                 throw new NuFailure(404,'COMMUNITY_MESSAGE','This post is unavailable.');
             }
             $rows=$this->read($dir.'/messages.json');

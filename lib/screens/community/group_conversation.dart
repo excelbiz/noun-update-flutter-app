@@ -176,6 +176,13 @@ class _GroupConversationState extends State<GroupConversation>
                 }
               : item,
       };
+      for (final update in records(data['reaction_updates'])) {
+        final id = update['id'];
+        if (byId.containsKey(id)) {
+          byId[id as String] = {...byId[id]!, 'my_reaction': update['my_reaction'],
+            'reaction_counts': update['reaction_counts']};
+        }
+      }
       for (final row in incoming) {
         if (row['mine'] == true) byId.remove('local-${row['client_id']}');
         byId[row['id'] as String] = row;
@@ -654,6 +661,15 @@ class _GroupConversationState extends State<GroupConversation>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (!_archive && row['pending'] != true)
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final entry in const {'like':'👍','love':'❤️','support':'🤝','celebrate':'🎉','laugh':'😂','wow':'😮'}.entries)
+                      IconButton(tooltip: entry.key, icon: Text(entry.value, style: const TextStyle(fontSize: 23)),
+                        onPressed: () => Navigator.pop(context, 'react:' + (row['my_reaction'] == entry.key ? 'remove' : entry.key))),
+                  ],
+                ),
               if (_canWrite)
                 ListTile(
                   leading: const Icon(Icons.reply_outlined),
@@ -685,6 +701,17 @@ class _GroupConversationState extends State<GroupConversation>
     );
     if (!_current || action == null) return;
     try {
+      if (action.startsWith('react:')) {
+        final reaction = action.substring(6);
+        final updated = unpack(await widget.api.postJson('$_route/react/${row['id']}', {
+          'reaction': reaction == 'remove' ? null : reaction,
+        }));
+        if (_current) setState(() {
+          _messages = _messages.map((m) => m['id'] == row['id']
+            ? {...m, 'my_reaction': updated['my_reaction'], 'reaction_counts': updated['reaction_counts']} : m).toList();
+        });
+        return;
+      }
       switch (action) {
         case 'reply':
           _startReply(row);
@@ -971,6 +998,11 @@ class _GroupConversationState extends State<GroupConversation>
                       ),
                     ),
 
+                  if (row['reaction_counts'] is Map && (row['reaction_counts'] as Map).isNotEmpty)
+                    Wrap(spacing: 6, children: [
+                      for (final entry in (row['reaction_counts'] as Map).entries)
+                        Text('${entry.key} ${entry.value}', style: Theme.of(context).textTheme.labelSmall),
+                    ]),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

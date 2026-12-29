@@ -57,6 +57,7 @@ import '../core/green_glass.dart';
 import 'native_account.dart';
 import 'mobile_account_requests.dart';
 import 'synced_study_hub.dart';
+import 'semester_learning.dart';
 import 'native_notifications.dart';
 import 'native_saved_resources.dart';
 import 'appearance_settings.dart';
@@ -188,7 +189,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      final reconnect=_offline&&!offline;
      if(offline!=_offline)setState(()=>_offline=offline);
      if(!offline)unawaited(coach.sync());
-     if(reconnect){unawaited(_loadAccount());if(!Appearance.instance.dataSaver)unawaited(_refreshStatusUpdates());}
+     if(reconnect){unawaited(NotificationService.retryPushConfiguration());unawaited(_loadAccount());if(!Appearance.instance.dataSaver)unawaited(_refreshStatusUpdates());}
     },onError:(Object _){});
    }
    unawaited(_refreshStatusUpdates(rebuild:false));
@@ -260,6 +261,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  @override void didChangeAppLifecycleState(AppLifecycleState state){
   if(widget.preview)return;
   if(state==AppLifecycleState.resumed){
+   unawaited(NotificationService.retryPushConfiguration());
    if(widget.apiClient==null)unawaited(StudyCoachStore.of(api).sync());
    _startNotificationPoll();
    _refreshNotifications();
@@ -441,12 +443,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final upcoming=route==StudentRoute.studyHub?dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull:null;
   final page=switch(route){
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
-   StudentRoute.studyHub=>SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
+   StudentRoute.studyHub=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,
+    legacy:SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
     courses:List<String>.of(workspace.courses),onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools()),
     nextExam:upcoming,onExamPractice:upcoming==null||!const {'pop','e_exam'}.contains(upcoming.format)?null:()=>
       _service({'id':upcoming.format=='pop'?'pop-practice':'mock',
         'label':upcoming.format=='pop'?'POP Exam Practice':'Mock e-Exam',
-        'course':upcoming.registeredCourseCode??upcoming.courseCode})),
+        'course':upcoming.registeredCourseCode??upcoming.courseCode}))),
    StudentRoute.courseSummary=>MaterialLibrary(api:api,userId:uid,summaries:true,onSignIn:_signInForStudy),
    StudentRoute.examSummary=>ExamShop(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,onWallet:(){
      if(!_glass)Navigator.pop(context);

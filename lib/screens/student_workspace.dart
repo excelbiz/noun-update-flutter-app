@@ -1,4 +1,5 @@
 import 'synced_study_hub.dart';
+import 'semester_learning.dart';
 import 'study_flashcards.dart';
 import '../core/study_coach_store.dart';
 import 'dart:convert';
@@ -49,7 +50,18 @@ class StudentWorkspace extends ChangeNotifier {
   bool get canSync=>RegExp(r'^\d+$').hasMatch(scope);
   bool get syncPending=>canSync&&dirty;
   bool get hasStudentDetails=>details.entries.any((entry)=>entry.key!='Session'&&entry.key!='Semester'&&entry.value.trim().isNotEmpty);
-  AcademicPeriod get period=>AcademicPeriod.forDate(DateTime.now());
+  AcademicPeriod? _serverPeriod;
+  AcademicPeriod? get period=>_serverPeriod;
+  Future<void> _refreshPeriod() async {
+    if (!canSync) return;
+    try {
+      final data=unpack(await api.getJson('/semester-learning/current'));
+      final value=AcademicPeriod.fromKey(data['semester']);
+      if(value==null)return;
+      _serverPeriod=value;
+      await (await SharedPreferences.getInstance()).setString('nu-period-$scope',value.sessionKey);
+    } catch (_) { /* Keep the last verified server value while offline. */ }
+  }
   String get key=>'nu-workspace-v1-$scope';
 
   Future<void> _persist() async {
@@ -62,6 +74,7 @@ class StudentWorkspace extends ChangeNotifier {
   bool _ensureCurrentPeriod(){
     if(!hasStudentDetails)return false;
     final current=period;
+    if(current==null)return false;
     final changed=details['Session']!=current.sessionKey||details['Semester']!=current.semesterLabel;
     if(changed){
       details={...details,'Session':current.sessionKey,'Semester':current.semesterLabel};
@@ -134,6 +147,11 @@ class StudentWorkspace extends ChangeNotifier {
 
   Future<void> load({Map<String,dynamic>? bootstrapRemote}) async {
     if(_edits>0||syncing)return;
+    if(canSync) {
+      final prefs=await SharedPreferences.getInstance();
+      _serverPeriod=AcademicPeriod.fromKey(prefs.getString('nu-period-$scope'));
+      await _refreshPeriod();
+    }
     try {
       final raw=(await SharedPreferences.getInstance()).getString(key);
       if(raw!=null){
@@ -186,13 +204,13 @@ class _StudentSetupState extends State<StudentSetup> {
       const NuTitle('Make this your dashboard',subtitle:'Add what you know. You can complete optional details later.'),
       WorkspaceConflictNotice(workspace:widget.workspace),
       Text(widget.workspace.canSync?'Saved offline on this device and synchronised to your NOUN Update account when connected.':'Saved on this device. Sign in to synchronise these details across devices.'),const SizedBox(height:16),
-      NuPanel(child:Row(children:[const Icon(Icons.calendar_month_outlined),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Current academic period',style:TextStyle(fontWeight:FontWeight.w800)),const SizedBox(height:3),Text(period.displayLabel)]))])),
+      NuPanel(child:Row(children:[const Icon(Icons.calendar_month_outlined),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Current academic period',style:TextStyle(fontWeight:FontWeight.w800)),const SizedBox(height:3),Text(period?.displayLabel ?? 'Connect to sync the active semester')]))])),
       const SizedBox(height:14),
       for(final f in fields.entries)Padding(padding:const EdgeInsets.only(bottom:14),child:TextField(controller:f.value,maxLength:120,decoration:InputDecoration(labelText:f.key,counterText:''))),
       FilledButton(onPressed:saving?null:() async {
         setState(()=>saving=true);
         final old=Map<String,String>.from(widget.workspace.details);
-        widget.workspace.details={for(final f in fields.entries)f.key:f.value.text.trim(),'Session':period.sessionKey,'Semester':period.semesterLabel};
+        widget.workspace.details={for(final f in fields.entries)f.key:f.value.text.trim(),if(period!=null) 'Session':period.sessionKey,if(period!=null) 'Semester':period.semesterLabel};
         try{await widget.workspace.save();if(context.mounted)Navigator.pop(context);}catch(_){widget.workspace.details=old;if(context.mounted)nuMessage(context,'Could not save your details. Please try again.');}finally{if(mounted)setState(()=>saving=false);}
       },child:Text(saving?'Saving…':'Save details')),
     ]));
@@ -296,6 +314,9 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   final items=widget.workspace.courses.where((c)=>'$c ${_titles[c]??''}'.toLowerCase().contains(query.toLowerCase())&&
     (section!='Favourites'||saved.contains(bookmarkKey(c)))).toList();
   return ListView(padding:const EdgeInsets.fromLTRB(15,8,15,25),children:[
+    GlassRow(icon:Icons.school_outlined,title:'Semester Study Hub courses',
+      subtitle:'Select courses for the active semester',compact:true,
+      onTap:()=>pushNu(context,SemesterLearningScreen(api:widget.workspace.api))),
     TextField(onChanged:(v){setState(()=>query=v.trim());},onSubmitted:(_){if(section=='All Courses')searchLibrary();},
       decoration:InputDecoration(hintText:'Search course code or title',prefixIcon:const Icon(Icons.search),
         suffixIcon:section=='All Courses'?IconButton(tooltip:'Search course catalogue',onPressed:searchLibrary,icon:const Icon(Icons.arrow_forward)):null)),
@@ -375,6 +396,9 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   ListTile(title:const Text('Units, notes and exam summaries'),onTap:()=>glassHub(course)),
  ])));
  @override Widget build(BuildContext context)=>NuPage(title:'My Courses',child:ListenableBuilder(listenable:widget.workspace,builder:(context,_)=>glass?glassCourses(context):ListView(padding:const EdgeInsets.all(20),children:[
+  ListTile(leading:const Icon(Icons.school_outlined),title:const Text('Semester Study Hub courses'),
+    subtitle:const Text('Select courses for the active semester'),
+    onTap:()=>pushNu(context,SemesterLearningScreen(api:widget.workspace.api))),
   const NuTitle('Your semester starts here',subtitle:'Keep your registered courses in one place.'),
   WorkspaceConflictNotice(workspace:widget.workspace),
   Text(widget.workspace.canSync?'Your courses work offline and synchronise with your account across devices.${widget.workspace.syncPending?' Changes are waiting to sync.':''}':'This course list is saved on this device. Sign in to synchronise it across devices.'),const SizedBox(height:16),

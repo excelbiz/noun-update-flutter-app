@@ -15,6 +15,7 @@ final class NuStudyHubMobile
         private readonly int $accountId,
         private readonly ?string $email,
         private readonly bool $emailVerified=false,
+        private readonly ?array $semesterScope=null,
     ) {}
 
     private function run(string $sql,array $args=[]): PDOStatement
@@ -106,6 +107,17 @@ final class NuStudyHubMobile
         }
     }
 
+    public function membership(array $legacy): array {
+        if ($this->semesterScope===null) return $legacy;
+        // Offline copies may live at most 72 hours after the latest online verification.
+        return ['is_premium'=>true,'expires_at'=>gmdate('Y-m-d H:i:s',time()+72*3600),
+            'semester'=>$this->semesterScope['semester']];
+    }
+    private function requireCourse(string $code): void {
+        if ($this->semesterScope!==null && !in_array($code,$this->semesterScope['courses'],true))
+            throw new NuFailure(403,'HUB_COURSE_REQUIRED','Select this course in Semester Study Hub first.');
+    }
+
     public function status(?NuStudyWallet $wallet): array
     {
         $link=$this->accountLink();
@@ -125,8 +137,8 @@ final class NuStudyHubMobile
             catch (Throwable $error) { error_log('[MOBILE STUDY HUB] Access recovery pending: '.get_class($error)); }
         }
         study_hub_repair_known_success_entitlement($this->hub,$id);
-        $access=get_premium_status($this->hub,$id);
-        return $data+['active'=>!empty($access['is_premium']),'expires_at'=>$access['expires_at']??null,
+        $access=$this->membership(get_premium_status($this->hub,$id));
+        return $data+['active'=>!empty($access['is_premium']),'semester'=>$access['semester']??null,'expires_at'=>$access['expires_at']??null,
             'coach_offline_seconds'=>$sample ? NuStudyCoach::offlineSeconds($access, false) : 0,
             'study_offline_seconds'=>NuStudyCoach::offlineSeconds($access,false),
             'wallet_ready'=>$wallet!==null && $this->priceReady()];
@@ -156,6 +168,11 @@ final class NuStudyHubMobile
             foreach ($registered as $code) $courses[$code]=['course_code'=>$code,'completed'=>0,'last_completed'=>null];
         }
         foreach ($learned as $row) $courses[$row['course_code']]=$row;
+        if ($this->semesterScope!==null) {
+            $allowed=$this->semesterScope['courses'];
+            $courses=array_intersect_key($courses,array_flip($allowed));
+            foreach ($allowed as $code) $courses[$code]??=['course_code'=>$code,'completed'=>0,'last_completed'=>null];
+        }
         if (!$courses) return [];
         $codes=array_keys($courses);
         $marks=implode(',',array_fill(0,count($codes),'?'));
@@ -221,6 +238,9 @@ final class NuStudyHubMobile
             MAX(p.completed_at) AS completed_at FROM user_progress p JOIN learning_modules m ON m.id=p.module_id
             WHERE p.user_id=? AND m.module_type IN ('lesson','quiz') GROUP BY m.id,m.course_code,m.module_title,m.module_type
             ORDER BY completed_at DESC,m.id DESC LIMIT 5",[$id])->fetchAll(PDO::FETCH_ASSOC);
+        if ($this->semesterScope!==null) {
+            $recent=array_values(array_filter($recent,fn($r)=>in_array($r['course'],$this->semesterScope['courses'],true)));
+        }
         $game=study_game_state($this->hub,$id);
         return ['courses'=>$courses,'weekly_activity'=>(object)array_map('intval',$week),'recent'=>$recent,
             'today'=>$this->run('SELECT CURDATE()')->fetchColumn(),
@@ -231,6 +251,7 @@ final class NuStudyHubMobile
     public function path(int $id,mixed $course): array
     {
         $code=self::course($course);
+        $this->requireCourse($code);
         $items=$this->run("SELECT m.id,m.module_title title,m.module_type type,
             CASE WHEN m.module_type='quiz' THEN m.content END AS quiz_content,
             EXISTS(SELECT 1 FROM user_progress p WHERE p.user_id=? AND p.module_id=m.id) AS complete
@@ -258,6 +279,7 @@ final class NuStudyHubMobile
         $codes=array_unique([...array_keys($cards),...array_keys($retries)]);
         $tasks=[];
         foreach ($codes as $code) {
+            if ($this->semesterScope!==null && !in_array($code,$this->semesterScope['courses'],true)) continue;
             $tasks[]=['course'=>$code,'cards'=>(int)($cards[$code]??0),'mistakes'=>(int)($retries[$code]??0)];
         }
         usort($tasks,static fn($a,$b)=>($b['mistakes']+$b['cards'])<=>($a['mistakes']+$a['cards']) ?: strcmp($a['course'],$b['course']));
@@ -271,6 +293,7 @@ final class NuStudyHubMobile
         if (!$row || !in_array($row['module_type'],['lesson','quiz'],true)) {
             throw new NuFailure(404,'HUB_MODULE','This learning activity is unavailable.');
         }
+        $this->requireCourse((string)$row['course_code']);
         if (!$this->completed($user,$module)) {
             $earlier=$this->run("SELECT id,module_type,CASE WHEN module_type='quiz' THEN content END AS quiz_content
                 FROM learning_modules WHERE course_code=? AND id<? AND module_type IN ('lesson','quiz')
@@ -542,8 +565,27 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
     $emailQuery->execute([$accountId]);
     $identity=$emailQuery->fetch(PDO::FETCH_ASSOC)?:[];
     $email=$identity['email']??null;
+    $scope=null;
+    // The new semester entitlement is separate from the legacy 30-day membership.
+    // If its optional bridge is not installed, existing legacy access continues unchanged.
+    try {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/semester-learning/service.php';
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        $semester=nu_learning_current_semester($nuConfig??($GLOBALS['nuConfig']??[]));
+        $walletDb=nu_cwallet_pdo();
+        $term=$walletDb->prepare('SELECT 1 FROM nu_learning_terms WHERE account_id=? AND semester_key=?');
+        $term->execute([$accountId,$semester]);
+        if ($term->fetchColumn()) {
+            $enrol=$authDb->prepare('SELECT course_code FROM nu_learning_enrolments WHERE account_id=? AND semester_key=?');
+            $enrol->execute([$accountId,$semester]);
+            $scope=['semester'=>$semester,'courses'=>$enrol->fetchAll(PDO::FETCH_COLUMN)];
+        }
+    } catch (Throwable $error) {
+        error_log('[STUDY HUB SEMESTER BRIDGE] '.get_class($error));
+    }
     $hub=new NuStudyHubMobile($studyDb,$accountId,is_string($email)&&filter_var($email,FILTER_VALIDATE_EMAIL)?$email:null,
-        !empty($identity['verified']));
+        !empty($identity['verified']),$scope);
     try {
         $operation=$_GET['mobile_action']??'';
         $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -604,7 +646,7 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             }
             $module=filter_var($_GET['module']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (!$module) throw new NuFailure(422,'HUB_MODULE','Select a coached lesson.');
-            $membership=$id && !$sample ? get_premium_status($studyDb,$id) : [];
+            $membership=$id && !$sample ? $hub->membership(get_premium_status($studyDb,$id)) : [];
             $coach=new NuStudyCoach($studyDb);
             $row=$coach->access($hub,$id,$membership,$module,$sample);
             if ($operation==='coach-lesson') {
@@ -636,15 +678,17 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
             'complete'=>'recordQuizAttempt','subscribe'=>'initializePremiumPayment',default=>'getCourseData',
         });
         if ($operation==='subscribe') {
-            if ($wallet===null) throw new NuFailure(409,'WALLET_LINK_REQUIRED','Link your Central Wallet before continuing.');
-            nu_mobile_limit_identity_action($authDb,'study-hub-purchase',$accountId,10);
-            json_response(['data'=>$hub->subscribe($wallet,$id,$body['expected_price_kobo']??null,(string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
+            throw new NuFailure(409,'HUB_SEMESTER_REQUIRED','New Study Hub activations use the semester plan. Open Semester Study Hub.');
+
         }
-        $membership=get_premium_status($studyDb,$id);
+        $membership=$hub->membership(get_premium_status($studyDb,$id));
         if (empty($membership['is_premium'])) {
             throw new NuFailure(403,'HUB_MEMBERSHIP','An active Study Hub membership is required for this learning path.');
         }
         if (isset($websiteActions[$operation])) {
+            if ($scope!==null && empty(get_premium_status($studyDb,$id)['is_premium'])) {
+                throw new NuFailure(503,'HUB_LEGACY_FEATURE','This older Study Hub tool is being connected to semester access. Your lecture access remains available.');
+            }
             $handler=$websiteActions[$operation][2];
             if (!function_exists($handler)) throw new NuFailure(503,'HUB_FEATURE','This Study Hub feature is temporarily unavailable.');
             if (session_status()===PHP_SESSION_ACTIVE) session_write_close();

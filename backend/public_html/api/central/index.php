@@ -290,11 +290,12 @@ try {
         try {
             $classify=null;
             if(($nuConfig['academic_classification_enabled']??false)===true){
-                $classify=static function(array $codes)use($nuConfig,$pdo,$accountId):array{
+                $classify=static function(array $codes)use($nuConfig,$pdo,$accountId,$root):array{
                     $details=(array)(new NuStudentWorkspace($pdo))->get($accountId)['details'];
                     try {
                         $rules=new NuAcademicRulebook(nu_connect($nuConfig['content_db']));
-                        $result=$rules->lookup($codes,NuAssessmentClassifier::semester($nuConfig['academic_timetable_semester']??''),
+                        require_once $root.'/nu-mobile/semester-learning/service.php';
+                        $result=$rules->lookup($codes,NuAssessmentClassifier::semester(nu_learning_current_semester($nuConfig)),
                             NuAssessmentClassifier::context($details['Programme']??''),
                             NuAssessmentClassifier::context($details['Faculty']??''));
                     } catch (RuntimeException $error) {
@@ -610,6 +611,51 @@ try {
             failure($e->status, $e->reason, $e->getMessage());
         }
         failure(405, 'METHOD_NOT_ALLOWED', 'This profile photo action is not supported.');
+    }
+    if (str_starts_with($route,'/semester-learning/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/semester-learning/service.php';
+        require_once $root.'/nu-mobile/mock/service.php';
+        require_once $root.'/nu-mobile/companion/analytics.php';
+        $bank=NuMobileMock::questionBank($nuConfig);
+        if (!$bank) failure(503,'SEMESTER_UNAVAILABLE','The semester controller is not connected.');
+        $learning=new NuSemesterLearning($pdo,$bank,$accountId);
+        if ($method==='GET' && $route==='/semester-learning/current')
+            response(['data'=>['semester'=>$learning->current()]]);
+        if ($method==='GET' && $route==='/semester-learning/catalogue')
+            response(['data'=>['items'=>$learning->catalogue((string)($_GET['q']??''))]]);
+        if ($method==='POST' && $route==='/semester-learning/enrol')
+            response(['data'=>$learning->enrol($body['semester']??null,$body['courses']??null)]);
+        if ($method==='POST' && $route==='/semester-learning/request') {
+            require_once $root.'/includes/central-wallet-bootstrap.php';
+            $rate=new NuStudyWallet(nu_cwallet_pdo(),$accountId,centralLinkedWalletUser($pdo,$accountId));
+            $rate->rate('learning-request',30);
+            response(['data'=>$learning->request($body['semester']??null,$body['course']??null)]);
+        }
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        $walletDb=nu_cwallet_pdo();
+        $wallet=new NuStudyWallet($walletDb,$accountId,centralLinkedWalletUser($pdo,$accountId));
+        if ($method==='GET' && $route==='/semester-learning/status')
+            response(['data'=>$learning->status($walletDb)]);
+        if ($method==='GET' && $route==='/semester-learning/lessons')
+            response(['data'=>$learning->lessons($walletDb)]);
+        if ($method==='POST' && $route==='/semester-learning/activate') {
+            if (($_SERVER['HTTP_X_NOUN_DISTRIBUTION']??'')==='play')
+                failure(403,'PLAY_EXISTING_ACCESS','This edition opens access already available on your account.');
+            response(['data'=>$learning->purchase($wallet,$body['semester']??null,$body['price_kobo']??null,
+                (string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
+        }
+        if (preg_match('#^/semester-learning/check/([1-9][0-9]{0,17})$#D',$route,$m)) {
+            $semester=$method==='POST'?($body['semester']??null):($_GET['semester']??null);
+            $learning->video($walletDb,(int)$m[1],false,(string)$semester);
+            if ($method==='GET') response(['data'=>$learning->check((int)$m[1],null,$semester)]);
+            if ($method==='POST') response(['data'=>$learning->check((int)$m[1],$body['answer']??null,$semester)]);
+        }
+        if ($method==='GET' && preg_match('#^/semester-learning/video/([1-9][0-9]{0,17})$#D',$route,$m)) {
+            $video=$learning->video($walletDb,(int)$m[1],($_GET['download']??'')==='1',(string)($_GET['semester']??''));
+            NuSemesterLearning::stream($video);
+        }
+        failure(404,'LEARNING_ROUTE','This learning action is unavailable.');
     }
     if ($route==='/workspace') {
         require_once $root.'/nu-mobile/workspace/service.php';
