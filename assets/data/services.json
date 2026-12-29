@@ -286,5 +286,32 @@
     "icon": "book",
     "enabled": true,
     "mode": "native"
+  },
+  {
+    "id": "lecture-centre",
+    "label": "Lecture Centre",
+    "path": "/lecture-centre",
+    "group": "Study",
+    "icon": "video",
+    "enabled": true,
+    "mode": "native"
+  },
+  {
+    "id": "smart-voice-reader",
+    "label": "Smart Voice Reader",
+    "path": "/smart-voice-reader",
+    "group": "Study",
+    "icon": "audio",
+    "enabled": true,
+    "mode": "native"
+  },
+  {
+    "id": "growth-analytics",
+    "label": "Growth Analytics",
+    "path": "/growth-analytics",
+    "group": "Study",
+    "icon": "chart",
+    "enabled": true,
+    "mode": "native"
   }
 ]

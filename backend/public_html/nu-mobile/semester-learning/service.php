@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/core.php';
+require_once dirname(__DIR__).'/workspace/service.php';
 require_once dirname(__DIR__).'/study-commerce/wallet.php';
 
 /** The Mock admin's existing setting is the source of truth. Never infer it from a date. */
@@ -36,6 +37,7 @@ final class NuSemesterLearning {
     }
     public function status(PDO $walletDb): array {
         $semester=$this->current();
+        if(NuStudentWorkspace::periodEnabled($this->db))(new NuStudentWorkspace($this->db,$semester))->get($this->account);
         $codes=$this->run($this->db,'SELECT course_code FROM nu_learning_enrolments WHERE account_id=? AND semester_key=? ORDER BY course_code',
             [$this->account,$semester])->fetchAll(PDO::FETCH_COLUMN);
         return ['account_id'=>(string)$this->account,'semester'=>$semester,'price_kobo'=>self::PRICE,'active'=>$this->term($walletDb,$semester),
@@ -52,6 +54,14 @@ final class NuSemesterLearning {
         $semester=$this->expect($expected);
         if (!is_array($raw) || count($raw)>60) throw new NuFailure(422,'COURSE_LIST','Choose up to 60 courses.');
         $codes=array_values(array_unique(array_map([self::class,'code'],$raw)));
+        if(NuStudentWorkspace::periodEnabled($this->db)){
+            $workspace=new NuStudentWorkspace($this->db,$semester);
+            $state=$workspace->get($this->account);
+            $this->expect($semester);
+            try{$workspace->save($this->account,['semester'=>$semester,'details'=>(array)$state['details'],'courses'=>$codes,'pins'=>$state['pins'],'base_revision'=>$state['revision']]);}
+            catch(RuntimeException $e){if($e->getMessage()==='WORKSPACE_CONFLICT')throw new NuFailure(409,'WORKSPACE_CONFLICT','Your courses changed. Refresh and try again.');throw $e;}
+            return ['semester'=>$semester,'courses'=>$codes];
+        }
         // Only codes in the administrator-maintained catalogue can be selected.
         foreach ($codes as $code) {
             if (!$this->run($this->db,'SELECT 1 FROM nu_learning_courses WHERE course_code=?',[$code])->fetchColumn())
@@ -98,6 +108,8 @@ final class NuSemesterLearning {
     public function lessons(PDO $walletDb): array {
         $semester=$this->current();
         $active=$this->term($walletDb,$semester);
+        if(!$active)return ['semester'=>$semester,'active'=>false,'items'=>[]];
+        if(NuStudentWorkspace::periodEnabled($this->db))(new NuStudentWorkspace($this->db,$semester))->get($this->account);
         $items=$this->run($this->db,'SELECT v.id,v.course_code,v.module_number,v.unit_number,v.title,v.offline_allowed,
             r.best_correct FROM nu_learning_videos v JOIN nu_learning_enrolments e ON e.course_code=v.course_code
             LEFT JOIN nu_learning_check_results r ON r.video_id=v.id AND r.account_id=? AND r.semester_key=?

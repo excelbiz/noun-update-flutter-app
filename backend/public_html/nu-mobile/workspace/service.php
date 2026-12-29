@@ -6,7 +6,7 @@ require_once dirname(__DIR__).'/academic/course-code.php';
 final class NuStudentWorkspace {
     private const DETAIL_KEYS = ['Name','Programme','Faculty','Level','Study centre','Session','Semester'];
 
-    public function __construct(private PDO $pdo) {}
+    public function __construct(private PDO $pdo, private ?string $semester=null) {}
 
     private function normaliseDetails(mixed $value): array {
         if (!is_array($value)) return [];
@@ -56,7 +56,7 @@ final class NuStudentWorkspace {
         return is_array($value)?$value:[];
     }
 
-    public function get(int $accountId): array {
+    private function raw(int $accountId): array {
         $stmt=$this->pdo->prepare('SELECT details_json,courses_json,pins_json,revision,updated_at FROM nu_mobile_student_workspaces WHERE account_id=? LIMIT 1');
         $stmt->execute([$accountId]);
         $row=$stmt->fetch(PDO::FETCH_ASSOC);
@@ -70,6 +70,73 @@ final class NuStudentWorkspace {
             'revision'=>(int)$row['revision'],
             'updated_at'=>isset($row['updated_at'])?str_replace(' ','T',$row['updated_at']).'Z':null,
         ];
+    }
+
+    public static function periodEnabled(PDO $pdo): bool {
+        return (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('nu_mobile_workspace_periods','nu_learning_enrolments')")->fetchColumn()===2;
+    }
+    private function run(string $sql,array $args=[]): PDOStatement {
+        $s=$this->pdo->prepare($sql);$s->execute($args);return $s;
+    }
+    private function snapshot(int $id,string $term,array $codes): void {
+        $this->run("INSERT INTO nu_mobile_workspace_periods(account_id,semester_key,courses_json,outcomes_json) VALUES(?,?,?,'{}') ON DUPLICATE KEY UPDATE courses_json=VALUES(courses_json),updated_at=UTC_TIMESTAMP()",[$id,$term,json_encode(array_values($codes),JSON_THROW_ON_ERROR)]);
+    }
+    private function syncEnrolments(int $id,string $term,array $codes): void {
+        $this->run('DELETE FROM nu_learning_enrolments WHERE account_id=? AND semester_key=?',[$id,$term]);
+        foreach($codes as $code) if(strlen($code)<=16)
+            $this->run('INSERT INTO nu_learning_enrolments(account_id,semester_key,course_code) VALUES(?,?,?)',[$id,$term,$code]);
+    }
+    private function lock(int $id): void {
+        $this->run("INSERT IGNORE INTO nu_mobile_student_workspaces(account_id,details_json,courses_json,pins_json,revision,updated_at) VALUES(?,'{}','[]','[]',0,UTC_TIMESTAMP())",[$id]);
+        $this->run('SELECT revision FROM nu_mobile_student_workspaces WHERE account_id=? FOR UPDATE',[$id])->fetchColumn();
+    }
+    public function get(int $accountId): array {
+        if($this->semester===null)return $this->raw($accountId);
+        $term=$this->semester;
+        $this->pdo->beginTransaction();
+        try {
+            $this->lock($accountId);
+            $row=$this->raw($accountId);
+            $details=(array)$row['details'];
+            $old=$details['Session']??'';
+            $enrolled=$this->run('SELECT semester_key,course_code FROM nu_learning_enrolments WHERE account_id=? ORDER BY course_code',[$accountId])->fetchAll(PDO::FETCH_ASSOC);
+            $byTerm=[];foreach($enrolled as $e)$byTerm[$e['semester_key']][]=$e['course_code'];
+            $known=$this->run('SELECT semester_key,courses_json,outcomes_json FROM nu_mobile_workspace_periods WHERE account_id=? ORDER BY semester_key DESC',[$accountId])->fetchAll(PDO::FETCH_ASSOC);
+            $snapshots=array_column($known,null,'semester_key');
+            foreach($byTerm as $key=>$codes)if(!isset($snapshots[$key])&&$key!==$term)$this->snapshot($accountId,$key,$codes);
+            $hasOld=is_string($old)&&preg_match('/^20[0-9]{2}_[12]$/D',$old);
+            if($hasOld&&$old!==$term)$this->snapshot($accountId,$old,array_values(array_unique(array_merge($row['courses'],$byTerm[$old]??[]))));
+            if($old!==$term||!isset($snapshots[$term])){
+                // Unlabelled legacy selections are retained on first migration, never silently discarded.
+                $codes=$hasOld&&$old!==$term
+                    ? array_values(array_unique(array_merge($this->decoded($snapshots[$term]['courses_json']??null),$byTerm[$term]??[])))
+                    : array_values(array_unique(array_merge($row['courses'],$byTerm[$term]??[])));
+                $details['Session']=$term;$details['Semester']=str_ends_with($term,'_1')?'First Semester':'Second Semester';
+                $this->run('UPDATE nu_mobile_student_workspaces SET details_json=?,courses_json=?,revision=revision+1,updated_at=UTC_TIMESTAMP() WHERE account_id=?',[json_encode($details,JSON_THROW_ON_ERROR),json_encode($codes,JSON_THROW_ON_ERROR),$accountId]);
+                $this->snapshot($accountId,$term,$codes);
+                $this->syncEnrolments($accountId,$term,$codes);
+            }
+            $row=$this->raw($accountId);
+            $history=$this->run('SELECT semester_key,courses_json,outcomes_json FROM nu_mobile_workspace_periods WHERE account_id=? AND semester_key<>? ORDER BY semester_key DESC',[$accountId,$term])->fetchAll(PDO::FETCH_ASSOC);
+            $row['semester']=$term;
+            $row['history']=array_map(fn($r)=>['semester'=>$r['semester_key'],'courses'=>$this->decoded($r['courses_json']),'outcomes'=>(object)$this->decoded($r['outcomes_json'])],$history);
+            $this->pdo->commit();return $row;
+        }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
+    }
+    public function outcome(int $accountId,array $body): array {
+        $term=$body['semester']??null;$code=nu_exact_course_code($body['course']??null);$outcome=$body['outcome']??null;
+        if($this->semester===null||!is_string($term)||!preg_match('/^20[0-9]{2}_[12]$/D',$term)||$term===$this->semester||$code===null||!in_array($outcome,['pending','passed','failed','withdrawn'],true))
+            throw new InvalidArgumentException('Choose an archived course and a valid result.');
+        $this->pdo->beginTransaction();
+        try{
+            $this->lock($accountId);
+            $row=$this->run('SELECT courses_json,outcomes_json FROM nu_mobile_workspace_periods WHERE account_id=? AND semester_key=? FOR UPDATE',[$accountId,$term])->fetch(PDO::FETCH_ASSOC);
+            if(!$row||!in_array($code,$this->decoded($row['courses_json']),true))throw new InvalidArgumentException('Course is not in your archived semester.');
+            $outcomes=$this->decoded($row['outcomes_json']);$outcomes[$code]=$outcome;
+            $this->run('UPDATE nu_mobile_workspace_periods SET outcomes_json=? WHERE account_id=? AND semester_key=?',[json_encode($outcomes,JSON_THROW_ON_ERROR),$accountId,$term]);
+            $this->pdo->commit();
+        }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
+        return $this->get($accountId);
     }
 
     /** Read only the fields that determine group eligibility for status authors. */
@@ -96,6 +163,12 @@ final class NuStudentWorkspace {
         $pins=$this->normalisePins($body['pins']??[]);
         $base=$body['base_revision']??null;
         if (!is_int($base) || $base<0) throw new InvalidArgumentException('Send a valid workspace revision.');
+        if($this->semester!==null){
+            $current=$this->get($accountId);
+            if(($body['semester']??$details['Session']??null)!==$this->semester||$base!==$current['revision'])throw new RuntimeException('WORKSPACE_CONFLICT');
+            $details['Session']=$this->semester;
+            $details['Semester']=str_ends_with($this->semester,'_1')?'First Semester':'Second Semester';
+        }
         $detailsJson=json_encode($details,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $coursesJson=json_encode($courses,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $pinsJson=json_encode($pins,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
@@ -114,6 +187,7 @@ final class NuStudentWorkspace {
                 $update->execute([$detailsJson,$coursesJson,$pinsJson,$accountId,$base]);
                 if ($update->rowCount()!==1) throw new RuntimeException('WORKSPACE_CONFLICT');
             }
+            if($this->semester!==null){$this->snapshot($accountId,$this->semester,$courses);$this->syncEnrolments($accountId,$this->semester,$courses);}
             $this->pdo->commit();
             return $this->get($accountId);
         } catch (Throwable $e) {

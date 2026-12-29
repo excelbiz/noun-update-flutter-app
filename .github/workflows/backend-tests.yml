@@ -110,8 +110,8 @@ jobs:
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.38-cPanel-Changes.zip
-            NOUN-Update-0.10.38-Changed-Files.csv
-            NOUN-Update-0.10.38-Source.zip
+            NOUN-Update-0.10.39-cPanel-Changes.zip
+            NOUN-Update-0.10.39-Changed-Files.csv
+            NOUN-Update-0.10.39-Source.zip
           if-no-files-found: error
           retention-days: 14

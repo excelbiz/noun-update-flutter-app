@@ -4,16 +4,6 @@ import '../widgets/glass_components.dart';
 import '../widgets/native_ui.dart';
 
 enum PlannedStudyTool {
-  lectures(
-    'Lecture Centre',
-    Icons.ondemand_video_outlined,
-    'Find video lectures by course and continue from your last lesson.',
-  ),
-  voiceReader(
-    'Smart Voice Reader',
-    Icons.record_voice_over_outlined,
-    'Listen to course materials and summaries with chapter controls and adjustable speed.',
-  ),
   tutor(
     'AI Tutor',
     Icons.psychology_outlined,

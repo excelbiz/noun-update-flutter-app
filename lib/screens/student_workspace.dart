@@ -1,5 +1,5 @@
 import 'synced_study_hub.dart';
-import 'semester_learning.dart';
+import '../core/app_support.dart';
 import 'study_flashcards.dart';
 import '../core/study_coach_store.dart';
 import 'dart:convert';
@@ -51,14 +51,46 @@ class StudentWorkspace extends ChangeNotifier {
   bool get syncPending=>canSync&&dirty;
   bool get hasStudentDetails=>details.entries.any((entry)=>entry.key!='Session'&&entry.key!='Semester'&&entry.value.trim().isNotEmpty);
   AcademicPeriod? _serverPeriod;
+  List<Map<String,dynamic>> history=[];
+  String? _listSemester;
+  bool _periodChecking=false;
+  void _applySemester(AcademicPeriod value){
+    final old=AcademicPeriod.fromKey(_listSemester??details['Session']);
+    if(old!=null&&old.sessionKey!=value.sessionKey){
+      if(courses.isNotEmpty&&!history.any((r)=>r['semester']==old.sessionKey)){
+        history=[{'semester':old.sessionKey,'courses':List<String>.of(courses),'outcomes':<String,String>{}},...history];
+      }
+      courses=[];dirty=false;conflict=null;
+    }
+    _listSemester=value.sessionKey;
+    _serverPeriod=value;
+    _ensureCurrentPeriod();
+  }
+  Future<bool> refreshSemester()async{
+    if(_periodChecking||syncing||_edits>0)return false;
+    _periodChecking=true;
+    final old=period?.sessionKey;
+    try{
+      await _refreshPeriod();
+      final changed=old!=period?.sessionKey;
+      if(changed){await _persist();await _syncLoaded();notifyListeners();}
+      return changed;
+    }finally{_periodChecking=false;}
+  }
+  Future<void> reportOutcome(String term,String course,String outcome)async{
+    if(!canSync)throw const ApiException('Sign in to save course results.');
+    final response=unpack(await api.postJson('/workspace/outcome',{'semester':term,'course':course,'outcome':outcome}));
+    _checkOwner(response);
+    if(response['history'] is List)history=records(response['history']);
+    await _persist();notifyListeners();
+  }
   AcademicPeriod? get period=>_serverPeriod;
   Future<void> _refreshPeriod() async {
-    if (!canSync) return;
     try {
-      final data=unpack(await api.getJson('/semester-learning/current'));
+      final data=unpack(await api.getJson(canSync?'/semester-learning/current':'/academic/semester'));
       final value=AcademicPeriod.fromKey(data['semester']);
       if(value==null)return;
-      _serverPeriod=value;
+      _applySemester(value);
       await (await SharedPreferences.getInstance()).setString('nu-period-$scope',value.sessionKey);
     } catch (_) { /* Keep the last verified server value while offline. */ }
   }
@@ -66,7 +98,7 @@ class StudentWorkspace extends ChangeNotifier {
 
   Future<void> _persist() async {
     final ok=await (await SharedPreferences.getInstance()).setString(key,jsonEncode({
-      'details':details,'courses':courses,'pins':pins.toList(),'revision':revision,'dirty':dirty,
+      'details':details,'courses':courses,'pins':pins.toList(),'revision':revision,'dirty':dirty,'semester':_listSemester,'history':history,
     }));
     if(!ok)throw StateError('Could not save your changes.');
   }
@@ -85,8 +117,16 @@ class StudentWorkspace extends ChangeNotifier {
   void _applyRemote(Map<String,dynamic> remote){
     _checkOwner(remote);
     conflict=null;
+    final remotePeriod=AcademicPeriod.fromKey(remote['semester']);
+    if(remotePeriod!=null)_applySemester(remotePeriod);
+    if(remote['history'] is List){
+      final archived=records(remote['history']);
+      history=[...archived,...history.where((r)=>!archived.any((a)=>a['semester']==r['semester']))];
+    }
     details=Map<String,String>.from(remote['details'] as Map? ?? const {});
-    courses=List<String>.from(remote['courses'] as List? ?? const []);
+    final remoteListPeriod=AcademicPeriod.fromKey(remote['semester']??details['Session']);
+    courses=(period!=null&&remoteListPeriod!=null&&period!.sessionKey!=remoteListPeriod.sessionKey)?[]:List<String>.from(remote['courses'] as List? ?? const []);
+    _ensureCurrentPeriod();
     pins=Set<String>.from(remote['pins'] as List? ?? const []).where((id)=>!isPasService(id)).toSet();
     revision=(remote['revision'] as num?)?.toInt()??0;
     dirty=false;
@@ -99,6 +139,7 @@ class StudentWorkspace extends ChangeNotifier {
     final generation=_generation;
     final response=unpack(await api.postJson('/workspace',{
       'account_id':scope,
+      if(period!=null)'semester':period!.sessionKey,
       'details':details,
       'courses':courses,
       'pins':pins.toList(),
@@ -147,11 +188,8 @@ class StudentWorkspace extends ChangeNotifier {
 
   Future<void> load({Map<String,dynamic>? bootstrapRemote}) async {
     if(_edits>0||syncing)return;
-    if(canSync) {
-      final prefs=await SharedPreferences.getInstance();
-      _serverPeriod=AcademicPeriod.fromKey(prefs.getString('nu-period-$scope'));
-      await _refreshPeriod();
-    }
+    final prefs=await SharedPreferences.getInstance();
+    _serverPeriod=AcademicPeriod.fromKey(prefs.getString('nu-period-$scope'));
     try {
       final raw=(await SharedPreferences.getInstance()).getString(key);
       if(raw!=null){
@@ -161,9 +199,15 @@ class StudentWorkspace extends ChangeNotifier {
         pins=Set<String>.from(d['pins'] as List? ?? const []).where((id)=>!isPasService(id)).toSet();
         revision=(d['revision'] as num?)?.toInt()??0;
         dirty=d['dirty'] is bool?d['dirty'] as bool:canSync;
+        _listSemester=d['semester'] as String?;
+        history=records(d['history']);
       }
     } catch (_) { details={};courses=[];pins={};revision=0;dirty=false; }
-    if(!canSync&&_ensureCurrentPeriod())await _persist();
+    final bootstrapPeriod=AcademicPeriod.fromKey(bootstrapRemote?['semester']);
+    if(bootstrapPeriod!=null)_applySemester(bootstrapPeriod);
+    else if(_serverPeriod!=null)_applySemester(_serverPeriod!);
+    await _refreshPeriod();
+    await _persist();
     notifyListeners();
     await _syncLoaded(bootstrapRemote:bootstrapRemote);
   }
@@ -180,7 +224,10 @@ class StudentWorkspace extends ChangeNotifier {
     }on ApiException catch(e){
       if(e.code=='WORKSPACE_CONFLICT'){
         try{
-          conflict=await _remote();
+          final remote=await _remote();
+          final remotePeriod=AcademicPeriod.fromKey(remote['semester']);
+          if(remotePeriod!=null&&remotePeriod.sessionKey!=period?.sessionKey){_applyRemote(remote);await _persist();}
+          else{conflict=remote;}
         }catch(_){/* Keep the local edit queued for the next sync. */}
       }
       // Any other network/server error leaves the local edit queued safely.
@@ -314,9 +361,9 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   final items=widget.workspace.courses.where((c)=>'$c ${_titles[c]??''}'.toLowerCase().contains(query.toLowerCase())&&
     (section!='Favourites'||saved.contains(bookmarkKey(c)))).toList();
   return ListView(padding:const EdgeInsets.fromLTRB(15,8,15,25),children:[
-    GlassRow(icon:Icons.school_outlined,title:'Semester Study Hub courses',
-      subtitle:'Select courses for the active semester',compact:true,
-      onTap:()=>pushNu(context,SemesterLearningScreen(api:widget.workspace.api))),
+    GlassRow(icon:Icons.insights_rounded,title:widget.workspace.period?.displayLabel??'Semester history',
+      subtitle:'Growth analytics and previous courses',compact:true,
+      onTap:()=>pushNu(context,SemesterGrowthPage(workspace:widget.workspace))),
     TextField(onChanged:(v){setState(()=>query=v.trim());},onSubmitted:(_){if(section=='All Courses')searchLibrary();},
       decoration:InputDecoration(hintText:'Search course code or title',prefixIcon:const Icon(Icons.search),
         suffixIcon:section=='All Courses'?IconButton(tooltip:'Search course catalogue',onPressed:searchLibrary,icon:const Icon(Icons.arrow_forward)):null)),
@@ -331,8 +378,11 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
       if(libraryError!=null)AsyncError(libraryError!,searchLibrary),
       if(!libraryLoading&&libraryError==null&&library.isEmpty)const NuPanel(child:Text('No courses found. Try a different search.')),
       for(final row in library)GlassRow(icon:Icons.menu_book_rounded,title:'${row['course_code']}',
-        subtitle:'${row['title']??'Course material'}',compact:true,onTap:()=>glassHub('${row['course_code']}')),
-      if(library.isNotEmpty)TextButton(onPressed:()=>widget.openResource('courses','Course Materials'),child:const Text('Browse the full course library')),
+        subtitle:'${row['title']??'Course material'} · ${widget.workspace.courses.contains(row['course_code'])?'Registered':'Tap to register'}',compact:true,onTap:(){final c=exactCourseCode(row['course_code']);if(c!=null&&!widget.workspace.courses.contains(c)){update([...widget.workspace.courses,c]);}else if(c!=null){glassHub(c);}}),
+      if(!libraryLoading&&libraryError==null&&library.isEmpty&&query.isNotEmpty)TextButton.icon(onPressed:()async{
+        final contact=await SupportConfiguration.load(widget.workspace.api);
+        await contact.openWhatsApp('Hello NOUN Update Support, I cannot find ${query} for ${widget.workspace.period?.sessionKey??'my semester'}. Please provide the course resources. Sent from the mobile app.');
+      },icon:const Icon(Icons.support_agent),label:const Text('Request a missing course on WhatsApp')),
     ]else...[
       if(items.isEmpty)NuPanel(child:Text(section=='Favourites'?'Use the bookmark beside a registered course to add it here.':
         query.isEmpty?'Add your registered courses to build your study list.':'No registered course matches this search.')),
@@ -393,12 +443,12 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
     onTap:()=>pushNu(context,NativeSummary(api:widget.workspace.api,code:course,userId:studentId,signedIn:studentId!=null))),
   ListTile(leading:const Icon(Icons.library_books_outlined),title:const Text('Past Questions'),
     onTap:()=>pushNu(context,NativePastQuestions(api:widget.workspace.api,course:course))),
-  ListTile(title:const Text('Units, notes and exam summaries'),onTap:()=>glassHub(course)),
+  ListTile(title:const Text('Reading, notes and exam summaries'),onTap:()=>glassHub(course)),
  ])));
  @override Widget build(BuildContext context)=>NuPage(title:'My Courses',child:ListenableBuilder(listenable:widget.workspace,builder:(context,_)=>glass?glassCourses(context):ListView(padding:const EdgeInsets.all(20),children:[
-  ListTile(leading:const Icon(Icons.school_outlined),title:const Text('Semester Study Hub courses'),
-    subtitle:const Text('Select courses for the active semester'),
-    onTap:()=>pushNu(context,SemesterLearningScreen(api:widget.workspace.api))),
+  ListTile(leading:const Icon(Icons.insights_rounded),title:Text(widget.workspace.period?.displayLabel??'Semester history'),
+    subtitle:const Text('Growth analytics and previous courses'),
+    onTap:()=>pushNu(context,SemesterGrowthPage(workspace:widget.workspace))),
   const NuTitle('Your semester starts here',subtitle:'Keep your registered courses in one place.'),
   WorkspaceConflictNotice(workspace:widget.workspace),
   Text(widget.workspace.canSync?'Your courses work offline and synchronise with your account across devices.${widget.workspace.syncPending?' Changes are waiting to sync.':''}':'This course list is saved on this device. Sign in to synchronise it across devices.'),const SizedBox(height:16),
@@ -407,6 +457,40 @@ class _MyCoursesPageState extends State<MyCoursesPage>{
   const SizedBox(height:20),if(widget.workspace.courses.isEmpty)const NuPanel(child:Text('No courses added yet. Add your first registered course above.')),
   for(final c in widget.workspace.courses)NuPanel(padding:0,child:ListTile(title:Text(c),onTap:()=>hub(c),subtitle:Text(_courseSubtitle(c)),leading:const Icon(Icons.school_outlined),trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:saved.contains(bookmarkKey(c))?'Remove saved course':'Save course hub',onPressed:bookmarksReady?()=>toggleBookmark(c):null,icon:Icon(saved.contains(bookmarkKey(c))?Icons.bookmark_rounded:Icons.bookmark_border_rounded)),IconButton(tooltip:'Remove $c',onPressed:saving?null:() async {final yes=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:Text('Remove $c?'),content:const Text('This removes it from your saved course list on synchronised devices too.'),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Remove'))]));if(yes==true)await update(widget.workspace.courses.where((v)=>v!=c).toList());},icon:const Icon(Icons.close))]))),
  ])));
+}
+
+class SemesterGrowthPage extends StatelessWidget {
+  const SemesterGrowthPage({super.key,required this.workspace});
+  final StudentWorkspace workspace;
+  @override Widget build(BuildContext context)=>NuPage(title:'Growth Analytics',child:ListenableBuilder(listenable:workspace,builder:(context,_){
+    final archived=workspace.history.where((r)=>r['semester']!=workspace.period?.sessionKey).toList();
+    final results=archived.expand((r)=>(r['outcomes'] as Map? ?? {}).values).toList();
+    return ListView(padding:const EdgeInsets.all(16),children:[
+      NuTitle('Your academic journey',subtitle:workspace.period?.displayLabel??'Connect to confirm the current semester'),
+      NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('${workspace.courses.length} current courses',style:Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height:8),
+        Text('${results.where((r)=>r=='passed').length} passed · ${results.where((r)=>r=='failed').length} failed'),
+        const Text('Results are self-reported, not official grades. Repeated courses are possible carryovers, not confirmed failures.'),
+      ])),
+      if(archived.isEmpty)const NuPanel(child:Text('Your previous semester courses will appear here when the administrator opens a new semester.')),
+      for(final term in archived)...[
+        NuTitle('${term['semester']}'),
+        for(final code in List<String>.from(term['courses'] as List? ?? []))ListTile(
+          title:Text(code),
+          subtitle:Text(workspace.courses.contains(code)?'Also registered this semester · possible carryover':'Previous registration'),
+          trailing:DropdownButton<String>(
+            value:const ['pending','passed','failed','withdrawn'].contains((term['outcomes'] as Map?)?[code])?(term['outcomes'] as Map)[code] as String:'pending',
+            items:const ['pending','passed','failed','withdrawn'].map((v)=>DropdownMenuItem(value:v,child:Text(v[0].toUpperCase()+v.substring(1)))).toList(),
+            onChanged:workspace.canSync?(value)async{
+              if(value==null)return;
+              try{await workspace.reportOutcome('${term['semester']}',code,value);}catch(e){if(context.mounted)nuMessage(context,e);}
+            }:null,
+          ),
+        ),
+      ],
+    ]);
+  }));
 }
 
 class GlassCourseOverview extends StatefulWidget {
@@ -421,7 +505,7 @@ class GlassCourseOverview extends StatefulWidget {
 }
 class _GlassCourseOverviewState extends State<GlassCourseOverview>{
   late final assessment=AssessmentSnapshot.fetch(widget.api,[widget.code],programme:widget.programme,faculty:widget.faculty);
-  String tab='Overview';
+  late String tab=widget.userId==null?'Materials':'Overview';
   String get scope=>widget.userId??'guest';
   bool get supportsLegacyStudy=>RegExp(r'^[A-Z]{2,5}[0-9]{3}$').hasMatch(widget.code);
   late Future<Map<String,dynamic>?> material=fetch();
@@ -469,11 +553,17 @@ class _GlassCourseOverviewState extends State<GlassCourseOverview>{
           if(row!=null&&int.tryParse('${row['id']}')!=null)...[
             GlassRow(icon:Icons.picture_as_pdf_outlined,title:'Main course material',subtitle:'PDF · open in native reader',
               tone:nuRed,compact:true,onTap:()=>openPdf(row)),
-            if(supportsLegacyStudy)GlassRow(icon:Icons.edit_note_rounded,title:'Study units and notes',onTap:()=>pushNu(context,
+            if(supportsLegacyStudy)GlassRow(icon:Icons.edit_note_rounded,title:'Reading and notes',onTap:()=>pushNu(context,
               NativeStudy(api:widget.api,row:row,userId:widget.userId))),
-            GlassAction(label:'Open in Reader',icon:Icons.menu_book_rounded,onPressed:()=>openPdf(row)),
+
           ]else if(result.connectionState==ConnectionState.done&&!result.hasError)
-            const NuPanel(child:Text('There is no matched PDF in the course library yet.')),
+            NuPanel(child:Column(children:[
+              const Text('There is no matched PDF in the course library yet.'),
+              TextButton.icon(onPressed:()async{
+                final support=await SupportConfiguration.load(widget.api);
+                await support.openWhatsApp('Hello NOUN Update Support, I need the PDF for ${widget.code}. Sent from NOUN Update Mobile App.');
+              },icon:const Icon(Icons.support_agent),label:const Text('Request this course on WhatsApp')),
+            ])),
         ]else if(tab=='Summary')...[
           if(supportsLegacyStudy)GlassRow(icon:Icons.auto_stories_outlined,title:'Smart Course Summary',subtitle:'Review key concepts by unit',
             onTap:()=>pushNu(context,NativeSummary(api:widget.api,code:widget.code,signedIn:widget.userId!=null,userId:widget.userId))),

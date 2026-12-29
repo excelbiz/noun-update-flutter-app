@@ -113,6 +113,11 @@ try {
             throw new NuFailure(503,'ACADEMIC_CLASSIFICATION_SETUP','Assessment classifications are temporarily unavailable.');
         }
     }
+    if($method==='GET' && $path==='/academic/semester'){
+        require_once dirname(__DIR__,2).'/nu-mobile/semester-learning/service.php';
+        header('Cache-Control: no-store');
+        nu_send(['semester'=>nu_learning_current_semester($nuConfig)]);
+    }
     if (($method==='GET'&&in_array($path,['/fees/options','/timetable','/timetable/general'],true))
         ||($method==='POST'&&$path==='/fees/calculate')) {
         $content=nu_connect($nuConfig['content_db']);

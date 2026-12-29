@@ -66,7 +66,7 @@ class StoryArtwork extends StatelessWidget {
             )
           : null,
     );
-    if (url == null || Appearance.instance.dataSaver) return ExcludeSemantics(child: fallback);
+    if (url == null) return ExcludeSemantics(child: fallback);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -74,7 +74,7 @@ class StoryArtwork extends StatelessWidget {
         Image.network(
           url!,
           fit: fit,
-          cacheWidth: cacheWidth,
+          cacheWidth: Appearance.instance.dataSaver ? (cacheWidth > 480 ? 480 : cacheWidth) : cacheWidth,
           excludeFromSemantics: true,
           errorBuilder: (_, __, ___) => const SizedBox.shrink(),
         ),

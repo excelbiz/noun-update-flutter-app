@@ -102,7 +102,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(workspace.scope!=next.scope){timetable=null;timetableError=null;timetableLoading=false;}
   workspace=next;
  });await _refreshTimetable();}}
- void _courses()=>_push(MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label})),introduction:guideForService('my-courses')).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
+ Future<void> _courses()=>_push(MyCoursesPage(workspace:workspace,onSignIn:()async=>await _signInForStudy()?workspace.scope:null,openResource:(id,label)=>_service({'id':id,'label':label})),introduction:guideForService('my-courses')).then((_) async {if(mounted){setState((){});await _refreshTimetable();}});
  void _setup()=>_push(StudentSetup(workspace:workspace)).then((_) {if(mounted)setState((){});});
  void _courseHub(String code)=>_push(GlassCourseOverview(api:api,code:code,userId:profile?['id']?.toString(),
   programme:workspace.details['Programme'],faculty:workspace.details['Faculty'],
@@ -212,9 +212,22 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   final lifecycle=WidgetsBinding.instance.lifecycleState;
   if(lifecycle!=null&&lifecycle!=AppLifecycleState.resumed)return;
   _notificationPoll=Timer.periodic(const Duration(minutes:1),(_){
+   if(!widget.preview)unawaited(_refreshSemester());
    if (Appearance.instance.dataSaver && !_inboxOpen) return;
    unawaited(_published.refresh(_inboxOpen?PostSource.values:PublishedUpdates.homeSources));
   });
+ }
+ bool _checkingSemester=false;
+ Future<void> _refreshSemester()async{
+   if(_checkingSemester||widget.preview)return;
+   _checkingSemester=true;
+   final active=workspace;
+   try{
+     if(await active.refreshSemester()&&mounted&&identical(active,workspace)){
+       setState((){_studyRevision++;});
+       await _refreshTimetable();
+     }
+   }finally{_checkingSemester=false;}
  }
  void _refreshNotifications()=>unawaited(_published.refresh());
  bool _handleNotificationTap(){
@@ -264,6 +277,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    unawaited(NotificationService.retryPushConfiguration());
    if(widget.apiClient==null)unawaited(StudyCoachStore.of(api).sync());
    _startNotificationPoll();
+   unawaited(_refreshSemester());
    _refreshNotifications();
    unawaited(_refreshStatusUpdates());
    setState((){_dashboardQuoteRefresh++;_studyRevision++;});
@@ -442,8 +456,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
   final upcoming=route==StudentRoute.studyHub?dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull:null;
   final page=switch(route){
+   StudentRoute.lectures=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,lectureOnly:true,onCourses:_courses),
+   StudentRoute.voiceReader=>MaterialLibrary(api:api,userId:uid,voiceReader:true),
+   StudentRoute.growth=>SemesterGrowthPage(workspace:workspace),
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
-   StudentRoute.studyHub=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,
+   StudentRoute.studyHub=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,onCourses:_courses,
     legacy:SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
     courses:List<String>.of(workspace.courses),onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools()),
     nextExam:upcoming,onExamPractice:upcoming==null||!const {'pop','e_exam'}.contains(upcoming.format)?null:()=>
@@ -584,7 +601,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  String get _walletLabel=>wallet==null?'—':(_bold||_tech)?editorialMoney(wallet!['balance_kobo']):naira(wallet!['balance_kobo']);
  List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','exam-summary']:_bold?['fees','past-questions','mock','exam-summary']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
- List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','tma-archive','mock','study-hub','pop-practice','exam-practice.html'].contains(s['id'])).toList();
+ List<Map<String,dynamic>> get _studyServices=>services.where((s)=>['courses','course-summary','exam-summary','past-questions','tma-archive','mock','study-hub','lecture-centre','smart-voice-reader','growth-analytics','pop-practice','exam-practice.html'].contains(s['id'])).toList();
 
  Widget _glassWallet()=>ListenableBuilder(listenable:_walletUpdates,builder:(context,_){
    final scheme=Theme.of(context).colorScheme;

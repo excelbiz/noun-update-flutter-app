@@ -1,4 +1,4 @@
-"""Package the 0.10.38 server replacements and matching Flutter source."""
+"""Package the 0.10.39 server replacements and matching Flutter source."""
 import argparse
 import csv
 import io
@@ -6,24 +6,17 @@ from pathlib import Path
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
 
-VERSION = "0.10.38"
-BASE = "3713ce32f828af44e3a03d36fd47c48ef412cfef"
-INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.38.md"
+VERSION = "0.10.39"
+BASE = "f6600753949526e5b6fe723c130ae7fbef158563"
+INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.39.md"
 FILES = {
-    'public_html/admin/mobile/index.php': 'Semester learning and push integration',
-    'public_html/api/central/index.php': 'Semester learning and push integration',
-    'public_html/api/v1/index.php': 'Semester learning and push integration',
-    'public_html/nu-mobile/community/service.php': 'Semester learning and push integration',
-    'public_html/nu-mobile/push/.htaccess': 'Semester learning and push integration',
-    'public_html/nu-mobile/push/run.php': 'Semester learning and push integration',
-    'public_html/nu-mobile/push/service.php': 'Semester learning and push integration',
-    'public_html/nu-mobile/semester-learning/service.php': 'Semester learning and push integration',
-    'public_html/nu-mobile/study-hub/mobile.php': 'Semester learning and push integration',
-    'public_html/power-space/mobile-push-notifications.php': 'Semester learning and push integration',
-    'public_html/power-space/semester-learning.php': 'Semester learning and push integration',
-    'sql/mobile-push-0.10.38.sql': 'Import into the designated database',
-    'sql/semester-learning-wallet.sql': 'Import into the designated database',
-    'sql/semester-learning.sql': 'Import into the designated database',
+    'public_html/api/central/index.php': 'Semester workspace and course history',
+    'public_html/api/v1/index.php': 'Public semester controller',
+    'public_html/nu-mobile/workspace/service.php': 'Semester rollover and self-reported outcomes',
+    'public_html/nu-mobile/semester-learning/service.php': 'Shared semester course selection and lecture access',
+    'public_html/nu-mobile/services.json': 'New native student tools',
+    'sql/workspace-semesters-0.10.39.sql': 'Import into Central Account database',
+
 }
 
 

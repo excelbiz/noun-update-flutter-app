@@ -452,18 +452,8 @@ void main() {
     expect(find.text('Active semester · 2027_1'),findsOneWidget);
     expect(find.text('Select my courses (1)'),findsOneWidget);
     expect(find.text('Activate Study Hub · ₦7,000'),findsOneWidget);
-    await tester.ensureVisible(find.text('Study Hub activities'));
-    await tester.tap(find.text('Study Hub activities'));
-    await tester.pumpAndSettle();
-    expect(find.text('Study with Timi'),findsOneWidget);
-    await tester.ensureVisible(find.text('Daily Study Tools'));
-    await tester.tap(find.text('Daily Study Tools'));
-    await tester.pumpAndSettle();
-    expect(find.text('Daily Study Plan'),findsOneWidget);
-    await tester.runAsync(()=>precacheImage(
-      const ResizeImage(AssetImage('assets/images/skins/glass-student.webp'),width:640),
-      tester.element(find.text('Daily Study Plan'))));
-    await tester.pumpAndSettle();
+    expect(find.text('Study Hub activities'),findsNothing);
+    expect(find.text('Lecture videos'),findsNothing);
     await capture(tester,key,'green-glass-study-hub-light');
     await Appearance.instance.change(mode:ThemeMode.dark);
     await tester.pumpAndSettle();
@@ -877,7 +867,7 @@ void main() {
         if(screen is GlassCourseOverview) {
           await tester.tap(find.text('Materials'));
           await tester.pumpAndSettle();
-          expect(find.text('Open in Reader'),findsOneWidget);
+          expect(find.text('Main course material'),findsOneWidget);
           if(width==390)await capture(tester,key,'green-glass-course-material-light');
           await tester.tap(find.text('Overview'));
           await tester.pumpAndSettle();
@@ -988,7 +978,8 @@ void main() {
     expect(find.text('₦5250.00'),findsOneWidget);expect(tester.takeException(),isNull);
     await capture(tester,key,'wallet');
     await tester.pumpWidget(RepaintBoundary(key:key,child:MaterialApp(debugShowCheckedModeBanner:false,theme:buildAppTheme(),home:NativeStudy(api:api,row:const {'id':1,'course_code':'GST302','title':'Entrepreneurship'}))));
-    await tester.pumpAndSettle();expect(find.text('Introduction to Entrepreneurship'),findsOneWidget);
+    await tester.pumpAndSettle();expect(find.text('Open PDF reader'),findsOneWidget);
+    expect(find.text('Introduction to Entrepreneurship'),findsNothing);
     expect(tester.takeException(),isNull);await capture(tester,key,'study-course');
     await tester.pumpWidget(const SizedBox.shrink());
   });

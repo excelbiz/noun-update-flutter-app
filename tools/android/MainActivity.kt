@@ -60,6 +60,11 @@ class MainActivity : FlutterActivity() {
                 "readSegment" -> studyAudio.readSegment(call.argument<String>("text").orEmpty(),
                     call.argument<String>("id").orEmpty(), call.argument<Double>("rate") ?: 1.0,
                     call.argument<Boolean>("nigeriaOnly") ?: false, result)
+                "voiceSettings" -> {
+                    val opened = runCatching { startActivity(android.content.Intent("com.android.settings.TTS_SETTINGS")) }.isSuccess
+                    if (!opened) runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                    result.success(null)
+                }
                 "cue" -> { studyAudio.cue(call.arguments == true); result.success(null) }
                 "stop" -> { studyAudio.stop(); result.success(null) }
                 else -> result.notImplemented()

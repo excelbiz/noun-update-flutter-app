@@ -10,10 +10,12 @@ import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
 
 class SemesterLearningScreen extends StatefulWidget {
-  const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy});
+  const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy, this.lectureOnly=false, this.onCourses});
   final ApiClient api;
   final Future<bool> Function()? onSignIn;
   final Widget? legacy;
+  final bool lectureOnly;
+  final Future<void> Function()? onCourses;
   @override
   State<SemesterLearningScreen> createState() => _SemesterLearningScreenState();
 }
@@ -24,6 +26,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   List<Map<String, dynamic>> lessons = [], downloads = [];
   String? error, downloading;
   bool busy = false;
+  Timer? _periodPoll;
   double? fraction;
   Map<String, dynamic> data(Map<String, dynamic> r) => Map<String, dynamic>.from(r['data'] as Map);
   List<Map<String, dynamic>> rows(Object? v) => v is List
@@ -33,9 +36,10 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     refresh();
+    _periodPoll=Timer.periodic(const Duration(minutes:1),(_){if(WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed&&!busy&&downloading==null)refresh();});
   }
   @override
-  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { _periodPoll?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !busy && downloading == null) refresh();
@@ -82,6 +86,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   Future<void> selectCourses() async {
     final current = status;
     if (current == null) return;
+    if(widget.onCourses!=null){await widget.onCourses!();if(mounted)await refresh();return;}
     final saved = await pushNu<bool>(context, _CourseSelection(api: widget.api,
       semester: current['semester'].toString(), initial: List<String>.from(current['courses'] as List),
       onRequest: (code) => requestResource(code)));
@@ -176,10 +181,10 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
     final current = status;
     final active = current?['active'] == true;
     final chosen = current?['courses'] is List ? List<String>.from(current!['courses'] as List) : <String>[];
-    return NuPage(title: 'Semester Study Hub', actions: [
+    return NuPage(title: widget.lectureOnly?'Lecture Centre':'Semester Study Hub', actions: [
       IconButton(onPressed: busy ? null : refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
     ], child: ListView(padding: const EdgeInsets.all(16), children: [
-      Text('Learn your semester courses', style: Theme.of(context).textTheme.headlineSmall),
+      Text(widget.lectureOnly?'Your semester lecture library':'Learn your semester courses', style: Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height: 8),
       if (busy) const LinearProgressIndicator(),
       if (error != null) ...[
@@ -225,7 +230,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
       if (downloading != null) ...[
         Text('Saving lecture ' + downloading!), LinearProgressIndicator(value: fraction),
       ],
-      if (widget.legacy != null) TextButton.icon(
+      if (active && !widget.lectureOnly && widget.legacy != null) TextButton.icon(
         onPressed: () => pushNu(context, widget.legacy!),
         icon: const Icon(Icons.history), label: const Text('Study Hub activities')),
       const Divider(height: 32),
@@ -255,6 +260,7 @@ class _CourseSelectionState extends State<_CourseSelection> {
   List<Map<String, dynamic>> items = [];
   String? error;
   bool busy = false;
+  Timer? _periodPoll;
   int request = 0;
   @override
   void initState() { super.initState(); search(); }
@@ -392,6 +398,7 @@ class _LessonCheckState extends State<_LessonCheck> {
   Map<String, dynamic>? check, result;
   int? selected;
   bool busy = false;
+  Timer? _periodPoll;
   String? error;
   Future<void> load() async {
     setState(() { busy = true; error = null; });

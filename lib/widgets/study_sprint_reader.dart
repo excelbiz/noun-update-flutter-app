@@ -12,6 +12,11 @@ bool _handlerBound=false;
 
 bool get studyVoiceSupported => !kIsWeb && defaultTargetPlatform==TargetPlatform.android;
 
+Future<void> openStudyVoiceSettings() async {
+  if(!studyVoiceSupported)return;
+  try{await _audio.invokeMethod<void>('voiceSettings');}catch(_){}
+}
+
 List<String> studyPassages(String text,{int limit=425}) {
   final passages=<String>[];
   for(final paragraph in text.split(RegExp(r'\n\s*\n'))){
@@ -123,7 +128,7 @@ class _SprintReaderState extends State<SprintReader> with WidgetsBindingObserver
       if(!mounted||_utterance!=id)return;
       if(locale==null){
         setState((){_notice=widget.nigeriaOnly
-          ?'Install an offline Nigerian English voice to hear Timi on this device.'
+          ?'Install a Nigerian English (Nigeria) offline voice in Android text-to-speech settings. The reader does not switch to another accent.'
           :'Install an offline English voice in Android text-to-speech settings.';
           _starting=false;_playing=false;_utterance=null;});
         widget.onSpeaking?.call(false);

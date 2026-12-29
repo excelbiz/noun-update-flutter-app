@@ -12,21 +12,24 @@ import '../core/content_links.dart';
 import '../core/offline_materials.dart';
 import '../core/pdf_download.dart';
 import '../core/study_state_store.dart';
-import '../core/study_activity.dart';
 import '../widgets/resource_bookmark.dart';
 import '../widgets/native_ui.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/study_ui.dart';
+import '../widgets/study_sprint_reader.dart';
 import '../core/green_glass.dart';
 
 class NativePdf extends StatefulWidget {
- const NativePdf({super.key,required this.api,required this.path,required this.title});
+ const NativePdf({super.key,required this.api,required this.path,required this.title,this.startVoice=false});
  final ApiClient api;
  final String path,title;
+ final bool startVoice;
  @override State<NativePdf> createState()=>_NativePdfState();
 }
 class _NativePdfState extends State<NativePdf>{
  final controller=PdfViewerController();
+ PdfDocument? _voiceDocument;
+ bool _voiceOpened=false;
  Uint8List? _documentBytes;
  String? _documentPath;
  int _documentLoad=0;
@@ -81,6 +84,7 @@ class _NativePdfState extends State<NativePdf>{
  }
  void _viewerReady(PdfDocument document,PdfViewerController viewer){
   if(!mounted)return;
+  _voiceDocument=document;
   final total=document.pages.length;
   final storedMark=_preferences?.getInt('$_readerKey-bookmark');
   setState((){
@@ -88,6 +92,15 @@ class _NativePdfState extends State<NativePdf>{
    page=viewer.pageNumber??_initialPage.clamp(1,total);
    bookmark=storedMark!=null&&storedMark>0&&storedMark<=total?storedMark:null;
   });
+  if(widget.startVoice&&!_voiceOpened&&total>0){
+   _voiceOpened=true;
+   WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(_openVoice());});
+  }
+ }
+ Future<void> _openVoice() async {
+  final document=_voiceDocument;
+  if(document==null||count<1)return;
+  await pushNu(context,PdfVoicePage(document:document,title:widget.title,startPage:page.clamp(1,count).toInt()));
  }
  Future<void> _openPdfLink(PdfLink link)async{
   final destination=link.dest;
@@ -228,6 +241,7 @@ class _NativePdfState extends State<NativePdf>{
       course:RegExp(r'\b[A-Z]{2,5}[0-9]{3}\b').firstMatch(widget.title.toUpperCase())?.group(0),
       diagnostic:error is ApiException?(error as ApiException).code:null,
     )),
+    if(count>0&&studyVoiceSupported) IconButton(tooltip:'Smart Voice Reader',onPressed:_openVoice,icon:const Icon(Icons.record_voice_over_outlined)),
     if(count>0) IconButton(tooltip:'Find a page',onPressed:_jump,icon:const Icon(Icons.search,size:20)),
     if(count>0) PopupMenuButton<String>(onSelected:(value){
      switch(value){
@@ -257,7 +271,8 @@ class _NativePdfState extends State<NativePdf>{
 }
 
 class NativeDownloads extends StatefulWidget {
- const NativeDownloads({super.key,required this.api});
+ final bool voiceReader;
+ const NativeDownloads({super.key,required this.api,this.voiceReader=false});
  final ApiClient api;
  @override State<NativeDownloads> createState()=>_NativeDownloadsState();
 }
@@ -274,7 +289,7 @@ class _NativeDownloadsState extends State<NativeDownloads> {
     final item=rows[i];
     return NuPanel(padding:0,child:ListTile(leading:const Icon(Icons.picture_as_pdf_outlined),
      title:Text(item.title),subtitle:Text('${(item.size/1000000).toStringAsFixed(1)} MB · available offline'),
-     onTap:()=>pushNu(context,NativePdf(api:widget.api,path:item.path,title:item.title)),
+     onTap:()=>pushNu(context,NativePdf(api:widget.api,path:item.path,title:item.title,startVoice:widget.voiceReader)),
      trailing:IconButton(tooltip:'Remove offline copy',icon:const Icon(Icons.delete_outline),onPressed:()async{
       final remove=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
        title:const Text('Remove offline copy?'),content:Text(item.title),
@@ -290,11 +305,11 @@ class _NativeDownloadsState extends State<NativeDownloads> {
 
 class MaterialLibrary extends StatefulWidget {
   const MaterialLibrary({
-    super.key, required this.api, this.userId, this.summaries = false, this.onSignIn,
+    super.key, required this.api, this.userId, this.summaries = false, this.voiceReader=false, this.onSignIn,
   });
   final ApiClient api;
   final String? userId;
-  final bool summaries;
+  final bool summaries,voiceReader;
   final Future<bool> Function()? onSignIn;
   @override
   State<MaterialLibrary> createState() => _MaterialLibraryState();
@@ -359,17 +374,17 @@ class _MaterialLibraryState extends State<MaterialLibrary> {
         userId: widget.userId, onSignIn: widget.onSignIn));
       return;
     }
-    if (GreenGlass.of(context) == null) {
+    if (!widget.voiceReader && GreenGlass.of(context) == null) {
       pushNu(context, NativeStudy(api: widget.api, row: row, userId: widget.userId));
       return;
     }
-    pushNu(context, NativePdf(api: widget.api, path: '/materials/${row['id']}/pdf',
+    pushNu(context, NativePdf(api: widget.api, startVoice:widget.voiceReader, path: '/materials/${row['id']}/pdf',
       title: '$code · Course Material'));
   }
 
   @override
   Widget build(BuildContext context) {
-    final label = widget.summaries ? 'Smart Course Summary' : 'Course Materials';
+    final label = widget.voiceReader ? 'Smart Voice Reader' : widget.summaries ? 'Smart Course Summary' : 'Course Materials';
     return NuPage(title: label, child: RefreshIndicator(
       onRefresh: load,
       child: CustomScrollView(
@@ -378,12 +393,13 @@ class _MaterialLibraryState extends State<MaterialLibrary> {
           SliverPadding(padding: const EdgeInsets.fromLTRB(13, 12, 13, 8),
             sliver: SliverList.list(children: [
               GlassHero(
-                title: widget.summaries ? 'Revise by unit' : 'The PDF library',
-                subtitle: widget.summaries
+                title: widget.voiceReader ? 'Listen to your course material' : widget.summaries ? 'Revise by unit' : 'The PDF library',
+                subtitle: widget.voiceReader ? 'Nigerian English on-device voice. Choose a PDF, then listen by page. No AI service or per-minute fee.' : widget.summaries
                   ? 'Shorter reads built from complete course materials.'
                   : 'Find a course, open its PDF, and keep studying on the go.',
-                icon: widget.summaries ? Icons.auto_stories_rounded : Icons.picture_as_pdf_rounded,
+                icon: widget.voiceReader ? Icons.record_voice_over_outlined : widget.summaries ? Icons.auto_stories_rounded : Icons.picture_as_pdf_rounded,
               ),
+              if(widget.voiceReader) GlassRow(icon:Icons.download_outlined,title:'Downloaded course materials',subtitle:'Listen without data',onTap:()=>pushNu(context,NativeDownloads(api:widget.api,voiceReader:true))),
               const SizedBox(height: 12),
               StudySearch(controller: search,
                 hint: widget.summaries ? 'Search course code' : 'Search course code or title',
@@ -396,6 +412,10 @@ class _MaterialLibraryState extends State<MaterialLibrary> {
               if (!busy && error == null && rows.isEmpty)
                 const StudyNotice(title: 'No courses found',
                   message: 'Try a course code such as GST101, or clear your search.', icon: Icons.search_off_rounded),
+              if(!busy&&error==null&&rows.isEmpty&&query.isNotEmpty)TextButton.icon(onPressed:()async{
+                final contact=await SupportConfiguration.load(widget.api);
+                await contact.openWhatsApp('Hello NOUN Update Support, I cannot find the resource for $query. Sent from NOUN Update Mobile App.');
+              },icon:const Icon(Icons.support_agent),label:const Text('Request resource on WhatsApp')),
             ])),
           SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 13), sliver: SliverList.builder(
             itemCount: rows.length,
@@ -426,10 +446,19 @@ class _MaterialLibraryState extends State<MaterialLibrary> {
   }
 }
 
-class NativeStudy extends StatefulWidget {const NativeStudy({super.key,required this.api,required this.row,this.userId});final ApiClient api;final Map<String,dynamic> row;final String? userId;@override State<NativeStudy> createState()=>_NativeStudyState();}
+class NativeStudy extends StatefulWidget {
+ const NativeStudy({super.key,required this.api,required this.row,this.userId});
+ final ApiClient api;
+ final Map<String,dynamic> row;
+ final String? userId;
+ @override State<NativeStudy> createState()=>_NativeStudyState();
+}
 class _NativeStudyState extends State<NativeStudy>{
- List<Map<String,dynamic>> sections=[];Set<int> done={};Object? error;bool loading=true,stateReady=false,saving=false;String tab='Overview';final notes=TextEditingController();late final StudyStateStore state;
+ Set<int> done={};bool stateReady=false,saving=false,showNotes=false;
+ final notes=TextEditingController();
+ late final StudyStateStore state;
  String get code=>'${widget.row['course_code']}'.replaceAll(' ','').toUpperCase();
+ String get title=>'${widget.row['title']??''}'.trim();
  @override void initState(){super.initState();state=StudyStateStore(api:widget.api,courseCode:code,userId:widget.userId);load();}
  @override void dispose(){notes.dispose();super.dispose();}
  Future<void> _draftWrites=Future.value();
@@ -442,17 +471,11 @@ class _NativeStudyState extends State<NativeStudy>{
  }
  void syncFromState(){done=Set<int>.from(state.done);if(notes.text!=state.notes)notes.text=state.notes;}
  Future<void> load()async{
-  if(mounted)setState(()=>loading=true);Object? materialError;
   try{
-    final data=unpack(await widget.api.getJson('/study/$code'));
-    sections=records(data['sections']);
-    if(mounted&&sections.isNotEmpty)await StudyActivity.opened(widget.userId??'guest',code);
-    try{await state.rememberUnitCount(sections.length);}catch(_){/* Cache metadata is optional. */}
-  }catch(e){materialError=e;}
-  await state.load();
-  String? draft;
-  try{draft=(await SharedPreferences.getInstance()).getString('${state.slot}-draft');}catch(_){}
-  if(mounted)setState((){syncFromState();if(draft!=null){notes.text=draft;tab='Notes';}stateReady=true;error=materialError;loading=false;});
+   await state.load();
+   final draft=(await SharedPreferences.getInstance()).getString('${state.slot}-draft');
+   if(mounted)setState((){syncFromState();if(draft!=null)notes.text=draft;stateReady=true;});
+  }catch(_){if(mounted)setState(()=>stateReady=false);}
  }
  Future<void> save()async{
   if(!stateReady||saving)return;setState(()=>saving=true);
@@ -465,15 +488,65 @@ class _NativeStudyState extends State<NativeStudy>{
   catch(e){if(mounted)nuMessage(context,e);}finally{if(mounted)setState(()=>saving=false);}
  }
  Widget conflictPanel(){final remote=state.conflictNotes;if(remote==null)return const SizedBox.shrink();return NuPanel(color:const Color(0xfffff3cd),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[Icon(Icons.sync_problem_rounded),SizedBox(width:8),Expanded(child:Text('Your notes changed on another device',style:TextStyle(fontWeight:FontWeight.w800)))]),const SizedBox(height:8),const Text('Completed units have been merged safely. Choose which note text should be kept on your account.'),const SizedBox(height:12),const Text('OTHER DEVICE NOTES',style:TextStyle(fontSize:10,fontWeight:FontWeight.w800)),const SizedBox(height:5),SelectableText(remote,maxLines:8),const SizedBox(height:12),Wrap(spacing:8,runSpacing:8,children:[FilledButton(onPressed:saving?null:()=>resolveConflict(true),child:const Text('Keep my notes')),OutlinedButton(onPressed:saving?null:()=>resolveConflict(false),child:const Text('Use other device notes'))]) ]));}
- @override Widget build(BuildContext context){final percent=sections.isEmpty?0.0:done.where((i)=>i<sections.length).length/sections.length;return NuPage(title:'Study',actions:[ResourceBookmarkButton(api:widget.api,userId:widget.userId,resource:courseBookmark(code))],child:ListView(padding:EdgeInsets.all(16),children:[NuPanel(child:Row(children:[GlossIcon(Icons.work_rounded),SizedBox(width:14),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('YOUR COURSE',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.primary)),Text('$code · ${widget.row['title']??''}',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800)),if(state.syncPending)Padding(padding:EdgeInsets.only(top:5),child:Text(state.hasConflict?'Sync needs your choice':'Saved locally · sync pending',style:TextStyle(fontSize:10,fontWeight:FontWeight.w700,color:Theme.of(context).colorScheme.primary)))])),SizedBox(width:54,height:54,child:Stack(alignment:Alignment.center,children:[CircularProgressIndicator(value:percent,backgroundColor:nuMint,strokeWidth:6),Text('${(percent*100).round()}%',style:TextStyle(fontWeight:FontWeight.w800))]))])),
- SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[for(final t in ['Overview','Modules','Reader','Quiz','Notes'])Padding(padding:EdgeInsets.only(right:6),child:ChoiceChip(label:Text(t),selected:tab==t,onSelected:(_)=>setState(()=>tab=t)))])),SizedBox(height:14),
- if(tab=='Notes')... [NuTitle('My notes & review',subtitle:'Keep your own explanations, highlights and revision questions.'),if(state.hasConflict)conflictPanel(),TextField(controller:notes,onChanged:draftNote,maxLines:14,enabled:stateReady&&!saving,decoration:InputDecoration(hintText:'What did you learn today?')),FilledButton(onPressed:stateReady&&!saving?save:null,child:Text(saving?'Saving…':'Save notes'))]
- else if(tab=='Quiz')...[NuTitle('Active recall'),Text('Practise recalling a course unit, then reveal the material to check your understanding.'),FilledButton(onPressed:sections.isEmpty?null:()=>pushNu(context,StudyRecall(sections)),child:Text('Start recall practice'))]
- else if(tab=='Reader')... [NuTitle('Course material'),FilledButton.icon(onPressed:()=>pushNu(context,NativePdf(api:widget.api,path:'/materials/${widget.row['id']}/pdf',title:code)),icon:Icon(Icons.menu_book),label:Text('Open PDF reader'))]
- else ...[NuPanel(color:nuMint,child:Row(children:[Expanded(child:Text('Build your knowledge, one unit at a time.',style:TextStyle(fontWeight:FontWeight.w700,color:nuInk(context)))),ToolArtwork(icon:Icons.menu_book_rounded)])),NuTitle('Course modules'),if(loading)LinearProgressIndicator(),if(error!=null)AsyncError(error!,load),for(var i=0;i<sections.length;i++)NuPanel(padding:4,child:ListTile(leading:GlossIcon(Icons.menu_book_rounded,label:'${i+1}',size:40,color:i%3==1?nuGold:i%3==2?nuRed:nuGreen),title:Text('${sections[i]['unit_title']}',style:TextStyle(fontSize:14,fontWeight:FontWeight.w700)),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${sections[i]['module_title']}',style:TextStyle(fontSize:11)),SizedBox(height:6),LinearProgressIndicator(value:done.contains(i)?1:0,backgroundColor:nuMint)]),trailing:Icon(done.contains(i)?Icons.check_circle:Icons.chevron_right,color:nuGreen),onTap:()async{final complete=await pushNu<bool>(context,NuPage(title:'${sections[i]['unit_title']}',child:ListView(padding:EdgeInsets.all(22),children:[SelectableText('${sections[i]['source_text']}',style:TextStyle(fontSize:16,height:1.7)),SizedBox(height:24),FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text('Mark as read'))])));if(complete==true&&mounted&&stateReady&&!saving&&!done.contains(i)){setState(()=>done.add(i));await StudyActivity.completed(widget.userId??'guest',DateTime.now());if(mounted)await save();}}))],
- NuTitle('Study tools'),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
- for(final t in [('Summarize',Icons.summarize_rounded,nuGreen),('Explain',Icons.chat_bubble_rounded,nuRed),('Active Recall',Icons.psychology_rounded,nuGold),('Pomodoro',Icons.timer_rounded,nuGreen),('Voice Reader',Icons.volume_up_rounded,nuRed)])Expanded(child:InkWell(onTap:()=>pushNu(context,switch(t.$1){'Summarize'=>NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId),'Pomodoro'=>FocusTimer(),'Active Recall'=>StudyRecall(sections),_=>NativeUnavailable(t.$1)}),child:Column(children:[GlossIcon(t.$2,color:t.$3,size:40),SizedBox(height:7),Text(t.$1,textAlign:TextAlign.center,style:TextStyle(fontSize:9,fontWeight:FontWeight.w700))])))]),
- SizedBox(height:18),Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:NuPanel(color:Color(0xfffff0b7),padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Smart Course Summary',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('A focused summary for your revision.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>pushNu(context,NativeSummary(api:widget.api,code:code,signedIn:widget.userId!=null,userId:widget.userId)),child:Text('Open summary',style:TextStyle(fontSize:10)))]))),SizedBox(width:10),Expanded(child:NuPanel(color:nuMint,padding:12,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('My Notes & Review',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800)),SizedBox(height:6),Text('Keep your notes and revision questions.',style:TextStyle(fontSize:10)),TextButton(onPressed:()=>setState(()=>tab='Notes'),child:Text('Open notebook',style:TextStyle(fontSize:10)))])))]),SizedBox(height:20)]));}}
+ @override Widget build(BuildContext context)=>NuPage(title:code,actions:[
+  ResourceBookmarkButton(api:widget.api,userId:widget.userId,resource:courseBookmark(code)),
+ ],child:ListView(padding:const EdgeInsets.all(16),children:[
+  GlassHero(title:code,subtitle:title.isEmpty?'Course material':title,icon:Icons.menu_book_outlined),
+  const SizedBox(height:12),
+  GlassAction(label:'Open PDF reader',icon:Icons.picture_as_pdf_outlined,onPressed:()=>pushNu(context,
+   NativePdf(api:widget.api,path:'/materials/${widget.row['id']}/pdf',title:code))),
+  const SizedBox(height:14),
+  const NuTitle('Study tools'),
+  if(studyVoiceSupported)GlassRow(icon:Icons.record_voice_over_outlined,title:'Smart Voice Reader',subtitle:'Listen with an installed Nigerian English voice',onTap:()=>pushNu(context,
+   NativePdf(api:widget.api,path:'/materials/${widget.row['id']}/pdf',title:code,startVoice:true))),
+  if(widget.userId!=null)GlassRow(icon:Icons.auto_stories_outlined,title:'Smart Course Summary',subtitle:'Review structured study notes',onTap:()=>pushNu(context,NativeSummary(api:widget.api,code:code,signedIn:true,userId:widget.userId))),
+  GlassRow(icon:Icons.edit_note_outlined,title:'My notes',subtitle:state.syncPending?'Changes saved locally':'Keep your own revision notes',onTap:()=>setState(()=>showNotes=!showNotes)),
+  if(showNotes)...[
+   if(state.hasConflict)conflictPanel(),
+   TextField(controller:notes,onChanged:draftNote,maxLines:8,enabled:stateReady&&!saving,decoration:const InputDecoration(hintText:'What did you learn today?')),
+   FilledButton(onPressed:stateReady&&!saving?save:null,child:Text(saving?'Saving…':'Save notes')),
+  ],
+  GlassRow(icon:Icons.timer_outlined,title:'Focus timer',subtitle:'Start a study session',onTap:()=>pushNu(context,const FocusTimer())),
+ ]));
+}
+
+class PdfVoicePage extends StatefulWidget {
+ const PdfVoicePage({super.key,required this.document,required this.title,required this.startPage});
+ final PdfDocument document;
+ final String title;
+ final int startPage;
+ @override State<PdfVoicePage> createState()=>_PdfVoicePageState();
+}
+class _PdfVoicePageState extends State<PdfVoicePage>{
+ late int page=widget.startPage;
+ late Future<String> text=load();
+ int get count=>widget.document.pages.length;
+ Future<String> load()async{
+  final result=await widget.document.pages[page-1].loadText();
+  return (result?.fullText??'').replaceAll(RegExp(r'[ \t]+'),' ').trim();
+ }
+ void jump(int next){if(next<1||next>count)return;setState((){page=next;text=load();});}
+ @override Widget build(BuildContext context)=>NuPage(title:'Smart Voice Reader',child:ListView(
+  padding:const EdgeInsets.all(16),children:[
+   GlassHero(title:widget.title,subtitle:'Page $page of $count · Offline Nigerian English',icon:Icons.record_voice_over_outlined),
+   const SizedBox(height:12),
+   Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+    OutlinedButton.icon(onPressed:page>1?()=>jump(page-1):null,icon:const Icon(Icons.chevron_left),label:const Text('Previous')),
+    Text('$page / $count'),
+    OutlinedButton.icon(onPressed:page<count?()=>jump(page+1):null,icon:const Icon(Icons.chevron_right),label:const Text('Next')),
+   ]),
+   FutureBuilder<String>(future:text,builder:(context,snapshot){
+    if(snapshot.connectionState!=ConnectionState.done)return const LinearProgressIndicator();
+    if(snapshot.hasError)return const NuPanel(child:Text('This page could not be read aloud. Return to the PDF reader.'));
+    final passage=snapshot.data??'';
+    if(passage.isEmpty)return const NuPanel(child:Text('This page is an image or contains no selectable text. The PDF remains available to read.'));
+    return NuPanel(child:SprintReader(key:ValueKey(page),text:passage,nigeriaOnly:true));
+   }),
+   const SizedBox(height:10),
+   const Text('Speech runs on your device. Install a Nigerian English voice in Android text-to-speech settings if it is not already available.'),
+   TextButton.icon(onPressed:openStudyVoiceSettings,icon:const Icon(Icons.settings_outlined),label:const Text('Voice settings')),
+  ]));
+}
 
 class NativeSummary extends StatefulWidget {
   const NativeSummary({
@@ -571,6 +644,7 @@ class _NativeSummaryState extends State<NativeSummary> {
       await pushNu(context, NuPage(title: '$code Summary', child: ListView(
         padding: const EdgeInsets.fromLTRB(13, 12, 13, 22), children: [
           GlassHero(title: title, subtitle: 'Smart Course Summary  ·  $code', icon: Icons.auto_stories_rounded),
+          if(studyVoiceSupported) TextButton.icon(icon:const Icon(Icons.record_voice_over_outlined),label:const Text('Listen to this summary'),onPressed:()=>pushNu(context,NuPage(title:'Smart Voice Reader',child:ListView(padding:const EdgeInsets.all(16),children:[SprintReader(text:_summaryText(result['section']),nigeriaOnly:true)])))),
           ...structured(result['section']),
         ],
       )));

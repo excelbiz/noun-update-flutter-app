@@ -112,10 +112,23 @@ void main() {
     await workspace.load();
     workspace.courses=['GST302'];
     await workspace.save();
-    expect(calls,0);
+    expect(calls,1); // public semester only; no account endpoint
     expect(workspace.courses,['GST302']);
   });
 
+  test('guest rollover archives the old course list before a fresh selection',()async{
+    SharedPreferences.setMockInitialValues({
+      'nu-workspace-v1-guest':jsonEncode({'details':{'Session':'2026_2'},'semester':'2026_2','courses':['PHS401','PHS403'],'pins':['fees'],'revision':0,'dirty':false}),
+      'nu-period-guest':'2026_2',
+    });
+    final client=MockClient((_)async=>http.Response(jsonEncode({'data':{'semester':'2027_1'}}),200));
+    final w=StudentWorkspace('guest',api:_api(client));
+    await w.load();
+    expect(w.period?.sessionKey,'2027_1');expect(w.courses,isEmpty);
+    expect(w.history.single['courses'],['PHS401','PHS403']);expect(w.pins,contains('fees'));
+    w.courses=['PHS401'];await w.save();
+    expect(w.history.single['courses'],['PHS401','PHS403']);
+  });
   test('stale device does not overwrite newer account courses until reviewed',()async{
     SharedPreferences.setMockInitialValues({'nu-workspace-v1-95':jsonEncode({'details':_details('Local programme'),'courses':['CIT411'],'pins':[],'revision':1,'dirty':true})});
     var writes=0;var remote=<String,dynamic>{'account_id':'95','exists':true,'details':_details('Cloud programme'),'courses':['GST302'],'pins':[],'revision':2};

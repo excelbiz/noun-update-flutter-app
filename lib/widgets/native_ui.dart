@@ -54,6 +54,7 @@ class BrandLogo extends StatelessWidget {
  @override Widget build(BuildContext context)=>Image.asset('assets/images/noun_update_logo.png',width:size,height:size,fit:BoxFit.contain,errorBuilder:(_,__,___)=>Icon(Icons.school_rounded,size:size,color:nuGold));
 }
 IconData serviceIcon(String id)=>switch(id){
+ 'lecture-centre'=>Icons.ondemand_video_outlined,'smart-voice-reader'=>Icons.record_voice_over_outlined,'growth-analytics'=>Icons.insights_rounded,
  'fees'||'fee-check'||'wallet'=>Icons.account_balance_wallet_rounded,'courses'||'course-materials'=>Icons.menu_book_rounded,
  'course-summary'||'study-hub'=>Icons.lightbulb_rounded,'exam-summary'=>Icons.description_rounded,'calendar'=>Icons.calendar_month_rounded,
  'mock'=>Icons.desktop_windows_rounded,'result'=>Icons.bar_chart_rounded,'cgpa-calculator'=>Icons.calculate_rounded,
@@ -92,7 +93,7 @@ class GlossIcon extends StatelessWidget {
    else ...[Transform.translate(offset:Offset(1.7,2.7),child:Icon(icon,size:size*.58,color:Color.lerp(color,Colors.black,.50))),Transform.translate(offset:Offset(.7,1.3),child:Icon(icon,size:size*.58,color:Color(0xffd5e9df))),Icon(icon,size:size*.58,color:Colors.white)],
   ]))));
 }
-String serviceCaption(String id)=>switch(id){'fees'=>'Check school fees and breakdown','cgpa-calculator'=>'Calculate your CGPA instantly','personalized-timetable'=>'Create your study schedule','result'=>'Check your exam results','courses'=>'Access study materials','calendar'=>'View important dates and events','marketplace'=>'Buy and sell study essentials','mock'=>'Practise with past questions','exam-practice.html'||'pop-practice'=>'Written answers for POP courses','news'=>'Stay informed on campus news','course-summary'=>'Understand every unit','exam-summary'=>'Focus your revision',_=>'Explore student resources'};
+String serviceCaption(String id)=>switch(id){'lecture-centre'=>'Semester videos and offline lessons','smart-voice-reader'=>'Listen to course PDFs offline','growth-analytics'=>'Semester history and course results','fees'=>'Check school fees and breakdown','cgpa-calculator'=>'Calculate your CGPA instantly','personalized-timetable'=>'Create your study schedule','result'=>'Check your exam results','courses'=>'Access study materials','calendar'=>'View important dates and events','marketplace'=>'Buy and sell study essentials','mock'=>'Practise with past questions','exam-practice.html'||'pop-practice'=>'Written answers for POP courses','news'=>'Stay informed on campus news','course-summary'=>'Understand every unit','exam-summary'=>'Focus your revision',_=>'Explore student resources'};
 String serviceLabel(String id,String fallback)=>switch(id){'courses'=>'Course Materials','news'=>'News & Updates','course-summary'=>'Smart Course Summary','mock'=>'Mock e-Exam','exam-practice.html'||'pop-practice'=>'POP Exam Practice',_=>fallback};
 class LearningBanner extends StatelessWidget {
  const LearningBanner({super.key});

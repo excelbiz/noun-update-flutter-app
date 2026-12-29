@@ -44,3 +44,23 @@ wok(json_encode($empty['details'])==='{}','empty workspace details serialize as 
 invalid(fn()=>$service->save(9701,['account_id'=>'9700','details'=>[],'courses'=>[],'pins'=>[],'base_revision'=>0]),'switched account write rejected');
 $cleared=$service->save(9700,['account_id'=>'9700','details'=>[],'courses'=>[],'pins'=>[],'base_revision'=>2]);
 wok(json_encode($cleared['details'])==='{}','courses-only workspace is readable by mobile clients');
+
+// Semester rollover (first migration, cross-semester history, shared video enrolment).
+$pdo->exec(file_get_contents(__DIR__.'/../sql/semester-learning.sql'));
+$pdo->exec(file_get_contents(__DIR__.'/../sql/workspace-semesters-0.10.39.sql'));
+$id=98731;
+foreach(['nu_mobile_student_workspaces','nu_mobile_workspace_periods','nu_learning_enrolments'] as $table)$pdo->exec("DELETE FROM $table WHERE account_id=$id");
+$old=new NuStudentWorkspace($pdo,'2026_2');
+$prior=$old->get($id);
+$prior=$old->save($id,['semester'=>'2026_2','details'=>['Name'=>'Semester Test'],'courses'=>['PHS401','PHS403'],'pins'=>['fees'],'base_revision'=>$prior['revision']]);
+wok(count($prior['courses'])===2,'current courses synchronise');
+wok((int)$pdo->query("SELECT COUNT(*) FROM nu_learning_enrolments WHERE account_id=$id AND semester_key='2026_2'")->fetchColumn()===2,'lecture enrolment shares workspace');
+$new=new NuStudentWorkspace($pdo,'2027_1');$fresh=$new->get($id);
+wok($fresh['courses']===[]&&$fresh['details']->Name==='Semester Test'&&$fresh['pins']===['fees'],'rollover resets courses but retains profile and pins');
+wok($fresh['history'][0]['semester']==='2026_2'&&count($fresh['history'][0]['courses'])===2,'previous course list retained');
+$retried=false;try{$new->save($id,['semester'=>'2026_2','details'=>[],'courses'=>['PHS401'],'pins'=>[],'base_revision'=>$prior['revision']]);}catch(RuntimeException $e){$retried=$e->getMessage()==='WORKSPACE_CONFLICT';}
+wok($retried,'stale semester write rejected');
+$reported=$new->outcome($id,['semester'=>'2026_2','course'=>'PHS401','outcome'=>'passed']);
+wok($reported['history'][0]['outcomes']->PHS401==='passed','self-reported result stored');
+// The other router tests use the legacy fixture without a configured Mock semester.
+$pdo->exec('DROP TABLE nu_mobile_workspace_periods');

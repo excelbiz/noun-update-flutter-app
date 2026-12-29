@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
-import '../core/appearance.dart';
 import '../core/content_links.dart';
 import '../core/published_updates.dart';
 import '../widgets/native_ui.dart';
@@ -112,9 +111,7 @@ class _ArticlePageState extends State<ArticlePage> {
                               Align(alignment: AlignmentDirectional.topEnd, child: SafeArea(child: CloseButton(onPressed: () => Navigator.pop(context)))),
                             ]),
                           )),
-                          child: Appearance.instance.dataSaver
-                              ? const Center(child: Text('View article image'))
-                              : StoryArtwork(url: cover, cacheWidth: 1200, fit: BoxFit.contain),
+                          child: StoryArtwork(url: cover, cacheWidth: 1000, fit: BoxFit.contain),
                         )),
 
                     ),
@@ -477,7 +474,7 @@ class _ArticleImageState extends State<_ArticleImage> {
 
   @override
   Widget build(BuildContext context) {
-    if (Appearance.instance.dataSaver && !_requested) {
+    if (!_requested) {
       return OutlinedButton.icon(
         icon: const Icon(Icons.image_outlined),
         label: Text(widget.description.isEmpty ? 'Load image' : 'Load image · ${widget.description}'),

@@ -657,9 +657,18 @@ try {
         }
         failure(404,'LEARNING_ROUTE','This learning action is unavailable.');
     }
-    if ($route==='/workspace') {
+    if ($route==='/workspace'||$route==='/workspace/outcome') {
         require_once $root.'/nu-mobile/workspace/service.php';
-        $workspace=new NuStudentWorkspace($pdo);
+        $semester=null;
+        if(NuStudentWorkspace::periodEnabled($pdo)){
+            require_once $root.'/nu-mobile/semester-learning/service.php';
+            $semester=nu_learning_current_semester($nuConfig);
+        }
+        $workspace=new NuStudentWorkspace($pdo,$semester);
+        if($route==='/workspace/outcome'&&$method==='POST'){
+            try{response(['data'=>$workspace->outcome($accountId,$body)]);}
+            catch(InvalidArgumentException $e){failure(422,'INVALID_OUTCOME',$e->getMessage());}
+        }
         if ($method==='GET') response(['data'=>$workspace->get($accountId)]);
         if ($method==='POST') {
             try { response(['data'=>$workspace->save($accountId,$body)]); }
@@ -744,7 +753,12 @@ try {
     if ($method==='GET' && $route==='/app/bootstrap') {
         require_once $root.'/nu-mobile/workspace/service.php';
         require_once $root.'/nu-mobile/account-settings/service.php';
-        $bootstrapWorkspace=(new NuStudentWorkspace($pdo))->get($accountId);
+        $semester=null;
+        if(NuStudentWorkspace::periodEnabled($pdo)){
+            require_once $root.'/nu-mobile/semester-learning/service.php';
+            try{$semester=nu_learning_current_semester($nuConfig);}catch(NuFailure $e){/* Keep sign-in available without changing semester. */}
+        }
+        $bootstrapWorkspace=(new NuStudentWorkspace($pdo,$semester))->get($accountId);
         $bootstrapSettings=(new NuAccountSettings($pdo))->get($accountId);
         $walletWarning=null;
         try{$walletSnapshot=optionalWalletSnapshot($pdo,$accountId);}

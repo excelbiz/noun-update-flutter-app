@@ -44,6 +44,9 @@ class _StudyToolsCatalogueState extends State<StudyToolsCatalogue> {
         StudentRoute.materials ||
         StudentRoute.courses ||
         StudentRoute.studyHub ||
+        StudentRoute.lectures ||
+        StudentRoute.voiceReader ||
+        StudentRoute.growth ||
         StudentRoute.community =>
           'Study',
         StudentRoute.timetable ||

@@ -267,7 +267,7 @@ class ApiClient {
     final route=value.path;
     return route.startsWith('/semester-learning/')||route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
       ||route=='/app/notifications/config'||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
-      ||route.startsWith('/study-hub/')||route=='/referrals'||route=='/referrals/claim'||route=='/workspace'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
+      ||route.startsWith('/study-hub/')||route=='/referrals'||route=='/referrals/claim'||route=='/workspace'||route=='/workspace/outcome'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
       ||route.startsWith('/tma-solver/')||route=='/ads/config'||route=='/study-status/checkout'
@@ -293,7 +293,7 @@ class ApiClient {
     // where URL rewriting is disabled.
     if(route.path=='/project-writer'||route.path=='/course-summaries/catalogue'||route.path=='/exam-summaries'
       ||route.path=='/past-questions'||route.path=='/past-questions/pdf'
-      ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')||route.path=='/academic/assessments'){
+      ||route.path=='/tma-archive'||route.path.startsWith('/pop-practice')||(route.path=='/academic/assessments'||route.path=='/academic/semester')){
       return base.replace(path:'${base.path}/index.php',queryParameters:{...route.queryParameters,'route':route.path});
     }
     return Uri.parse('${AppConfig.apiBaseUrl}$path');
