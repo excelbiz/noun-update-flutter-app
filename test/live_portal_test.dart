@@ -72,6 +72,21 @@ class DirectoryApi extends ApiClient {
   }
 }
 
+class SemesterDirectoryApi extends DirectoryApi {
+  SemesterDirectoryApi(super.services);
+  @override
+  Future<Map<String,dynamic>> getJson(String path) async {
+    if (path == '/semester-learning/status') {
+      return {'data': {'account_id':'12','semester':'2027_1','price_kobo':700000,
+        'active':false,'courses':['PHS401'],'offline_until':'2027-01-01T00:00:00Z'}};
+    }
+    if (path == '/semester-learning/lessons') {
+      return {'data': {'semester':'2027_1','items':<dynamic>[]} };
+    }
+    return super.getJson(path);
+  }
+}
+
 class GlassVisualApi extends DirectoryApi{
   GlassVisualApi(super.services);
   @override Future<Map<String,dynamic>> getJson(String path)async{
@@ -416,7 +431,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final key=GlobalKey();
     await tester.pumpWidget(RepaintBoundary(key:key,child:NounUpdateApp(
-      home:LivePortal(apiClient:DirectoryApi(services),serviceBundle:ServiceBundle(jsonEncode(services))))));
+      home:LivePortal(apiClient:SemesterDirectoryApi(services),serviceBundle:ServiceBundle(jsonEncode(services))))));
     await tester.runAsync(()=>precacheImage(const AssetImage('assets/images/noun_update_logo.png'),tester.element(find.byType(LivePortal))));
     await tester.pumpAndSettle();
     expect(GreenGlass.of(tester.element(find.byType(LivePortal))),isNotNull);
@@ -433,6 +448,12 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Study Hub').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.text('Active semester · 2027_1'),findsOneWidget);
+    expect(find.text('Select my courses (1)'),findsOneWidget);
+    expect(find.text('Activate Study Hub · ₦7,000'),findsOneWidget);
+    await tester.ensureVisible(find.text('Study Hub activities'));
+    await tester.tap(find.text('Study Hub activities'));
     await tester.pumpAndSettle();
     expect(find.text('Study with Timi'),findsOneWidget);
     await tester.ensureVisible(find.text('Daily Study Tools'));

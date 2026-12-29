@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../core/app_support.dart';
 import 'package:video_player/video_player.dart';
 import '../core/api_client.dart';
 import '../core/app_config.dart';
@@ -39,6 +39,9 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !busy && downloading == null) refresh();
   }
+  Future<List<Map<String, dynamic>>> savedVideos() async {
+    try { return await store.list(); } catch (_) { return []; }
+  }
   Future<void> refresh() async {
     if (busy) return;
     setState(() { busy = true; error = null; });
@@ -46,15 +49,21 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
       final current = data(await widget.api.getJson('/semester-learning/status'));
       await store.rememberAccount(current['account_id'].toString());
       final library = data(await widget.api.getJson('/semester-learning/lessons'));
-      final saved = await store.list();
+      final saved = await savedVideos();
       if (!mounted) return;
       if (current['semester'] != library['semester']) {
         setState(() { status = null; error = 'The semester changed. Refresh to continue.'; });
         return;
       }
-      setState(() { status = current; lessons = rows(library['items']); downloads = saved; });
+      setState(() {
+        status = current;
+        lessons = rows(library['items']);
+        downloads = saved.where((item) => current['active'] == true &&
+          item['semester'] == current['semester'] &&
+          current['courses'] is List && (current['courses'] as List).contains(item['course_code'])).toList();
+      });
     } catch (e) {
-      final saved = await store.list();
+      final saved = await savedVideos();
       if (mounted) setState(() {
         status = null; lessons = []; downloads = saved; error = studentMessage(e);
       });
@@ -116,11 +125,11 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
     try {
       await widget.api.postJson('/semester-learning/request', {'semester': current['semester'], 'course': code});
       if (!mounted) return;
-      final uri = Uri.https('wa.me', '/' + AppConfig.supportWhatsAppNumber, {
-        'text': 'Hello NOUN Update Support, I request a Study Hub lecture for ' + code +
-            ' in ' + current['semester'].toString() + '. Please let me know when it is available.',
-      });
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      final contact = await SupportConfiguration.load(widget.api);
+      if (!mounted) return;
+      final opened = await contact.openWhatsApp(
+        'Hello NOUN Update Support, I request a Study Hub lecture for ' + code +
+            ' in ' + current['semester'].toString() + '. Request from NOUN Update Mobile App. Please let me know when it is available.');
       if (!opened && mounted) nuMessage(context, 'Request recorded. WhatsApp could not be opened.');
     } catch (e) {
       if (mounted) nuMessage(context, studentMessage(e));
@@ -137,7 +146,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
         lesson, expires, (count, total) {
           if (mounted && total != null && total > 0) setState(() => fraction = count / total);
         });
-      final saved = await store.list();
+      final saved = await savedVideos();
       if (mounted) setState(() => downloads = saved);
     } catch (e) {
       if (mounted) nuMessage(context, studentMessage(e, fallback: 'Download failed. Check connection and storage.'));
@@ -151,7 +160,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   }
   Future<void> remove(Map<String, dynamic> item) async {
     await store.remove(item);
-    final saved = await store.list();
+    final saved = await savedVideos();
     if (mounted) setState(() => downloads = saved);
   }
   @override
@@ -210,7 +219,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
       ],
       if (widget.legacy != null) TextButton.icon(
         onPressed: () => pushNu(context, widget.legacy!),
-        icon: const Icon(Icons.history), label: const Text('Previous Study Hub activities')),
+        icon: const Icon(Icons.history), label: const Text('Study Hub activities')),
       const Divider(height: 32),
       Text('Saved lectures', style: Theme.of(context).textTheme.titleLarge),
       if (downloads.isEmpty) const Text('No offline lectures saved on this account.'),
