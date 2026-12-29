@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../core/app_support.dart';
@@ -42,31 +43,38 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   Future<List<Map<String, dynamic>>> savedVideos() async {
     try { return await store.list(); } catch (_) { return []; }
   }
+  Future<void> loadSavedFor(Map<String, dynamic>? current) async {
+    try {
+      if (current != null) await store.rememberAccount(current['account_id'].toString());
+      final saved = await savedVideos();
+      if (!mounted || !identical(status, current)) return;
+      setState(() {
+        downloads = current == null ? saved : saved.where((item) =>
+          current['active'] == true && item['semester'] == current['semester'] &&
+          current['courses'] is List && (current['courses'] as List).contains(item['course_code'])).toList();
+      });
+    } catch (_) {
+      // Offline storage cannot block the online lesson catalogue.
+    }
+  }
   Future<void> refresh() async {
     if (busy) return;
     setState(() { busy = true; error = null; });
     try {
       final current = data(await widget.api.getJson('/semester-learning/status'));
-      await store.rememberAccount(current['account_id'].toString());
       final library = data(await widget.api.getJson('/semester-learning/lessons'));
-      final saved = await savedVideos();
       if (!mounted) return;
       if (current['semester'] != library['semester']) {
-        setState(() { status = null; error = 'The semester changed. Refresh to continue.'; });
+        setState(() { status = null; downloads = []; error = 'The semester changed. Refresh to continue.'; });
         return;
       }
-      setState(() {
-        status = current;
-        lessons = rows(library['items']);
-        downloads = saved.where((item) => current['active'] == true &&
-          item['semester'] == current['semester'] &&
-          current['courses'] is List && (current['courses'] as List).contains(item['course_code'])).toList();
-      });
+      setState(() { status = current; lessons = rows(library['items']); downloads = []; });
+      unawaited(loadSavedFor(current));
     } catch (e) {
-      final saved = await savedVideos();
-      if (mounted) setState(() {
-        status = null; lessons = []; downloads = saved; error = studentMessage(e);
-      });
+      if (mounted) {
+        setState(() { status = null; lessons = []; downloads = []; error = studentMessage(e); });
+        unawaited(loadSavedFor(null));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
