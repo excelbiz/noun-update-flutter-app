@@ -105,17 +105,29 @@ final class NuStudentWorkspace {
             $snapshots=array_column($known,null,'semester_key');
             foreach($byTerm as $key=>$codes)if(!isset($snapshots[$key])&&$key!==$term)$this->snapshot($accountId,$key,$codes);
             $hasOld=is_string($old)&&preg_match('/^20[0-9]{2}_[12]$/D',$old);
-            if($hasOld&&$old!==$term)$this->snapshot($accountId,$old,array_values(array_unique(array_merge($row['courses'],$byTerm[$old]??[]))));
-            if($old!==$term||!isset($snapshots[$term])){
-                // Unlabelled legacy selections are retained on first migration, never silently discarded.
-                $codes=$hasOld&&$old!==$term
-                    ? array_values(array_unique(array_merge($this->decoded($snapshots[$term]['courses_json']??null),$byTerm[$term]??[])))
-                    : array_values(array_unique(array_merge($row['courses'],$byTerm[$term]??[])));
+            // A committed workspace is authoritative, including an intentionally empty list.
+            // Never union legacy enrolments into a saved selection.
+            if($hasOld&&$old!==$term)$this->snapshot($accountId,$old,$row['courses']);
+            if($old===$term){
+                $codes=$row['courses'];
+            }elseif(isset($snapshots[$term])){
+                $codes=$this->decoded($snapshots[$term]['courses_json']);
+            }else{
+                // Only explicitly assigned enrolments for the target term may be restored.
+                $codes=$byTerm[$term]??[];
+            }
+            $codes=$this->normaliseCourses($codes);
+            if($old!==$term||!isset($snapshots[$term])||$codes!==$row['courses']){
                 $details['Session']=$term;$details['Semester']=str_ends_with($term,'_1')?'First Semester':'Second Semester';
                 $this->run('UPDATE nu_mobile_student_workspaces SET details_json=?,courses_json=?,revision=revision+1,updated_at=UTC_TIMESTAMP() WHERE account_id=?',[json_encode($details,JSON_THROW_ON_ERROR),json_encode($codes,JSON_THROW_ON_ERROR),$accountId]);
                 $this->snapshot($accountId,$term,$codes);
-                $this->syncEnrolments($accountId,$term,$codes);
+            }elseif($codes!==$this->decoded($snapshots[$term]['courses_json'])){
+                $this->snapshot($accountId,$term,$codes);
             }
+            $synced=array_values(array_filter($codes,static fn($code)=>strlen($code)<=16));
+            $existing=$byTerm[$term]??[];
+            sort($synced);sort($existing);
+            if($synced!==$existing)$this->syncEnrolments($accountId,$term,$codes);
             $row=$this->raw($accountId);
             $history=$this->run('SELECT semester_key,courses_json,outcomes_json FROM nu_mobile_workspace_periods WHERE account_id=? AND semester_key<>? ORDER BY semester_key DESC',[$accountId,$term])->fetchAll(PDO::FETCH_ASSOC);
             $row['semester']=$term;
@@ -147,11 +159,17 @@ final class NuStudentWorkspace {
         $stmt=$this->pdo->prepare("SELECT account_id,details_json,courses_json FROM nu_mobile_student_workspaces WHERE account_id IN ($marks)");
         $stmt->execute($ids);
         $scopes=[];
+        $snapshots=[];
+        if($this->semester!==null){
+            $q=$this->run("SELECT account_id,courses_json FROM nu_mobile_workspace_periods WHERE semester_key=? AND account_id IN ($marks)",[$this->semester,...$ids]);
+            $snapshots=$q->fetchAll(PDO::FETCH_KEY_PAIR);
+        }
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $scopes[(int)$row['account_id']]=[
-                'details'=>$this->decoded($row['details_json']),
-                'courses'=>$this->decoded($row['courses_json']),
-            ];
+            $details=$this->decoded($row['details_json']);
+            $courses=$this->decoded($row['courses_json']);
+            if($this->semester!==null&&($details['Session']??null)!==$this->semester)
+                $courses=$this->decoded($snapshots[$row['account_id']]??null);
+            $scopes[(int)$row['account_id']]=['details'=>$details,'courses'=>$courses];
         }
         return $scopes;
     }

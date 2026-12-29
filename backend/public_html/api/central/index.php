@@ -23,13 +23,33 @@ function optionalWalletSnapshot(PDO $pdo,int $accountId): array {
     $stmt->execute([$walletId]);
     $wallet=$stmt->fetch(PDO::FETCH_ASSOC);
     if(!$wallet)return ['wallet_id'=>$walletId,'wallet'=>null];
-    $history=$pdo->prepare('SELECT ledger_reference,entry_type,amount_minor,currency,description,service_code,created_at FROM nu_cwallet_ledger WHERE wallet_user_id=? ORDER BY id DESC LIMIT 50');
-    $history->execute([$walletId]);
-    $transactions=[];
-    foreach($history->fetchAll(PDO::FETCH_ASSOC) as $row){
-        $transactions[]=['reference'=>$row['ledger_reference'],'type'=>$row['entry_type'],'amount_kobo'=>(int)$row['amount_minor'],'currency'=>$row['currency'],'title'=>$row['description'] ?: $row['entry_type'],'service'=>$row['service_code'],'created_at'=>$row['created_at'],'status'=>'posted'];
+    $wallet=['balance_kobo'=>(int)$wallet['balance_minor'],'currency'=>$wallet['currency'],'status'=>$wallet['status']];
+    try {
+        $history=walletLedgerPage($pdo,$walletId,50,null);
+        $wallet['transactions']=$history['items'];
+        $wallet['history_next']=$history['next_cursor'];
+    } catch (Throwable $error) {
+        // Do not hide a valid balance when the ledger service is temporarily unavailable.
+        error_log('[CENTRAL MOBILE WALLET HISTORY] '.get_class($error).' '.$error->getCode());
+        $wallet['history_warning']='Transaction history is temporarily unavailable. Refresh or contact support.';
     }
-    return ['wallet_id'=>$walletId,'wallet'=>['balance_kobo'=>(int)$wallet['balance_minor'],'currency'=>$wallet['currency'],'status'=>$wallet['status'],'transactions'=>$transactions]];
+    return ['wallet_id'=>$walletId,'wallet'=>$wallet];
+}
+function walletLedgerPage(PDO $db,int $walletId,int $limit,?string $before): array {
+    $limit=max(1,min(50,$limit));
+    $sql="SELECT id,ledger_reference,entry_type,amount_minor,currency,description,service_code,created_at
+          FROM nu_cwallet_ledger WHERE wallet_user_id=? AND currency='NGN'";
+    $args=[$walletId];
+    if($before!==null){$sql.=' AND id<?';$args[]=$before;}
+    $stmt=$db->prepare($sql.' ORDER BY id DESC LIMIT '.($limit+1));$stmt->execute($args);
+    $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);$more=count($rows)>$limit;
+    if($more)array_pop($rows);
+    $items=[];
+    foreach($rows as $row)$items[]=['id'=>(string)$row['id'],'reference'=>$row['ledger_reference'],'type'=>$row['entry_type'],
+        'amount_kobo'=>(int)$row['amount_minor'],'currency'=>$row['currency'],'title'=>$row['description']?:$row['entry_type'],
+        'service'=>$row['service_code'],'created_at'=>$row['created_at'],'status'=>'posted'];
+    return ['items'=>$items,'next_cursor'=>$more?(string)$rows[count($rows)-1]['id']:null];
+
 }
 function verifiedAccountEmail(PDO $pdo,int $accountId): ?string {
     $stmt=$pdo->prepare('SELECT email FROM nu_accounts WHERE id=? AND email_verified_at IS NOT NULL');
@@ -190,16 +210,24 @@ try {
     }
     if (str_starts_with($route,'/community/')) {
         $posting=($release['moderated_posts']??false)===true;
+        // Chat is a separate moderated conversation, not a public post or status.
+        $generalChat=($release['pause_general_chat']??false)!==true;
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/community/service.php';
-        $studentWorkspace=new NuStudentWorkspace($pdo);
+        $semester=null;$periodUnavailable=false;
+        if(NuStudentWorkspace::periodEnabled($pdo)){
+            require_once $root.'/nu-mobile/semester-learning/service.php';
+            try{$semester=nu_learning_current_semester($nuConfig);}catch(NuFailure $e){$periodUnavailable=true;}
+        }
+        $studentWorkspace=new NuStudentWorkspace($pdo,$semester);
         $community=new NuCommunity($nuConfig,$studentWorkspace);
         $workspace=$studentWorkspace->get($accountId);
+        if($periodUnavailable)$workspace['courses']=[];
         $rooms=NuCommunity::rooms($workspace);
-        if ($method==='GET' && $route==='/community/rooms') response(['data'=>$community->profile($accountId,$rooms)]);
+        if ($method==='GET' && $route==='/community/rooms') response(['data'=>['semester'=>$semester,'general_chat_enabled'=>$generalChat]+$community->profile($accountId,$rooms)]);
         if ($method==='POST' && $route==='/community/terms') {
             $community->accept($accountId,$body['version']??null);
-            response(['data'=>$community->profile($accountId,$rooms)]);
+            response(['data'=>['semester'=>$semester,'general_chat_enabled'=>$generalChat]+$community->profile($accountId,$rooms)]);
         }
         if ($method==='GET' && $route==='/community/updates') {
             response(['data'=>['posting_enabled'=>$posting]+$community->updates($accountId,$rooms,($_GET['posts_only']??null)!=='1')]);
@@ -237,11 +265,11 @@ try {
             if ($method==='GET' && $action==='messages') {
                 $after=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
                 if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the conversation to continue.');
-                response(['data'=>['posting_enabled'=>$room!=='general'||$posting]+$community->messages($accountId,$room,$after)]);
+                response(['data'=>['posting_enabled'=>$room!=='general'||$generalChat]+$community->messages($accountId,$room,$after)]);
             }
             if ($method==='POST' && ($action==='messages' || $action==='attachment')) {
                 $category=($communityUpload?$_POST:$body)['category']??'chat';
-                if (!$posting && ($room==='general'||in_array($category,['post','status'],true))) {
+                if ((!$posting&&in_array($category,['post','status'],true)) || (!$generalChat&&$room==='general'&&$category==='chat')) {
                     failure(403,'POSTING_PAUSED','Posting is paused while moderation is unavailable.');
                 }
                 if ($communityUpload && ((int)($_SERVER['CONTENT_LENGTH']??0)>NuCommunity::MAX_MEDIA+65536 || !$_FILES)) {
@@ -803,6 +831,18 @@ try {
                 'account_settings_sync'=>true,
             ]
         ]]);
+    }
+    if($method==='GET'&&$route==='/wallet/history'){
+        $walletId=centralLinkedWalletUser($pdo,$accountId);
+        if($walletId<1)failure(409,'WALLET_LINK_REQUIRED','Your account needs a wallet link. Please contact support.');
+        $before=$_GET['before']??null;
+        if($before!==null&&(!is_string($before)||!preg_match('/^[1-9][0-9]{0,19}$/D',$before)))failure(422,'WALLET_CURSOR','Refresh the transaction history.');
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        $walletDb=nu_cwallet_pdo();
+        $active=$walletDb->prepare("SELECT 1 FROM nu_cwallet_users WHERE id=? AND status='active'");
+        $active->execute([$walletId]);
+        if(!$active->fetchColumn())failure(409,'WALLET_UNAVAILABLE','Your wallet is not available. Please contact support.');
+        response(['data'=>['account_id'=>(string)$accountId]+walletLedgerPage($walletDb,$walletId,50,$before)]);
     }
     // Only recognised money routes may enter the existing wallet gate.
     if(!(($method==='GET' && $route==='/wallet') || ($method==='POST' && $route==='/premium/purchase')))

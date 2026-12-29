@@ -10,10 +10,14 @@ import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
 
 class SemesterLearningScreen extends StatefulWidget {
-  const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy, this.lectureOnly=false, this.onCourses});
+  const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy, this.legacyBuilder, this.lectureOnly=false, this.onCourses, this.refreshCourses, this.currentCourses, this.currentSemester});
   final ApiClient api;
   final Future<bool> Function()? onSignIn;
   final Widget? legacy;
+  final Widget Function(List<String>,String)? legacyBuilder;
+  final Future<void> Function()? refreshCourses;
+  final List<String>? Function()? currentCourses;
+  final String? Function()? currentSemester;
   final bool lectureOnly;
   final Future<void> Function()? onCourses;
   @override
@@ -53,7 +57,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
       final saved = await savedVideos();
       if (!mounted || !identical(status, current)) return;
       setState(() {
-        downloads = current == null ? saved : saved.where((item) =>
+        downloads = current == null ? saved.where((item)=>widget.currentSemester?.call()!=null&&item['semester']==widget.currentSemester?.call()&&(widget.currentCourses?.call()?.contains(item['course_code'])??false)).toList() : saved.where((item) =>
           current['active'] == true && item['semester'] == current['semester'] &&
           current['courses'] is List && (current['courses'] as List).contains(item['course_code'])).toList();
       });
@@ -65,7 +69,10 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
     if (busy) return;
     setState(() { busy = true; error = null; });
     try {
+      try{await widget.refreshCourses?.call();}catch(_){}
       final current = data(await widget.api.getJson('/semester-learning/status'));
+      final local=widget.currentCourses?.call();
+      if(local!=null&&widget.currentSemester?.call()==current['semester']){current['courses']=(current['courses'] as List? ?? []).where((code)=>local.contains(code)).toList();}
       final library = data(await widget.api.getJson('/semester-learning/lessons'));
       if (!mounted) return;
       if (current['semester'] != library['semester']) {
@@ -77,7 +84,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
     } catch (e) {
       if (mounted) {
         setState(() { status = null; lessons = []; downloads = []; error = studentMessage(e); });
-        unawaited(loadSavedFor(null));
+        if(StudyCoachStore.temporary(e))unawaited(loadSavedFor(null));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -159,8 +166,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
         lesson, expires, (count, total) {
           if (mounted && total != null && total > 0) setState(() => fraction = count / total);
         });
-      final saved = await savedVideos();
-      if (mounted) setState(() => downloads = saved);
+      await loadSavedFor(current);
     } catch (e) {
       if (mounted) nuMessage(context, studentMessage(e, fallback: 'Download failed. Check connection and storage.'));
     } finally {
@@ -173,8 +179,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   }
   Future<void> remove(Map<String, dynamic> item) async {
     await store.remove(item);
-    final saved = await savedVideos();
-    if (mounted) setState(() => downloads = saved);
+    await loadSavedFor(status);
   }
   @override
   Widget build(BuildContext context) {
@@ -206,13 +211,24 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
           else const Text('Sign in with an account that already has semester access.'),
         ] else ...[
           const SizedBox(height: 14),
+          if(!widget.lectureOnly && (widget.legacyBuilder!=null||widget.legacy!=null))
+            NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              const NuTitle('Your learning journey',subtitle:'Follow a course pathway, practise with short activities and review your progress.'),
+              FilledButton.icon(
+                onPressed:chosen.isEmpty?null:()=>pushNu(context,widget.legacyBuilder?.call(chosen,'${current['semester']}')??widget.legacy!),
+                icon:const Icon(Icons.school_rounded),label:const Text('Study Hub activities')),
+            ])),
           Text('Lecture videos', style: Theme.of(context).textTheme.titleLarge),
           if (chosen.isEmpty) const Text('Select your registered courses to see available lectures.'),
           for (final code in chosen) ...[
             Padding(padding: const EdgeInsets.only(top: 14, bottom: 4),
               child: Text(code, style: Theme.of(context).textTheme.titleMedium)),
+            if(!widget.lectureOnly && widget.legacyBuilder!=null)
+              OutlinedButton.icon(onPressed:()=>pushNu(context,widget.legacyBuilder!.call([code],'${current['semester']}')),
+                icon:const Icon(Icons.route_outlined),label:Text('Learn and practise $code')),
             if (!lessons.any((row) => row['course_code'] == code))
-              const Text('No lectures published yet. Request this course below.'),
+              TextButton.icon(onPressed:()=>requestResource(code),icon:const Icon(Icons.support_agent),
+                label:const Text('No lectures yet · Request this course')),
             for (final row in lessons.where((l) => l['course_code'] == code))
               ListTile(leading: const Icon(Icons.play_circle_outline),
                 title: Text(row['title'].toString()),
@@ -230,9 +246,6 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
       if (downloading != null) ...[
         Text('Saving lecture ' + downloading!), LinearProgressIndicator(value: fraction),
       ],
-      if (active && !widget.lectureOnly && widget.legacy != null) TextButton.icon(
-        onPressed: () => pushNu(context, widget.legacy!),
-        icon: const Icon(Icons.history), label: const Text('Study Hub activities')),
       const Divider(height: 32),
       Text('Saved lectures', style: Theme.of(context).textTheme.titleLarge),
       if (downloads.isEmpty) const Text('No offline lectures saved on this account.'),

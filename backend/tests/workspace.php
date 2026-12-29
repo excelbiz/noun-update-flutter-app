@@ -62,5 +62,13 @@ $retried=false;try{$new->save($id,['semester'=>'2026_2','details'=>[],'courses'=
 wok($retried,'stale semester write rejected');
 $reported=$new->outcome($id,['semester'=>'2026_2','course'=>'PHS401','outcome'=>'passed']);
 wok($reported['history'][0]['outcomes']->PHS401==='passed','self-reported result stored');
+$current=$new->save($id,['semester'=>'2027_1','details'=>(array)$reported['details'],'courses'=>['PHS405'],'pins'=>['fees'],'base_revision'=>$reported['revision']]);
+$pdo->exec("INSERT INTO nu_learning_enrolments(account_id,semester_key,course_code) VALUES($id,'2027_1','PHS401')");
+$clean=$new->get($id);
+wok($clean['courses']===['PHS405'],'stale enrolment cannot re-add removed course');
+wok((int)$pdo->query("SELECT COUNT(*) FROM nu_learning_enrolments WHERE account_id=$id AND semester_key='2027_1'")->fetchColumn()===1,'stale lecture enrolments are reconciled');
+wok($new->communityScopes([$id])[$id]['courses']===['PHS405'],'community scope contains only current selection');
+$cleared=$new->save($id,['semester'=>'2027_1','details'=>(array)$clean['details'],'courses'=>[],'pins'=>['fees'],'base_revision'=>$clean['revision']]);
+wok($cleared['courses']===[]&&$cleared['history'][0]['courses']===['PHS401','PHS403'],'clearing current selection preserves previous semester archive');
 // The other router tests use the legacy fixture without a configured Mock semester.
 $pdo->exec('DROP TABLE nu_mobile_workspace_periods');

@@ -121,6 +121,7 @@ final class NuSemesterLearning {
     public function video(PDO $walletDb,int $id,bool $download,string $expected): array {
         $semester=$this->expect($expected);
         if (!$this->term($walletDb,$semester)) throw new NuFailure(403,'HUB_REQUIRED','Activate Study Hub for this semester.');
+        if(NuStudentWorkspace::periodEnabled($this->db))(new NuStudentWorkspace($this->db,$semester))->get($this->account);
         $row=$this->run($this->db,'SELECT v.* FROM nu_learning_videos v JOIN nu_learning_enrolments e ON e.course_code=v.course_code
             WHERE v.id=? AND v.published=1 AND e.account_id=? AND e.semester_key=?',
             [$id,$this->account,$semester])->fetch(PDO::FETCH_ASSOC);

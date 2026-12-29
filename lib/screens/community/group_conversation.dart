@@ -80,6 +80,7 @@ class _GroupConversationState extends State<GroupConversation>
   bool get _archive => widget.room['local_only'] == true;
   bool get _direct => _roomDetails['kind'] == 'direct';
   late bool _posting=_room!='general';
+  bool _permissionChecked=false;
   bool get _canWrite => _posting &&
       !_archive &&
       (!_direct ||
@@ -150,7 +151,7 @@ class _GroupConversationState extends State<GroupConversation>
       final data = unpack(
         await widget.api.getJson('$_route/messages?after=$_cursor'),
       );
-      if(_current && _room=='general')setState(()=>_posting=data['posting_enabled']==true);
+      if(_current)setState((){_permissionChecked=true;if(data['posting_enabled'] is bool)_posting=data['posting_enabled']==true;});
       if (!_current || _clearing) return;
       _retryAfter = null;
       final removed = (data['removed'] as List? ?? [])
@@ -212,7 +213,7 @@ class _GroupConversationState extends State<GroupConversation>
       if (error.code == 'NETWORK_UNAVAILABLE' || (error.statusCode ?? 0) >= 500) {
         _retryAfter = DateTime.now().add(const Duration(seconds: 30));
       }
-      if (_current) setState(() => _error = error);
+      if (_current) setState(() { _error = error; if(error is ApiException && (error.code=='COMMUNITY_ROOM'||error.code=='POSTING_PAUSED')){_posting=false;_permissionChecked=true;} });
     } catch (_) {
       if (_current)
         setState(
@@ -1394,7 +1395,7 @@ class _GroupConversationState extends State<GroupConversation>
                           itemBuilder: (context, i) => _bubble(visible[i]),
                         ),
                 ),
-                if(!_posting)const SafeArea(child:Text('General chat is currently read-only.')),
+                if(!_posting)SafeArea(child:Padding(padding:const EdgeInsets.all(8),child:Text(_permissionChecked?'Chat is temporarily paused by the administrator.':'Checking chat availability…'))),
                 if (!restricted && _canWrite && !_searching) _buildComposer(),
               ],
             ),

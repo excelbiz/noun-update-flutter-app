@@ -18,11 +18,14 @@ class StudentCommunity extends StatefulWidget {
     required this.api,
     required this.accountId,
     required this.onSignIn,
+    this.currentCourses, this.refreshCourses,
   });
 
   final ApiClient api;
   final String? accountId;
   final Future<String?> Function() onSignIn;
+  final List<String>? Function()? currentCourses;
+  final Future<void> Function()? refreshCourses;
 
   @override
   State<StudentCommunity> createState() => _StudentCommunityState();
@@ -83,6 +86,7 @@ class _StudentCommunityState extends State<StudentCommunity>
           _directory = stored;
           _chats = chats;
         });
+      try {await widget.refreshCourses?.call();} catch (_) {}
       final fresh = unpack(await widget.api.getJson('/community/rooms'));
       if (!mounted || session != widget.api.sessionGeneration) return;
       if (fresh['member_id'] != account)
@@ -95,18 +99,8 @@ class _StudentCommunityState extends State<StudentCommunity>
         }
         if (next.length != original.length) await vault.saveBlocks(next);
       }
-      final live = [...records(fresh['rooms']), ...records(fresh['inbox'])];
-      final liveIds = live.map((room) => room['id']).toSet();
-      for (final old in [
-        ...records(stored['rooms']),
-        ...records(stored['inbox']),
-      ]) {
-        final id = old['id'] as String;
-        if (liveIds.contains(id) || chats.containsKey(id)) continue;
-        final history = await vault.room(id);
-        if (records(history['messages']).isNotEmpty)
-          await vault.rememberChat(id, {'room': old});
-      }
+      final live = [...records(fresh['rooms']).where(_eligible), ...records(fresh['inbox'])];
+      // Keep the local chat database for history, but never resurrect departed groups.
       await vault.saveDirectory(fresh);
       final latest = await vault.chats();
       if (!mounted || session != widget.api.sessionGeneration) return;
@@ -350,7 +344,13 @@ class _StudentCommunityState extends State<StudentCommunity>
     _ => Icons.forum_outlined,
   };
 
+  bool _eligible(Map<String,dynamic> room){
+    if(room['kind']!='course')return true;
+    final chosen=widget.currentCourses?.call();
+    return chosen==null||chosen.any((c)=>'course-${c.toLowerCase()}'==room['id']);
+  }
   Future<void> _openRoom(Map<String, dynamic> room) async {
+    if(!_eligible(room)){await _load();return;}
     final vault = _vault;
     if (vault == null || _conversationOpen) return;
     _conversationOpen = true;
@@ -441,14 +441,15 @@ class _StudentCommunityState extends State<StudentCommunity>
   Widget build(BuildContext context) {
     final directory = _directory;
     final accepted = directory?['accepted'] == true;
-    final groups = records(directory?['rooms']);
+    final groups = records(directory?['rooms']).where(_eligible).toList();
     final private = records(directory?['inbox']);
     final live = [...groups, ...private].map((room) => room['id']).toSet();
     final offline = [
       for (final entry in _chats.entries)
         if (!live.contains(entry.key) &&
             entry.value is Map &&
-            (entry.value as Map)['room'] is Map)
+            (entry.value as Map)['room'] is Map &&
+            ((entry.value as Map)['room'] as Map)['kind']=='direct')
           {
             ...Map<String, dynamic>.from((entry.value as Map)['room'] as Map),
             'local_only': true,
@@ -548,7 +549,7 @@ class _StudentCommunityState extends State<StudentCommunity>
               if (_offline)
                 const Padding(
                   padding: EdgeInsets.only(bottom: 8),
-                  child: Text('Offline · your saved chats are available'),
+                  child: Text('Offline · your saved current groups and private chats are available'),
                 ),
               Wrap(
                 spacing: 8,

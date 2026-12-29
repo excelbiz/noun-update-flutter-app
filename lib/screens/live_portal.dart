@@ -1,4 +1,5 @@
 import 'storage_data.dart';
+import 'wallet_history.dart';
 import 'student_search.dart';
 import '../core/app_config.dart';
 import '../core/app_support.dart';
@@ -456,13 +457,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
   final upcoming=route==StudentRoute.studyHub?dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull:null;
   final page=switch(route){
-   StudentRoute.lectures=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,lectureOnly:true,onCourses:_courses),
+   StudentRoute.lectures=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,lectureOnly:true,onCourses:_courses,refreshCourses:_syncCourseSelection,currentCourses:()=>workspace.currentCourses,currentSemester:()=>workspace.period?.sessionKey),
    StudentRoute.voiceReader=>MaterialLibrary(api:api,userId:uid,voiceReader:true),
    StudentRoute.growth=>SemesterGrowthPage(workspace:workspace),
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
-   StudentRoute.studyHub=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,onCourses:_courses,
-    legacy:SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
-    courses:List<String>.of(workspace.courses),onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools()),
+   StudentRoute.studyHub=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,onCourses:_courses,refreshCourses:_syncCourseSelection,currentCourses:()=>workspace.currentCourses,currentSemester:()=>workspace.period?.sessionKey,
+    legacyBuilder:(codes,term)=>SyncedStudyHub(api:api,signedIn:profile!=null,onSignIn:_signInForStudy,
+    courses:codes,semester:term,onCourses:_courses,onFreeTools:()=>_push(_dailyStudyTools()),
     nextExam:upcoming,onExamPractice:upcoming==null||!const {'pop','e_exam'}.contains(upcoming.format)?null:()=>
       _service({'id':upcoming.format=='pop'?'pop-practice':'mock',
         'label':upcoming.format=='pop'?'POP Exam Practice':'Mock e-Exam',
@@ -596,8 +597,27 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  }
  Future<void> _openWallet() async {
   if((!AppConfig.playStoreEdition&&!await _firstUse('wallet'))||!mounted)return;
-  if(_glass){await _push(NuPage(title:'Wallet & Transactions',child:_glassWallet()));}
+  if(profile!=null&&!widget.preview)unawaited(_refreshWallet());
+  if(_glass){await _push(NuPage(title:'Wallet & Transactions',actions:[IconButton(onPressed:_refreshWallet,tooltip:'Refresh wallet',icon:const Icon(Icons.refresh))],child:_glassWallet()));}
   else{setState(()=>tab=_bold?5:4);}
+ }
+ bool _walletRefreshing=false;
+ Future<void> _refreshWallet()async{
+   final account=profile?['id']?.toString();
+   if(_walletRefreshing||account==null||widget.preview)return;
+   _walletRefreshing=true;
+   final generation=api.sessionGeneration;
+   try{
+     final fresh=unpack(await api.getJson('/wallet'));
+     if(!mounted||generation!=api.sessionGeneration||profile?['id']?.toString()!=account)return;
+     if(fresh['balance_kobo']==null)throw const ApiException('Wallet could not refresh.');
+     final previous=wallet;
+     setState((){
+       wallet={...fresh,if(fresh['transactions'] is! List && previous?['transactions'] is List)'transactions':previous!['transactions']};
+       _walletFilter=0;accountError=fresh['history_warning'] as String?;
+     });
+   }catch(e){if(mounted&&generation==api.sessionGeneration&&profile?['id']?.toString()==account)setState(()=>accountError=studentMessage(e));}
+   finally{_walletRefreshing=false;if(mounted)_walletUpdates.value++;}
  }
  String get _walletLabel=>wallet==null?'—':(_bold||_tech)?editorialMoney(wallet!['balance_kobo']):naira(wallet!['balance_kobo']);
  List<Map<String,dynamic>> get _quickServices=>[for(final id in (SkinTokens.of(context).skin==AppSkin.elegantEditorial?['past-questions','courses','personalized-timetable','exam-summary']:_bold?['fees','past-questions','mock','exam-summary']:['fees','calendar','courses','exam-summary']))...services.where((s)=>s['id']==id).take(1)];
@@ -639,11 +659,13 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
      GlassRow(icon:Icons.support_agent_rounded,title:'Wallet support',compact:true,
        onTap:()=>_openSupport(SupportContext(category:SupportCategory.wallet,origin:'wallet',transaction:pendingReference))),
      if(pendingReference!=null)OutlinedButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Check pending payment')),
-     const NuTitle('Transaction History'),
+     NuTitle('Transaction History',trailing:TextButton(onPressed:_walletHistory,child:const Text('View all'))),
+     if(wallet?['history_warning']!=null)NuPanel(child:Text('${wallet!['history_warning']}')),
+     if(_walletRefreshing)const LinearProgressIndicator(),
      GlassSegments(labels:const ['All','Credits','Debits','Payments'],selected:_walletFilter,
        onSelected:(i){_walletFilter=i;_walletUpdates.value++;}),
      const SizedBox(height:7),
-     if(wallet!=null&&items.isEmpty)const NuPanel(child:Text('No transactions match this filter.')),
+     if(wallet!=null&&wallet?['transactions'] is List&&items.isEmpty&&!_walletRefreshing&&wallet?['history_warning']==null)const NuPanel(child:Text('No transactions match this filter.')),
      for(final entry in items)GlassRow(icon:type(entry)=='credit'?Icons.south_west_rounded:
         type(entry)=='debit'?Icons.north_east_rounded:Icons.receipt_long_outlined,
        title:'${entry['title']??'Wallet transaction'}',subtitle:'${entry['created_at']??''}',
@@ -756,7 +778,10 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   ],
  )));
 
- Widget _communityPage()=>StudentCommunity(api:api,accountId:profile?['id']?.toString(),onSignIn:() async {
+ Future<void> _syncCourseSelection()async{
+   if(workspace.canSync&&workspace.scope==profile?['id']?.toString())await workspace.load();
+ }
+ Widget _communityPage()=>StudentCommunity(api:api,accountId:profile?['id']?.toString(),currentCourses:()=>workspace.currentCourses,refreshCourses:_syncCourseSelection,onSignIn:() async {
    if(!await _signInForStudy())return null;
    return profile?['id']?.toString();
  });
@@ -973,7 +998,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   else ...[
    NuPanel(child:Row(children:[PremiumProfileAvatar(name:'${profile!['name']}',size:64),const SizedBox(width:15),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${profile!['name']}',style:const TextStyle(fontSize:21,fontWeight:FontWeight.w800)),Text('${profile!['email']}',style:const TextStyle(fontSize:12))])),IconButton(tooltip:'Edit profile',onPressed:()=>_push(NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount()),icon:const Icon(Icons.edit_outlined))])),
    if(accountError!=null)AsyncError(accountError!,_loadAccount),
-   CentralWalletCard(balance:wallet==null?'—':naira(wallet!['balance_kobo']),onFund:_fundDialog,onTools:()=>setState(()=>tab=2),onHistory:()=>_push(NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(18),children:[for(final t in records(wallet?['transactions']))NuPanel(child:ListTile(title:Text('${t['title']}'),subtitle:Text('${t['created_at']}'),trailing:Text(naira(t['amount_kobo'])))),if(records(wallet?['transactions']).isEmpty)const Text('No wallet transactions yet.')])))),
+   CentralWalletCard(balance:wallet==null?'—':naira(wallet!['balance_kobo']),onFund:_fundDialog,onTools:()=>setState(()=>tab=2),onHistory:_walletHistory),
    NuTitle('My tools & purchases'),NuPanel(padding:0,child:Column(children:[for(final t in [('course-summary','Smart Course Summary','Understand your course, unit by unit'),('exam-summary','Exam Summary','Focused resources for revision'),('study-hub','Study Hub','Your materials, notes and progress')])ListTile(leading:GlossIcon(serviceIcon(t.$1),color:serviceColour(t.$1),size:38),title:Text(t.$2,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w800)),subtitle:Text(t.$3,style:const TextStyle(fontSize:10)),trailing:const Icon(Icons.chevron_right,size:18),onTap:()=>_service({'id':t.$1,'label':t.$2}))])),
    if(pendingReference!=null)NuPanel(child:Column(children:[const Text('A payment is awaiting confirmation.'),SelectableText(pendingReference!,style:const TextStyle(fontSize:11)),TextButton(onPressed:busy?null:()=>_run(_recheck),child:const Text('Recheck payment'))])),
    NuTitle('My account'),NuPanel(padding:0,child:Column(children:[ListTile(leading:Icon(Icons.description_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('My Exam Summaries'),trailing:const Icon(Icons.chevron_right),onTap:()=>_push(OrdersPage(api:api))),ListTile(leading:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary),title:const Text('Profile details'),trailing:const Icon(Icons.chevron_right),onTap:()=>_push(NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount())),if(PremiumService.instance.isPremium)ListTile(leading:Icon(Icons.auto_awesome_outlined,color:Theme.of(context).colorScheme.primary),title:const Text('Profile style'),subtitle:const Text('Premium frame and profile appearance'),trailing:const Icon(Icons.chevron_right),onTap:()=>_push(ProfileCosmeticsPage(api:api,name:'${profile!['name']}')).then((_)=>setState((){})))])),
@@ -1087,7 +1112,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   if(SkinTokens.of(context).skin!=AppSkin.elegantEditorial)return _standardProfile();
   void settings()=>_push(AppearanceSettings(api:api),introduction:guideForService('settings'));
   void edit()=>profile==null?_setup():_push(NativeProfile(api:api,name:'${profile!['name']}')).then((_)=>_loadAccount());
-  void history()=>_push(NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(18),children:[for(final t in records(wallet?['transactions']))NuPanel(child:ListTile(title:Text('${t['title']}'),subtitle:Text('${t['created_at']}'),trailing:Text(naira(t['amount_kobo'])))),if(records(wallet?['transactions']).isEmpty)const Text('No wallet transactions yet.')])));
+  void history()=>_walletHistory();
   return ListView(key:const PageStorageKey('profile'),padding:const EdgeInsets.fromLTRB(16,14,16,28),children:[
    EditorialWallet(balance:wallet==null?'—':editorialMoney(wallet!['balance_kobo']),signedIn:profile!=null,onFund:profile==null?_login:_fundDialog,onPremium:()=>_push(PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount)),onHistory:history,transactions:records(wallet?['transactions'])),
    if(accountError!=null)AsyncError(accountError!,_loadAccount),
@@ -1115,7 +1140,11 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
    const EditorialHeading('Help & support'),_guideButton(),const WhatsAppSupport(),const EditorialPanel(child:SelectableText('NOUN Update Educational Consultant\ninfo@nounupdate.com\nWhatsApp: +234 916 627 2869\n\nIndependent student support. Not an official arm of the National Open University of Nigeria.')),
   ]);
  }
- void _walletHistory()=>_push(NuPage(title:'Wallet history',child:ListView(padding:const EdgeInsets.all(16),children:[BoldTransactions(rows:records(wallet?['transactions']),onAll:()=>Navigator.pop(context))])));
+ void _walletHistory() async {
+  if(!await _signInForStudy()||!mounted)return;
+  final account=profile?['id']?.toString();if(account==null)return;
+  await _push(WalletHistoryPage(api:api,accountId:account,initial:records(wallet?['transactions'])));
+ }
  Widget _boldWallet()=>ListView(key:const PageStorageKey('wallet'),padding:const EdgeInsets.fromLTRB(16,8,16,24),children:[
   BoldBalanceStrip(balance:_walletLabel,signedIn:profile!=null,onTopUp:profile==null?_login:_fundDialog),const SizedBox(height:14),
   BoldMembershipBanner(onOpen:()=>_push(PremiumPage(api:api,onSignIn:_signInForStudy,onWalletChanged:_loadAccount))),

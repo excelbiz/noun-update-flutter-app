@@ -24,12 +24,13 @@ class SyncedStudyHub extends StatefulWidget {
   const SyncedStudyHub({
     super.key, required this.api, required this.onSignIn, required this.signedIn,
     required this.courses, required this.onFreeTools, required this.onCourses,
-    this.nextExam, this.onExamPractice,
+    this.nextExam, this.onExamPractice, this.semester,
   });
   final ApiClient api;
   final Future<bool> Function() onSignIn;
   final bool signedIn;
   final List<String> courses;
+  final String? semester;
   final VoidCallback onFreeTools, onCourses;
   final TimetableEntry? nextExam;
   final VoidCallback? onExamPractice;
@@ -74,7 +75,10 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
     }
   }
 
+  bool _selected(Object? course)=>course is String&&widget.courses.contains(course);
+  bool _activityAllowed(Object? row)=>row is Map&&_selected(row['course']??row['course_code']);
   Future<void> _openActivity(Map row, {bool sample = false, bool coached = false}) async {
+    if(!sample&&!_activityAllowed(row))return;
     while (mounted) {
       final module = int.tryParse('${row['module']}');
       if (module == null || module < 1) return;
@@ -88,7 +92,7 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
         final current=await _account;
         final next=current['next'];
         if(current['offline']==true)return;
-        if(!mounted || next is! Map || int.tryParse('${next['module']}')==module)return;
+        if(!mounted || next is! Map || !_activityAllowed(next) || int.tryParse('${next['module']}')==module)return;
         row=next;
         coached=false;
       } catch (_) { return; }
@@ -96,6 +100,7 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
   }
 
   Future<void> _openCourse(String course) async {
+    if(!_selected(course))return;
     await pushNu(context, StudyCoursePath(api:widget.api,course:course));
     if(mounted)await _refresh();
   }
@@ -167,16 +172,16 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
       builder: (context, snapshot) {
         final ready = snapshot.connectionState == ConnectionState.done;
         final status = snapshot.data ?? {};
-        final active = status['active'] == true;
+        final active = status['active'] == true && (widget.semester==null||status['semester']==widget.semester);
         final linked = status['linked'] == true;
         final offline = status['offline'] == true;
         final sample = status['coach_sample'];
-        final next = status['next'];
+        final next = _activityAllowed(status['next'])?status['next']:null;
         final expires = DateTime.tryParse('${status['expires_at'] ?? ''}');
         final courses = <String, Map<String, dynamic>>{
           for (final code in widget.courses.where((code) => RegExp(r'^[A-Z]{2,8}[0-9]{3,4}$').hasMatch(code)))
             code: {'course_code':code},
-          for (final row in records(status['courses'])) if (row['course_code'] is String)
+          for (final row in records(status['courses'])) if (_selected(row['course_code']))
             row['course_code'] as String: row,
         };
         final canContinue=ready&&active&&!offline&&next is Map;
@@ -209,10 +214,10 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
               if (offline) ...[
                 if (active) GlassRow(icon:Icons.checklist_rounded,title:'Daily revision plan',onTap:()=>_dailyPlan(next is Map?next:null)),
                 const NuTitle('Downloaded activities', subtitle: 'Available until your offline access expires.'),
-                for (final lesson in records(status['offline_lessons']))
+                for (final lesson in records(status['offline_lessons']).where(_activityAllowed))
                   GlassRow(icon: Icons.offline_pin_outlined, title: '${lesson['title']}', subtitle: '${lesson['course']}',
                     onTap: () => _openActivity(lesson, coached: true, sample: lesson['sample'] == true)),
-                for (final lesson in records(status['offline_sprints']))
+                for (final lesson in records(status['offline_sprints']).where(_activityAllowed))
                   GlassRow(icon:Icons.offline_pin_outlined,title:'${lesson['title']}',subtitle:'${lesson['course']}',
                     onTap:()=>_openActivity({...lesson,'module':lesson['id']})),
                 if (records(status['offline_lessons']).isEmpty && records(status['offline_sprints']).isEmpty)

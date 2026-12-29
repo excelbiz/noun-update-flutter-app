@@ -223,9 +223,18 @@ try{
     check($status===404,'A student outside a course room cannot retrieve its messages');
     $chatBody=['request_id'=>str_repeat('4',32),'kind'=>'text','text'=>'Fixture course discussion'];
     $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_REMOVE(features_json,'$.mobile_release') WHERE id=1");
-    [$status,$paused]=request('/community/rooms/general/messages','POST',$chatBody);
-    check($status===403 && $paused['error']['code']==='POSTING_PAUSED','General publishing defaults to off without moderation');
+    [$status,$general]=request('/community/rooms/general/messages');
+    check($status===200&&$general['data']['posting_enabled']===true,'General chat is writable independently of public posts');
+    [$status,$sentGeneral]=request('/community/rooms/general/messages','POST',['request_id'=>md5('general-chat'),'kind'=>'text','text'=>'Welcome to NOUN General']);
+    check($status===200&&!empty($sentGeneral['data']['id']),'Students can send ordinary messages in General');
+    [$status,$paused]=request('/community/rooms/general/messages','POST',['request_id'=>md5('public-post'),'kind'=>'text','text'=>'Public post','category'=>'post']);
+    check($status===403&&$paused['error']['code']==='POSTING_PAUSED','Public posts still require moderation');
     $gate=$pdo->prepare("UPDATE nu_mobile_configuration SET features_json=JSON_SET(features_json,'$.mobile_release',CAST(? AS JSON)) WHERE id=1");
+    $gate->execute([json_encode(['pause_general_chat'=>true])]);
+    [$status,$general]=request('/community/rooms/general/messages');
+    check($status===200&&$general['data']['posting_enabled']===false,'An administrator can pause General chat');
+    [$status,$paused]=request('/community/rooms/general/messages','POST',$chatBody);
+    check($status===403&&$paused['error']['code']==='POSTING_PAUSED','A paused General chat rejects new messages');
     $gate->execute([json_encode(['moderated_posts'=>true,'pause_pop'=>true])]);
     [$status,$paused]=request('/pop-bank/generate','POST',[]);
     check($status===503 && $paused['error']['code']==='SERVICE_PAUSED','Paused generation stops before provider access');
@@ -570,6 +579,21 @@ PHP);
         wallet_user_id INT,provider VARCHAR(20),purpose VARCHAR(20),status VARCHAR(20),currency CHAR(3),
         metadata_json JSON,expires_at DATETIME,credited_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     touch($root.'/wallet-ready');
+    [$status,$ledger]=request('/wallet/history');
+    check($status===200&&$ledger['data']['account_id']==='1'&&count($ledger['data']['items'])>=1,'Wallet history uses the actual posted central ledger');
+    [$status,$otherLedger]=request('/wallet/history',identity:'b');
+    check($status===200&&$otherLedger['data']['account_id']==='2'&&$otherLedger['data']['items']===[],'Wallet history is isolated to the authenticated account');
+    [$status]=request('/wallet/history',query:['before'=>'bad']);
+    check($status===422,'Invalid wallet history cursor is rejected');
+    $walletRow=$pdo->query("SELECT id FROM nu_cwallet_accounts WHERE wallet_user_id=101")->fetchColumn();
+    $entry=$pdo->prepare("INSERT INTO nu_cwallet_ledger(wallet_account_id,wallet_user_id,ledger_reference,entry_type,amount_minor,balance_before_minor,balance_after_minor,idempotency_key,description) VALUES(?,101,?,'credit',0,30000,30000,?,'Ledger paging fixture')");
+    for($i=0;$i<51;$i++)$entry->execute([$walletRow,'page-fixture-'.$i,'page-fixture-'.$i]);
+    [$status,$ledger]=request('/wallet/history');
+    check($status===200&&count($ledger['data']['items'])===50&&is_string($ledger['data']['next_cursor']),'Wallet history returns a bounded page and cursor');
+    [$status,$older]=request('/wallet/history',query:['before'=>$ledger['data']['next_cursor']]);
+    check($status===200&&count($older['data']['items'])>=2&&$older['data']['next_cursor']===null&&!array_intersect(array_column($older['data']['items'],'id'),array_column($ledger['data']['items'],'id')),'Older wallet transactions paginate without duplicates');
+    $pdo->exec("DELETE FROM nu_cwallet_ledger WHERE ledger_reference LIKE 'page-fixture-%'");
+
     $pdo->exec("CREATE TABLE nutma_answer_requests(id INT PRIMARY KEY,wallet_user_id INT,course_code VARCHAR(20),
         tma CHAR(1),state VARCHAR(20),encrypted_answer TEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
     $tmaAnswer=['answer_text'=>'Fixture TMA answer','answer_label'=>'B','confidence_score'=>91,'material_page'=>12];

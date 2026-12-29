@@ -110,6 +110,7 @@ final class NuStudyHubMobile
     public function membership(array $legacy): array {
         if ($this->semesterScope===null) return $legacy;
         // Offline copies may live at most 72 hours after the latest online verification.
+        if(($this->semesterScope['active']??true)!==true)return array_replace($legacy,['semester'=>$this->semesterScope['semester']]);
         return ['is_premium'=>true,'expires_at'=>gmdate('Y-m-d H:i:s',time()+72*3600),
             'semester'=>$this->semesterScope['semester']];
     }
@@ -566,21 +567,26 @@ function nu_mobile_study_hub(PDO $studyDb,mixed $geminiKeys): never
     $identity=$emailQuery->fetch(PDO::FETCH_ASSOC)?:[];
     $email=$identity['email']??null;
     $scope=null;
-    // The new semester entitlement is separate from the legacy 30-day membership.
-    // If its optional bridge is not installed, existing legacy access continues unchanged.
+    // Once the semester workspace migration is installed, fail closed for unverified
+    // course membership even if the wallet or calendar is temporarily unavailable.
+    require_once $root.'/nu-mobile/workspace/service.php';
+    $strict=NuStudentWorkspace::periodEnabled($authDb);
+    if($strict)$scope=['semester'=>null,'courses'=>[],'active'=>false];
     try {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/semester-learning/service.php';
-        require_once $root.'/includes/central-wallet-bootstrap.php';
         $semester=nu_learning_current_semester($nuConfig??($GLOBALS['nuConfig']??[]));
+        $courses=$strict?(new NuStudentWorkspace($authDb,$semester))->get($accountId)['courses']:[];
+        if(!$strict){
+            $enrol=$authDb->prepare('SELECT course_code FROM nu_learning_enrolments WHERE account_id=? AND semester_key=?');
+            $enrol->execute([$accountId,$semester]);$courses=$enrol->fetchAll(PDO::FETCH_COLUMN);
+        }
+        if($strict)$scope=['semester'=>$semester,'courses'=>$courses,'active'=>false];
+        require_once $root.'/includes/central-wallet-bootstrap.php';
         $walletDb=nu_cwallet_pdo();
         $term=$walletDb->prepare('SELECT 1 FROM nu_learning_terms WHERE account_id=? AND semester_key=?');
         $term->execute([$accountId,$semester]);
-        if ($term->fetchColumn()) {
-            $enrol=$authDb->prepare('SELECT course_code FROM nu_learning_enrolments WHERE account_id=? AND semester_key=?');
-            $enrol->execute([$accountId,$semester]);
-            $scope=['semester'=>$semester,'courses'=>$enrol->fetchAll(PDO::FETCH_COLUMN)];
-        }
+        if($term->fetchColumn())$scope=['semester'=>$semester,'courses'=>$courses,'active'=>true];
     } catch (Throwable $error) {
         error_log('[STUDY HUB SEMESTER BRIDGE] '.get_class($error));
     }

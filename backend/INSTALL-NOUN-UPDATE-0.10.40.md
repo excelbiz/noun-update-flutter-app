@@ -1,0 +1,11 @@
+# NOUN Update 0.10.40 — wallet, community and active-semester Study Hub
+
+Install on top of 0.10.39. Back up the Central Account database and existing PHP files first. This package does not change pricing, wallet balances, past purchases or video storage.
+
+1. If already installed, retain the 0.10.39 workspace semester migration. Otherwise import the included idempotent `sql/workspace-semesters-0.10.39.sql` into the Central Account database after the earlier companion and semester-learning migrations. Then upload the five matching paths in `public_html/` to cPanel, replacing their existing versions. Do not replace private settings or video files.
+2. Verify the Mock admin active semester setting. My Courses is now the authoritative list; old and removed course enrolments are no longer merged into it. Legacy course lists without an explicit semester may need to be reselected. Prior semester registrations and reported outcomes remain archived.
+3. Wallet history: sign in and open Wallet → Wallet history, verify the balance and latest actual credits/debits against the website, and load older pages. A ledger failure should show a retry option rather than claim an empty history.
+4. Community: accept the group rules and send a text message to NOUN General. General chat is normally enabled; the Mobile App Management page has a separate "Pause NOUN General chat" switch. Public posts and student statuses retain their existing moderation switch. Removed course study groups must no longer appear or authorize group messages after course removal syncs.
+5. Study Hub and Lecture Centre: select only current-semester courses in My Courses. Verify learning paths, practice activities and videos are limited to these courses. Account activation is still ₦7,000 per semester; the existing Play edition rules remain in force.
+6. Do not change the production semester just to test rollover. In staging, change to a new semester and confirm the new selection starts empty unless previously saved for that term; past grades and registrations remain in Growth Analytics.
+7. Existing lecture uploads, voice-reader and notification credentials are unchanged. Test on a signed-in Android device after installing the matching APK. General chat includes the existing moderation, reporting, blocking, rate limits and community rules.

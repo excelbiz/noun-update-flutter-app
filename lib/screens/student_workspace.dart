@@ -85,6 +85,7 @@ class StudentWorkspace extends ChangeNotifier {
     await _persist();notifyListeners();
   }
   AcademicPeriod? get period=>_serverPeriod;
+  List<String>? get currentCourses=>period==null?null:List<String>.unmodifiable(courses);
   Future<void> _refreshPeriod() async {
     try {
       final data=unpack(await api.getJson(canSync?'/semester-learning/current':'/academic/semester'));
@@ -155,7 +156,9 @@ class StudentWorkspace extends ChangeNotifier {
     syncing=true;
     try{
       final generation=_generation;
-      final remote=bootstrapRemote??await _remote();
+      var remote=bootstrapRemote??await _remote();
+      final bootTerm=AcademicPeriod.fromKey(remote['semester']);
+      if(bootstrapRemote!=null&&period!=null&&bootTerm!=null&&bootTerm.sessionKey!=period!.sessionKey){remote=await _remote();}
       if(generation!=_generation)return;
       _checkOwner(remote);
       final exists=remote['exists']==true;
