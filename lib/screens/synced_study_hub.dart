@@ -179,7 +179,6 @@ class _SyncedStudyHubState extends State<SyncedStudyHub> {
           for (final row in records(status['courses'])) if (row['course_code'] is String)
             row['course_code'] as String: row,
         };
-        final amount = status['amount_kobo'];
         final canContinue=ready&&active&&!offline&&next is Map;
         final tinted=FilledButton.styleFrom(backgroundColor:sprintGold,foregroundColor:sprintGreen,
           minimumSize:const Size(0,49),textStyle:const TextStyle(fontWeight:FontWeight.w800));

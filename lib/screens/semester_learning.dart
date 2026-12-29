@@ -70,7 +70,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
       onRequest: (code) => requestResource(code)));
     if (saved == true && mounted) await refresh();
   }
-  Future<void> activate() async {
+  Future<void> activateLearning() async {
     final current = status;
     if (current == null || busy || AppConfig.playStoreEdition) return;
     final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -180,7 +180,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
           const SizedBox(height: 12),
           const Text('Activate Study Hub for ₦7,000 per semester. New lecture videos are added gradually.'),
           if (!AppConfig.playStoreEdition)
-            FilledButton(onPressed: busy ? null : activate, child: const Text('Activate Study Hub · ₦7,000'))
+            FilledButton(onPressed: busy ? null : activateLearning, child: const Text('Activate Study Hub · ₦7,000'))
           else const Text('Sign in with an account that already has semester access.'),
         ] else ...[
           const SizedBox(height: 14),

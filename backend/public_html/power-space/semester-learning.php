@@ -130,7 +130,7 @@ try {
 <title>Semester Learning | Power Space</title>
 <style>body{font:16px system-ui;background:#f3f7f1;color:#173829;margin:0}main{max-width:900px;margin:auto;padding:20px}section{background:white;padding:20px;margin:14px 0;border-radius:14px}input,button{font:inherit;padding:9px;margin:4px;border:1px solid #b7cabc;border-radius:7px}button{background:#075637;color:white;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid #ddd}</style>
 <main><a href="/power-space/mobile-app-management.php">Mobile App Management</a>
-<h1>Semester Learning</h1><p>The active semester is controlled in <a href="/mock_admin.php">Mock Admin → System Settings</a>.</p><p>Manage the course catalogue and private lecture library.</p>
+<p><a href="/power-space/mobile-push-notifications.php">Mobile push notifications</a></p><h1>Semester Learning</h1><p>The active semester is controlled in <a href="/mock_admin.php">Mock Admin → System Settings</a>.</p><p>Manage the course catalogue and private lecture library.</p>
 <?php if ($message!==''): ?><section role="status"><?= slh($message) ?></section><?php endif ?>
 <section><h2>Course catalogue</h2><form method="post">
 <input type="hidden" name="csrf" value="<?= slh($csrf) ?>"><input type="hidden" name="action" value="course">
