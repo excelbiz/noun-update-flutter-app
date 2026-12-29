@@ -491,7 +491,7 @@ class _NativeStudyState extends State<NativeStudy>{
  @override Widget build(BuildContext context)=>NuPage(title:code,actions:[
   ResourceBookmarkButton(api:widget.api,userId:widget.userId,resource:courseBookmark(code)),
  ],child:ListView(padding:const EdgeInsets.all(16),children:[
-  GlassHero(title:code,subtitle:title.isEmpty?'Course material':title,icon:Icons.menu_book_outlined),
+  GlassHero(title:title.isEmpty?code:'$code · $title',subtitle:'Course material',icon:Icons.menu_book_outlined),
   const SizedBox(height:12),
   GlassAction(label:'Open PDF reader',icon:Icons.picture_as_pdf_outlined,onPressed:()=>pushNu(context,
    NativePdf(api:widget.api,path:'/materials/${widget.row['id']}/pdf',title:code))),
