@@ -260,7 +260,6 @@ class _CourseSelectionState extends State<_CourseSelection> {
   List<Map<String, dynamic>> items = [];
   String? error;
   bool busy = false;
-  Timer? _periodPoll;
   int request = 0;
   @override
   void initState() { super.initState(); search(); }
@@ -398,7 +397,6 @@ class _LessonCheckState extends State<_LessonCheck> {
   Map<String, dynamic>? check, result;
   int? selected;
   bool busy = false;
-  Timer? _periodPoll;
   String? error;
   Future<void> load() async {
     setState(() { busy = true; error = null; });
