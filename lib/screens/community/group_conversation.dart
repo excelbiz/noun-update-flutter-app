@@ -213,7 +213,7 @@ class _GroupConversationState extends State<GroupConversation>
       if (error.code == 'NETWORK_UNAVAILABLE' || (error.statusCode ?? 0) >= 500) {
         _retryAfter = DateTime.now().add(const Duration(seconds: 30));
       }
-      if (_current) setState(() { _error = error; if(error is ApiException && (error.code=='COMMUNITY_ROOM'||error.code=='POSTING_PAUSED')){_posting=false;_permissionChecked=true;} });
+      if (_current) setState(() { _error = error; if(error.code=='COMMUNITY_ROOM'||error.code=='POSTING_PAUSED'){_posting=false;_permissionChecked=true;} });
     } catch (_) {
       if (_current)
         setState(
