@@ -11,6 +11,7 @@ import 'community_vault.dart';
 import 'community_updates.dart';
 import 'community_statuses.dart';
 import 'group_conversation.dart';
+import 'room_rank_badge.dart';
 
 class StudentCommunity extends StatefulWidget {
   const StudentCommunity({
@@ -395,6 +396,26 @@ class _StudentCommunityState extends State<StudentCommunity>
         room['kind'] == 'direct' &&
         room['incoming'] == true &&
         room['state'] == 'pending';
+    if(room['id']=='general'){
+      final scheme=Theme.of(context).colorScheme;
+      final info=room['update_room'] is Map?room['update_room'] as Map:null;
+      return NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          CircleAvatar(radius:24,backgroundColor:scheme.primaryContainer,child:Icon(Icons.forum_rounded,color:scheme.onPrimaryContainer)),
+          const SizedBox(width:12),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Update Room',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
+            Text(_unread(room)?'New messages · campus-wide chat':'Meet students across NOUN',style:Theme.of(context).textTheme.bodySmall),
+          ])),
+        ]),
+        const SizedBox(height:10),
+        if(info?['my_rank'] is Map)Wrap(crossAxisAlignment:WrapCrossAlignment.center,spacing:8,children:[
+          const Text('Your rank'),RoomRankBadge(rank:info!['my_rank'] as Map),
+        ]),
+        const SizedBox(height:10),
+        FilledButton.icon(onPressed:()=>_openRoom(room),icon:const Icon(Icons.meeting_room_outlined),label:const Text('Enter Update Room')),
+      ]));
+    }
     return NuPanel(
       padding: 0,
       child: ListTile(
@@ -441,7 +462,10 @@ class _StudentCommunityState extends State<StudentCommunity>
   Widget build(BuildContext context) {
     final directory = _directory;
     final accepted = directory?['accepted'] == true;
-    final groups = records(directory?['rooms']).where(_eligible).toList();
+    final groups = records(directory?['rooms']).where(_eligible).map((room)=>room['id']=='general'?{
+      ...room,'title':'Update Room','subtitle':'Campus-wide ranked student chat',
+      if(directory?['update_room'] is Map) 'update_room':directory!['update_room'],
+    }:room).toList();
     final private = records(directory?['inbox']);
     final live = [...groups, ...private].map((room) => room['id']).toSet();
     final offline = [
@@ -468,6 +492,8 @@ class _StudentCommunityState extends State<StudentCommunity>
             )
             .toList()
           ..sort((a, b) {
+            if(a['id']=='general'&&b['id']!='general')return -1;
+            if(b['id']=='general'&&a['id']!='general')return 1;
             final aPinned = (_chats[a['id']] as Map?)?['pinned'] == true;
             final bPinned = (_chats[b['id']] as Map?)?['pinned'] == true;
             if (aPinned != bPinned) return aPinned ? -1 : 1;

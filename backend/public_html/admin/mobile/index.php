@@ -34,7 +34,7 @@ function moneyInput(string $key):int{$v=textInput($key,16);if(!preg_match('/^\d{
 function dateInput(string $key,bool $dateOnly=false):?string{$v=textInput($key,25);if($v==='')return null;$format=$dateOnly?'Y-m-d':'Y-m-d\TH:i';$d=DateTimeImmutable::createFromFormat('!'.$format,$v,new DateTimeZone('UTC'));if(!$d||$d->format($format)!==$v)throw new InvalidArgumentException('Enter a valid date.');return $d->format($dateOnly?'Y-m-d':'Y-m-d H:i:s');}
 function row(PDO $db,string $sql,array $args=[]):array{$s=$db->prepare($sql);$s->execute($args);return $s->fetch(PDO::FETCH_ASSOC)?:[];}
 $releaseOptions=['moderated_posts'=>'Enable public posts and group statuses with active moderation',
- 'pause_general_chat'=>'Pause NOUN General chat (emergency moderation control)','pause_mock'=>'Pause new mock starts','pause_pop'=>'Pause new POP generation','pause_solver'=>'Pause new TMA answers'];
+ 'pause_general_chat'=>'Pause Update Room (emergency moderation control)','pause_mock'=>'Pause new mock starts','pause_pop'=>'Pause new POP generation','pause_solver'=>'Pause new TMA answers'];
 $message='';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  try{

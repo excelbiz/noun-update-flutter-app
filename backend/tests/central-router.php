@@ -7,6 +7,15 @@ $pdo = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', 'test-o
 $pdo->exec('CREATE DATABASE IF NOT EXISTS nu_mobile_router_test CHARACTER SET utf8mb4');
 $pdo->exec('USE nu_mobile_router_test');
 $pdo->exec("CREATE TABLE IF NOT EXISTS nu_accounts (id BIGINT UNSIGNED PRIMARY KEY, email VARCHAR(191) NOT NULL, email_verified_at TIMESTAMP NULL) ENGINE=InnoDB");
+if(!$pdo->query("SHOW COLUMNS FROM nu_accounts LIKE 'status'")->fetch())$pdo->exec("ALTER TABLE nu_accounts ADD status VARCHAR(20) NOT NULL DEFAULT 'active'");
+$pdo->exec(file_get_contents(dirname(__DIR__).'/sql/study-arena-0.10.41.sql'));
+$pdo->exec(file_get_contents(dirname(__DIR__).'/sql/update-room-0.10.42.sql'));
+$pdo->exec('DELETE FROM nu_arena_awards');
+$pdo->exec('DELETE FROM nu_update_room_presence');
+// Fixture values are synthetic awarded totals: no production rows or wallet credit.
+$pdo->exec("INSERT INTO nu_arena_awards(match_id,account_id,rival_id,semester_key,course_code,alias,xp,reward_xp,day_key) VALUES
+ ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,2,'2027_1','GST111','Fixture',8500,0,'2026-12-30'),
+ ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',2,1,'2027_1','GST111','Other',250,0,'2026-12-30')");
 $pdo->exec("INSERT IGNORE INTO nu_accounts (id,email) VALUES(1,'fixture@example.test'),(2,'other@example.test'),(3,'separate@example.test')");
 $pdo->exec('CREATE TABLE IF NOT EXISTS nu_auth_sessions(token_hash CHAR(64) PRIMARY KEY, revoked_at DATETIME NULL, expires_at DATETIME NOT NULL)');
 $pdo->exec('DELETE FROM nu_auth_sessions');
@@ -39,11 +48,11 @@ mkdir($root.'/nu-mobile/academic',0700,true);
 mkdir($root.'/nu-mobile/study-commerce',0700,true);
 mkdir($root.'/nu-mobile/tma',0700,true);
 mkdir($root.'/nu-mobile/support',0700,true);
-foreach (['mock','pop-practice','migrations'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
+foreach (['mock','pop-practice','migrations','arena'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
 foreach (['mock-native.sql','mock-website-sync.sql','pop-mobile-grading.sql'] as $migration) {
     copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
 }
-foreach (['support/service.php','community/sharing.php','academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
+foreach (['arena/service.php','community/update-room.php','support/service.php','community/sharing.php','academic/course-code.php','academic/classification.php','content.php','core.php','bootstrap.php','editorial.php','account-auth.php',
     'premium-papers.php','paper-reader.php','render-paper.py','admin-access.php','study-commerce/wallet.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
@@ -219,14 +228,22 @@ try{
     check($status===403,'Community chat requires acceptance of the group rules');
     [$status]=request('/community/terms','POST',['version'=>2]);
     check($status===200,'The signed-in student can accept the community rules');
+    [$status,$directory]=request('/community/rooms');
+    check($status===200&&$directory['data']['rooms'][0]['id']==='general'&&$directory['data']['rooms'][0]['title']==='Update Room'
+        &&$directory['data']['update_room']['my_rank']['name']==='Veteran','Update Room keeps old room ID and actual rank');
     [$status]=request('/community/rooms/course-cit341/messages',identity:'b');
     check($status===404,'A student outside a course room cannot retrieve its messages');
     $chatBody=['request_id'=>str_repeat('4',32),'kind'=>'text','text'=>'Fixture course discussion'];
     $pdo->exec("UPDATE nu_mobile_configuration SET features_json=JSON_REMOVE(features_json,'$.mobile_release') WHERE id=1");
     [$status,$general]=request('/community/rooms/general/messages');
     check($status===200&&$general['data']['posting_enabled']===true,'General chat is writable independently of public posts');
-    [$status,$sentGeneral]=request('/community/rooms/general/messages','POST',['request_id'=>md5('general-chat'),'kind'=>'text','text'=>'Welcome to NOUN General']);
-    check($status===200&&!empty($sentGeneral['data']['id']),'Students can send ordinary messages in General');
+    [$status,$sentGeneral]=request('/community/rooms/general/messages','POST',['request_id'=>md5('general-chat'),'kind'=>'text','text'=>'Welcome to Update Room','rank'=>['stage'=>15,'name'=>'Hall of Fame']]);
+    check($status===200&&!empty($sentGeneral['data']['id'])&&$sentGeneral['data']['rank']['name']==='Veteran',
+        'Update Room chat returns the server-awarded rank, ignores client spoofing');
+    check((int)$pdo->query('SELECT COUNT(*) FROM nu_update_room_presence')->fetchColumn()===0,'Background reads do not advertise presence');
+    [$status,$liveRoom]=request('/community/rooms/general/messages',query:['room_presence'=>'1']);
+    check($status===200&&$liveRoom['data']['room_members'][0]['rank']['name']==='Veteran'
+        &&$liveRoom['data']['items'][0]['rank']['name']==='Veteran','Update Room roster and message badges use actual Arena rank');
     [$status,$paused]=request('/community/rooms/general/messages','POST',['request_id'=>md5('public-post'),'kind'=>'text','text'=>'Public post','category'=>'post']);
     check($status===403&&$paused['error']['code']==='POSTING_PAUSED','Public posts still require moderation');
     $gate=$pdo->prepare("UPDATE nu_mobile_configuration SET features_json=JSON_SET(features_json,'$.mobile_release',CAST(? AS JSON)) WHERE id=1");
@@ -292,6 +309,10 @@ try{
     check($status===200&&$private['data']['mine'],'Both members can now send messages');
     [$status]=request('/community/blocks','POST',['student_id'=>'1','blocked'=>true],identity:'b');
     check($status===200,'A student can block a private sender');
+    [$status,$roomB]=request('/community/rooms/general/messages',identity:'b',query:['room_presence'=>'1']);
+    check($status===200&&!in_array('1',array_column($roomB['data']['room_members'],'id'),true),'Blocked member hidden from room roster');
+    [$status,$roomA]=request('/community/rooms/general/messages',query:['room_presence'=>'1']);
+    check($status===200&&!in_array('2',array_column($roomA['data']['room_members'],'id'),true),'Room roster respects both directions of blocking');
     [$status]=request('/community/rooms/'.$directRoom.'/messages','POST',$chat('blocked','This message should be stopped'));
     check($status===403,'Blocking stops private messages at the server');
     $centre=array_column($community['data']['rooms'],null,'kind')['centre']['id'];

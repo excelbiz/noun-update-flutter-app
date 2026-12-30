@@ -1,4 +1,4 @@
-"""Package the 0.10.41 server replacements and matching Flutter source."""
+"""Package the 0.10.42 server replacements and matching Flutter source."""
 import argparse
 import csv
 import io
@@ -6,10 +6,13 @@ from pathlib import Path
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
 
-VERSION = "0.10.41"
+VERSION = "0.10.42"
 BASE = "669deb06db876e8eecda961215b66a94cb6fa73b"
-INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.41.md"
+INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.42.md"
 FILES = {
+    'sql/update-room-0.10.42.sql': 'Update Room recent active member roster',
+    'public_html/nu-mobile/community/update-room.php': 'Server-owned rank badges and recent activity',
+    'public_html/nu-mobile/community/service.php': 'Update Room title, existing message history and block-aware roster',
     'sql/study-arena-0.10.41.sql': 'Arena matches, presence, game XP, claims and budgets',
     'public_html/api/central/index.php': 'Authenticated semester-gated Study Arena routes',
     'public_html/admin/mobile/index.php': 'Study Arena administration link',

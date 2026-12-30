@@ -12,6 +12,7 @@ import '../../core/appearance.dart';
 import '../../widgets/native_ui.dart';
 import 'community_vault.dart';
 import 'community_text.dart';
+import 'room_rank_badge.dart';
 
 enum _VoiceFinish { discard, send, preview }
 
@@ -77,6 +78,13 @@ class _GroupConversationState extends State<GroupConversation>
   bool _updatingChat = false;
   bool _clearing = false;
 
+  Map? _myRoomRank;
+  List<Map<String,dynamic>> _roomMembers=[];
+  List<dynamic> _roomLevels=[];
+  DateTime? _roomPresenceSent,_roomPresenceReceived;
+  bool get _updateRoom=>_room=='general';
+  bool get _presenceFresh=>_roomPresenceReceived!=null&&DateTime.now().difference(_roomPresenceReceived!)<const Duration(seconds:90);
+
   bool get _archive => widget.room['local_only'] == true;
   bool get _direct => _roomDetails['kind'] == 'direct';
   late bool _posting=_room!='general';
@@ -98,6 +106,11 @@ class _GroupConversationState extends State<GroupConversation>
   void initState() {
     super.initState();
     _session = widget.api.sessionGeneration;
+    final initial=widget.room['update_room'];
+    if(initial is Map){
+      _myRoomRank=initial['my_rank'] is Map?initial['my_rank'] as Map:null;
+      _roomLevels=initial['levels'] is List?initial['levels'] as List:[];
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
   }
@@ -148,8 +161,11 @@ class _GroupConversationState extends State<GroupConversation>
     _fetching = true;
     final since = _cursor;
     try {
+      // Heartbeat piggybacks on a normal delta poll, at most once per 21 seconds.
+      final announce=_updateRoom&&(_roomPresenceSent==null||DateTime.now().difference(_roomPresenceSent!)>=const Duration(seconds:21));
+      if(announce)_roomPresenceSent=DateTime.now();
       final data = unpack(
-        await widget.api.getJson('$_route/messages?after=$_cursor'),
+        await widget.api.getJson('$_route/messages?after=$_cursor${announce?'&room_presence=1':''}'),
       );
       if(_current)setState((){_permissionChecked=true;if(data['posting_enabled'] is bool)_posting=data['posting_enabled']==true;});
       if (!_current || _clearing) return;
@@ -181,7 +197,8 @@ class _GroupConversationState extends State<GroupConversation>
         final id = update['id'];
         if (byId.containsKey(id)) {
           byId[id as String] = {...byId[id]!, 'my_reaction': update['my_reaction'],
-            'reaction_counts': update['reaction_counts']};
+            'reaction_counts': update['reaction_counts'],
+            if(update['rank'] is Map) 'rank':update['rank']};
         }
       }
       for (final row in incoming) {
@@ -192,13 +209,21 @@ class _GroupConversationState extends State<GroupConversation>
         ..sort((a, b) => _position(b).compareTo(_position(a)));
       final next = data['cursor'] as int? ?? _cursor;
       setState(() {
+        if(_updateRoom){
+          if(data['room_rank'] is Map)_myRoomRank=data['room_rank'] as Map;
+          if(data['room_levels'] is List)_roomLevels=data['room_levels'] as List;
+          if(data['room_members'] is List){
+            _roomMembers=records(data['room_members']);
+            _roomPresenceReceived=DateTime.now();
+          }
+        }
         _messages = merge;
         _cursor = next;
         if (data['direct'] is Map)
           _roomDetails = Map<String, dynamic>.from(data['direct'] as Map);
         _error = null;
       });
-      if (incoming.isNotEmpty || removed.isNotEmpty || next != since)
+      if (incoming.isNotEmpty || removed.isNotEmpty || next != since || (_updateRoom&&announce))
         await _save();
       if (next > since) await widget.vault.rememberChat(_room, {'seen': next});
       if (data['has_more'] == true) {
@@ -977,7 +1002,12 @@ class _GroupConversationState extends State<GroupConversation>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!mine)
+                  if(_updateRoom)
+                    Wrap(spacing:7,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
+                      Text(mine?'You':'${row['sender']}',style:TextStyle(fontWeight:FontWeight.w800,color:scheme.primary)),
+                      RoomRankBadge(rank:row['rank'] is Map?row['rank'] as Map:mine?_myRoomRank:null,compact:true),
+                    ])
+                  else if (!mine)
                     Text(
                       '${row['sender']}',
                       style: TextStyle(
@@ -1286,6 +1316,53 @@ class _GroupConversationState extends State<GroupConversation>
     );
   }
 
+  void _showRoomRanks(){
+    showModalBottomSheet<void>(context:context,isScrollControlled:true,builder:(context)=>SafeArea(child:SizedBox(
+      height:MediaQuery.sizeOf(context).height*.72,
+      child:Column(children:[
+        const Padding(padding:EdgeInsets.all(16),child:NuTitle('Study Arena ranks',subtitle:'Earn rank XP in multiplayer course quizzes, not by sending messages.')),
+        Expanded(child:ListView(children:[
+          for(final (i,entry) in _roomLevels.indexed)
+            if(entry is List&&entry.length>=2)ListTile(
+              leading:CircleAvatar(child:Text('${i+1}')),
+              title:RoomRankBadge(rank:{'stage':i+1,'name':entry[1]}),
+              trailing:Text('${entry[0]} XP'),
+            ),
+        ])),
+      ]),
+    )));
+  }
+  void _showRoomMembers(){
+    final members=_presenceFresh?_roomMembers.where((m)=>!_blocked.contains(m['id'])).toList():<Map<String,dynamic>>[];
+    showModalBottomSheet<void>(context:context,isScrollControlled:true,builder:(context)=>SafeArea(child:SizedBox(
+      height:MediaQuery.sizeOf(context).height*.66,
+      child:Column(children:[
+        const Padding(padding:EdgeInsets.all(16),child:NuTitle('Students in Update Room',subtitle:'Entering the room shares your recent activity here for up to 90 seconds. Up to 25 students shown.')),
+        Expanded(child:members.isEmpty?const Center(child:Text('No recent participants to display.')):ListView.builder(
+          itemCount:members.length,itemBuilder:(context,i){
+            final item=members[i];
+            return ListTile(leading:const CircleAvatar(child:Icon(Icons.person_outline)),
+              title:Text('${item['name']}${item['me']==true?' (You)':''}',maxLines:1,overflow:TextOverflow.ellipsis),
+              subtitle:RoomRankBadge(rank:item['rank'] is Map?item['rank'] as Map:null,compact:true));
+          })),
+      ]),
+    )));
+  }
+  Widget _updateRoomHeader(){
+    final scheme=Theme.of(context).colorScheme;
+    final count=_roomMembers.where((m)=>!_blocked.contains(m['id'])).length;
+    return Container(
+      margin:const EdgeInsets.fromLTRB(12,8,12,2),padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),
+      decoration:BoxDecoration(color:scheme.surfaceContainerLow,border:Border.all(color:scheme.outlineVariant),borderRadius:BorderRadius.circular(14)),
+      child:Wrap(spacing:8,runSpacing:3,crossAxisAlignment:WrapCrossAlignment.center,children:[
+        if(_myRoomRank!=null)RoomRankBadge(rank:_myRoomRank,compact:true),
+        TextButton.icon(onPressed:_presenceFresh?_showRoomMembers:null,icon:Icon(Icons.groups_rounded,size:18,color:_presenceFresh?scheme.primary:null),
+          label:Text(_presenceFresh?'$count recently active':'Room members')),
+        TextButton.icon(onPressed:_roomLevels.isEmpty?null:_showRoomRanks,icon:const Icon(Icons.leaderboard_outlined,size:18),label:const Text('Ranks')),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
@@ -1303,7 +1380,7 @@ class _GroupConversationState extends State<GroupConversation>
         _error is ApiException &&
         const {401, 403}.contains((_error! as ApiException).statusCode);
     return NuPage(
-      title: '${_roomDetails['title']}',
+      title: _updateRoom?'Update Room':'${_roomDetails['title']}',
       helpTopic: 'Community chat',
       actions: [
         PopupMenuButton<String>(
@@ -1346,6 +1423,7 @@ class _GroupConversationState extends State<GroupConversation>
                     padding: EdgeInsets.all(10),
                     child: Text('Saved chat on this device.'),
                   ),
+                if(_updateRoom&&!_archive&&!_searching) _updateRoomHeader(),
                 _requestBanner(),
                 if (_searching)
                   Padding(
@@ -1382,7 +1460,7 @@ class _GroupConversationState extends State<GroupConversation>
                       ? Center(
                           child: Text(
                             query.isEmpty
-                                ? 'Messages will appear here.'
+                                ? (_updateRoom?'Start the conversation. Welcome to Update Room!':'Messages will appear here.')
                                 : 'No saved messages match your search.',
                           ),
                         )

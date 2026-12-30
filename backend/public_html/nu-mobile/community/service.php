@@ -67,7 +67,7 @@ final class NuCommunity
 
     public static function rooms(array $workspace): array
     {
-        $rooms=[['id'=>'general','kind'=>'general','title'=>'NOUN General','subtitle'=>'Campus-wide student discussions']];
+        $rooms=[['id'=>'general','kind'=>'general','title'=>'Update Room','subtitle'=>'Campus-wide ranked student chat']];
         $courses=array_map('nu_exact_course_code',(array)($workspace['courses']??[]));
         foreach (array_slice(array_unique(array_filter($courses)),0,60) as $course) {
             $rooms[]=['id'=>'course-'.strtolower($course),'kind'=>'course','title'=>$course,'subtitle'=>'Course study group'];
@@ -412,11 +412,23 @@ final class NuCommunity
             if (!empty($msg['removed']) || isset($member['blocked'][$msg['sender_id']])) continue;
             $wire=$this->wire($msg,$account,$room);
             $updates[]=['id'=>$wire['id'],'my_reaction'=>$wire['my_reaction']??null,
-                'reaction_counts'=>$wire['reaction_counts']??(object)[]];
+                'reaction_counts'=>$wire['reaction_counts']??(object)[]]+($room==='general'?['sender_id'=>$wire['sender_id']]:[]);
         }
         return ['items'=>array_map(fn($msg)=>$this->wire($msg,$account,$room),$visible),'cursor'=>$cursor,
             'reaction_updates'=>$updates,'direct'=>$direct,'has_more'=>count($since)>count($page),
             'removed'=>array_values(array_column(array_filter($messages,static fn($row)=>!empty($row['removed'])),'id'))];
+    }
+
+    public function visibleRoomMembers(int $account,array $candidates):array
+    {
+        $viewer=$this->requireMember($account);$out=[];
+        foreach(array_slice($candidates,0,50) as $person){
+            $id=(int)($person['account_id']??0);if($id<1||isset($viewer['blocked'][$id]))continue;
+            $member=$this->read($this->memberPath($id));
+            if(!empty($member['suspended'])||($member['terms']??0)!==self::TERMS_VERSION||isset($member['blocked'][$account]))continue;
+            $out[]=$person;
+        }
+        return $out;
     }
 
     public function updates(int $account,array $rooms,bool $includeStatuses=true): array
@@ -588,7 +600,7 @@ final class NuCommunity
         if (!in_array($category,['chat','post','status'],true)
             || ($category==='status' && (!self::statusRoom($room) || !in_array($kind,['text','image','video'],true)))
             || ($category==='post' && ($room!=='general' && !str_starts_with($room,'centre-')))) {
-            throw new NuFailure(422,'COMMUNITY_POST','Share a status with one course, study centre or programme group. Campus posts use General or your study centre.');
+            throw new NuFailure(422,'COMMUNITY_POST','Share a status with one course, study centre or programme group. Campus posts use Update Room or your study centre.');
         }
         $this->requireMember($account);
         $this->requireDirect($account,$room);

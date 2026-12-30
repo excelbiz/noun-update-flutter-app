@@ -221,10 +221,17 @@ try {
         }
         $studentWorkspace=new NuStudentWorkspace($pdo,$semester);
         $community=new NuCommunity($nuConfig,$studentWorkspace);
+        // Update Room ranks are optional until its additive database migrations are deployed.
+        require_once $root.'/nu-mobile/community/update-room.php';
+        $updateRoom=new NuUpdateRoom($pdo);
         $workspace=$studentWorkspace->get($accountId);
         if($periodUnavailable)$workspace['courses']=[];
         $rooms=NuCommunity::rooms($workspace);
-        if ($method==='GET' && $route==='/community/rooms') response(['data'=>['semester'=>$semester,'general_chat_enabled'=>$generalChat]+$community->profile($accountId,$rooms)]);
+        if ($method==='GET' && $route==='/community/rooms') {
+            $profile=$community->profile($accountId,$rooms);
+            if($profile['accepted'])try{$profile['update_room']=$updateRoom->describe($accountId);}catch(PDOException){}
+            response(['data'=>['semester'=>$semester,'general_chat_enabled'=>$generalChat]+$profile]);
+        }
         if ($method==='POST' && $route==='/community/terms') {
             $community->accept($accountId,$body['version']??null);
             response(['data'=>['semester'=>$semester,'general_chat_enabled'=>$generalChat]+$community->profile($accountId,$rooms)]);
@@ -265,7 +272,18 @@ try {
             if ($method==='GET' && $action==='messages') {
                 $after=filter_var($_GET['after']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
                 if ($after===false) failure(422,'COMMUNITY_CURSOR','Refresh the conversation to continue.');
-                response(['data'=>['posting_enabled'=>$room!=='general'||$generalChat]+$community->messages($accountId,$room,$after)]);
+                $messages=$community->messages($accountId,$room,$after);
+                if($room==='general'){
+                    // A cursor read by background chat syncing does not publish presence.
+                    try{
+                        $messages=$updateRoom->decorate($messages,$accountId);
+                        if(($_GET['room_presence']??null)==='1'){
+                            $presence=$updateRoom->presence($accountId,(string)($account['display_name']??'NOUN student'));
+                            $messages['room_members']=$updateRoom->roster($community->visibleRoomMembers($accountId,$presence),$accountId);
+                        }
+                    }catch(PDOException){/* Existing chat stays usable while the migrations are deployed. */}
+                }
+                response(['data'=>['posting_enabled'=>$room!=='general'||$generalChat]+$messages]);
             }
             if ($method==='POST' && ($action==='messages' || $action==='attachment')) {
                 $category=($communityUpload?$_POST:$body)['category']??'chat';
@@ -277,6 +295,7 @@ try {
                 }
                 $name=(string)($account['display_name']??'NOUN student');
                 $data=$community->send($accountId,$name,$room,$communityUpload?$_POST:$body,$communityUpload?($_FILES['media']??[]):null);
+                if($room==='general'&&$category==='chat')try{$data=$updateRoom->sent($data,$accountId);}catch(PDOException){}
                 response(['data'=>$data]);
             }
             if ($method==='POST' && $action==='decision') {
