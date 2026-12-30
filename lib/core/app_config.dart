@@ -6,7 +6,7 @@ class AppConfig {
     defaultValue: 'https://nounupdate.com/api/v1',
   );
 
-  static const version = String.fromEnvironment('NOUN_APP_VERSION', defaultValue: '0.10.40');
+  static const version = String.fromEnvironment('NOUN_APP_VERSION', defaultValue: '0.10.41');
   static const supportWhatsAppNumber = '2349166272869';
 
   static const oneSignalAppId = String.fromEnvironment(
@@ -17,7 +17,7 @@ class AppConfig {
   static const playStoreEdition = bool.fromEnvironment('PLAY_STORE_EDITION');
 
   static bool blocksExternalCheckout(Uri uri) => const {
-    '/wallet/fund', '/exam-summaries/quote', '/exam-summaries/purchase',
+    '/arena/redeem', '/wallet/fund', '/exam-summaries/quote', '/exam-summaries/purchase',
     '/premium/purchase', '/mock/activate', '/tma-solver/answer', '/study-hub/subscribe', '/semester-learning/activate',
   }.contains(uri.path) || RegExp(r'^/premium-papers/[1-9][0-9]*/buy$').hasMatch(uri.path);
 

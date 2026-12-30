@@ -102,6 +102,9 @@ jobs:
           python backend/tests/semester-learning-contract.py
           php backend/tests/mobile-push.php
 
+      - name: Test game XP, semester caps and wallet credits
+        run: php backend/tests/study-arena.php
+
       - name: Package changed server files and release source
         run: python tools/package_mobile_production_36.py
 
@@ -110,8 +113,8 @@ jobs:
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.40-cPanel-Changes.zip
-            NOUN-Update-0.10.40-Changed-Files.csv
-            NOUN-Update-0.10.40-Source.zip
+            NOUN-Update-0.10.41-cPanel-Changes.zip
+            NOUN-Update-0.10.41-Changed-Files.csv
+            NOUN-Update-0.10.41-Source.zip
           if-no-files-found: error
           retention-days: 14

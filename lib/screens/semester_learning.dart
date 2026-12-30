@@ -8,6 +8,7 @@ import '../core/app_config.dart';
 import '../core/semester_video_store.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
+import 'study_arena.dart';
 
 class SemesterLearningScreen extends StatefulWidget {
   const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy, this.legacyBuilder, this.lectureOnly=false, this.onCourses, this.refreshCourses, this.currentCourses, this.currentSemester});
@@ -217,6 +218,13 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
               FilledButton.icon(
                 onPressed:chosen.isEmpty?null:()=>pushNu(context,widget.legacyBuilder?.call(chosen,'${current['semester']}')??widget.legacy!),
                 icon:const Icon(Icons.school_rounded),label:const Text('Study Hub activities')),
+            ])),
+          if(!widget.lectureOnly&&chosen.isNotEmpty&&current['account_id']!=null)
+            NuPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              const NuTitle('Study Arena',subtitle:'Challenge online course mates, climb 15 ranks and earn game XP.'),
+              FilledButton.tonalIcon(icon:const Icon(Icons.sports_esports_rounded),label:const Text('Enter Study Arena'),
+                onPressed:()=>pushNu(context,StudyArenaPage(api:widget.api,accountId:'${current['account_id']}',
+                  semester:'${current['semester']}',courses:chosen))),
             ])),
           Text('Lecture videos', style: Theme.of(context).textTheme.titleLarge),
           if (chosen.isEmpty) const Text('Select your registered courses to see available lectures.'),

@@ -265,7 +265,7 @@ class ApiClient {
     final value=Uri.tryParse(path);
     if(value==null||value.hasAuthority||value.hasScheme)return false;
     final route=value.path;
-    return route.startsWith('/semester-learning/')||route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
+    return route.startsWith('/arena/')||route.startsWith('/semester-learning/')||route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
       ||route=='/app/notifications/config'||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
       ||route.startsWith('/study-hub/')||route=='/referrals'||route=='/referrals/claim'||route=='/workspace'||route=='/workspace/outcome'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
@@ -353,7 +353,7 @@ class ApiClient {
     return await _publicRead(path, () => _readJson(path)) as Map<String, dynamic>;
   });
 
-  bool _communityOrStudy(String path) => path.startsWith('/community/') || path.startsWith('/study-hub/') || path.startsWith('/mock/attempt/');
+  bool _communityOrStudy(String path) => path.startsWith('/arena/') || path.startsWith('/community/') || path.startsWith('/study-hub/') || path.startsWith('/mock/attempt/');
 
   Future<Map<String, dynamic>> _bootstrap() async {
     final generation = sessionGeneration;
@@ -1001,7 +1001,7 @@ class ApiClient {
       'User-Agent': 'NOUNUpdateMobile/central-v1',
       'X-App-Platform': 'flutter',
       'X-App-Version': AppConfig.version,
-      if (AppConfig.playStoreEdition) 'X-Noun-Distribution': 'play',
+      'X-Noun-Distribution': AppConfig.playStoreEdition ? 'play' : 'direct',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
   }

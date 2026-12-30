@@ -640,6 +640,42 @@ try {
         }
         failure(405, 'METHOD_NOT_ALLOWED', 'This profile photo action is not supported.');
     }
+    if (str_starts_with($route,'/arena/')) {
+        require_once $root.'/nu-mobile/bootstrap.php';
+        require_once $root.'/nu-mobile/semester-learning/service.php';
+        require_once $root.'/nu-mobile/mock/service.php';
+        require_once $root.'/nu-mobile/companion/analytics.php';
+        require_once $root.'/nu-mobile/arena/service.php';
+        if(!NuStudentWorkspace::periodEnabled($pdo))failure(503,'ARENA_SETUP','Semester course registration must be configured first.');
+        $bank=NuMobileMock::questionBank($nuConfig);
+        if(!$bank)failure(503,'ARENA_SETUP','The course question bank is temporarily unavailable.');
+        $term=(new NuSemesterLearning($pdo,$bank,$accountId))->current();
+        $expected=$method==='POST'?($body['semester']??null):($_GET['semester']??null);
+        if($expected!==$term)failure(409,'SEMESTER_CHANGED','The active semester changed. Reopen Study Hub.');
+        (new NuStudentWorkspace($pdo,$term))->get($accountId);
+        require_once $root.'/includes/central-wallet-bootstrap.php';
+        $cashMode=($_SERVER['HTTP_X_NOUN_DISTRIBUTION']??'')==='direct';
+        $arena=new NuStudyArena($pdo,nu_cwallet_pdo(),$bank,$accountId,$term,(string)($account['display_name']??'Student'),$cashMode);
+        if($method==='POST'&&$route==='/arena/lobby')response(['data'=>$arena->lobby($body['course']??null,($body['online']??false)===true)]);
+        if($method==='POST'&&$route==='/arena/invite'){
+            nu_mobile_limit_identity_action($pdo,'arena-invite',$accountId,18);
+            response(['data'=>$arena->invite($body['course']??null,$body['opponent']??null)]);
+        }
+        if($method==='POST'&&$route==='/arena/redeem'){
+            nu_mobile_limit_identity_action($pdo,'arena-redeem',$accountId,8);
+            response(['data'=>$arena->redeem(is_string($body['request_id']??null)?$body['request_id']:'')]);
+        }
+        if(preg_match('#^/arena/match/([a-f0-9]{32})(?:/(accept|decline|submit))?$#D',$route,$m)){
+            $action=$m[2]??'';
+            if($method==='GET'&&$action==='')response(['data'=>$arena->view($m[1])]);
+            if($method==='POST'&&in_array($action,['accept','decline'],true)){
+                nu_mobile_limit_identity_action($pdo,'arena-decide',$accountId,18);
+                response(['data'=>$arena->decide($m[1],$action==='accept')]);
+            }
+            if($method==='POST'&&$action==='submit')response(['data'=>$arena->submit($m[1],$body['answers']??null)]);
+        }
+        failure(404,'ARENA_ROUTE','This competition action is unavailable.');
+    }
     if (str_starts_with($route,'/semester-learning/')) {
         require_once $root.'/nu-mobile/bootstrap.php';
         require_once $root.'/nu-mobile/semester-learning/service.php';

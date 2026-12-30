@@ -157,6 +157,7 @@ function dateValue(?string $v):string{return $v?substr(str_replace(' ','T',$v),0
 body{font:16px system-ui;background:#f4f7f2;color:#173a2a;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,details{background:white;padding:22px;border:1px solid #d9e4dc;border-radius:14px;margin:16px 0}h1,h2{line-height:1.2}label{display:block;margin:12px 0}input,textarea,select{display:block;padding:10px;border:1px solid #a7bbb0;border-radius:6px;width:100%;box-sizing:border-box;font:inherit}input[type=checkbox]{display:inline;width:auto}button{background:#005538;color:white;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}small{color:#53685e}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.notice{padding:15px;background:#fff0c0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #ddd}</style></head><body><main>
 <h1>Mobile App Management</h1>
 <?php if($powerSpaceId!==null): ?><p><a href="/power-space/semester-learning.php">Semester Study Hub and lecture videos</a></p><?php endif ?>
+<?php if($powerSpaceId!==null&&is_readable($root.'/power-space/study-arena.php')): ?><p><a href="/power-space/study-arena.php">Study Arena · reward budget and claims</a></p><?php endif ?>
 <?php if($powerSpaceId!==null):
 $release=$pushFeatures['mobile_release']??[];
 $pending='Unavailable';
