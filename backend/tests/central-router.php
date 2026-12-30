@@ -40,7 +40,7 @@ foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mob
     'power-space/mobile-exam-summary-files.php'] as $path) {
     copy(dirname(__DIR__).'/public_html/'.$path, $root.'/'.$path);
 }
-foreach(['workspace','account-settings','profile-photo','companion','community'] as $module){
+foreach(['workspace','account-settings','profile-photo','companion','community','semester-learning'] as $module){
     mkdir($root.'/nu-mobile/'.$module,0700,true);
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$module.'/service.php',$root.'/nu-mobile/'.$module.'/service.php');
 }
@@ -817,6 +817,58 @@ PHP;
         'Mobile Mock follows the existing Central Account attempts when the repeated quiz-bank setting would have hidden them');
     [$status,$result]=request('/mock/history',identity:'b');
     check($status===200&&$result['data']['items']===[],'The Central Account attempt store retains account ownership');
+
+    // Reproduce production after both semester workspace migrations are active.
+    $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/semester-learning.sql'));
+    $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/workspace-semesters-0.10.39.sql'));
+    $mockSetup->exec("CREATE TABLE IF NOT EXISTS settings (setting_key VARCHAR(80) PRIMARY KEY,setting_value VARCHAR(80) NOT NULL)");
+    $mockSetup->exec("INSERT INTO settings(setting_key,setting_value) VALUES('current_semester','2027_1') ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)");
+    $pdo->prepare('UPDATE nu_mobile_student_workspaces SET details_json=?,courses_json=? WHERE account_id=1')->execute([
+        json_encode(['Session'=>'2026_2','Semester'=>'Second Semester']),json_encode(['CIT341'])
+    ]);
+    $pdo->exec("INSERT INTO nu_learning_enrolments(account_id,semester_key,course_code) VALUES(1,'2027_1','GST111')");
+    [$status,$result]=request('/app/bootstrap');
+    $data=$result['data']??[];
+    check($status===200&&$data['profile']['id']===1&&$data['workspace']['semester']==='2027_1'
+        &&$data['workspace']['courses']===['GST111']&&$data['feature_flags']['workspace_sync']===true,
+        'Authenticated bootstrap loads the configured semester with both migrations installed');
+    check($data['workspace']['history'][0]['semester']==='2026_2'
+        &&$data['workspace']['history'][0]['courses']===['CIT341'],
+        'Bootstrap preserves archived courses rather than exposing them in the new semester');
+    [$status,$result]=request('/workspace');
+    check($status===200&&$result['data']['semester']==='2027_1'&&$result['data']['courses']===['GST111'],
+        'The standalone workspace also loads the configured semester');
+    [$status,$result]=request('/workspace/outcome','POST',['semester'=>'2026_2','course'=>'CIT341','outcome'=>'passed']);
+    check($status===200&&$result['data']['history'][0]['outcomes']['CIT341']==='passed',
+        'Archived course outcomes still work after semester configuration is loaded');
+    $mockSetup->exec("UPDATE settings SET setting_value='invalid' WHERE setting_key='current_semester'");
+    [$status,$result]=request('/app/bootstrap');
+    $data=$result['data']??[];
+    check($status===200&&$data['profile']['id']===1&&array_key_exists('workspace',$data)
+        &&$data['workspace']===null&&is_string($data['workspace_warning'])
+        &&$data['feature_flags']['workspace_sync']===false&&$data['feature_flags']['account_settings_sync']===true,
+        'An unavailable semester controller does not invalidate the user account or settings');
+    [$status,$result]=request('/workspace');
+    check($status===503&&$result['error']['code']==='SEMESTER_UNAVAILABLE',
+        'The workspace fails closed when there is no valid active semester');
+    check(json_decode($pdo->query('SELECT courses_json FROM nu_mobile_student_workspaces WHERE account_id=1')->fetchColumn(),true)===['GST111'],
+        'A controller outage never resets or rewrites selected courses');
+    $mockSetup->exec("UPDATE settings SET setting_value='2027_1' WHERE setting_key='current_semester'");
+    $pdo->exec('RENAME TABLE nu_mobile_account_settings TO nu_mobile_account_settings_outage');
+    try {
+        [$status,$result]=request('/app/bootstrap');
+        $data=$result['data']??[];
+        check($status===200&&$data['profile']['id']===1&&$data['workspace']['courses']===['GST111']
+            &&array_key_exists('settings',$data)&&$data['settings']===null&&is_string($data['settings_warning'])
+            &&$data['feature_flags']['account_settings_sync']===false,
+            'Missing preference storage does not block sign-in or active courses');
+    } finally {
+        $pdo->exec('RENAME TABLE nu_mobile_account_settings_outage TO nu_mobile_account_settings');
+    }
+    [$status,$result]=request('/app/bootstrap');
+    check($status===200&&$result['data']['workspace']['courses']===['GST111']
+        &&$result['data']['workspace_warning']===null&&$result['data']['settings_warning']===null,
+        'Authenticated bootstrap recovers automatically when optional services return');
 
     echo "$checks central router checks passed.\n";
 }catch(Throwable $error){

@@ -744,6 +744,8 @@ try {
         require_once $root.'/nu-mobile/workspace/service.php';
         $semester=null;
         if(NuStudentWorkspace::periodEnabled($pdo)){
+            // Central authentication does not load the mobile database configuration.
+            require_once $root.'/nu-mobile/bootstrap.php';
             require_once $root.'/nu-mobile/semester-learning/service.php';
             $semester=nu_learning_current_semester($nuConfig);
         }
@@ -834,15 +836,32 @@ try {
         }
     }
     if ($method==='GET' && $route==='/app/bootstrap') {
-        require_once $root.'/nu-mobile/workspace/service.php';
-        require_once $root.'/nu-mobile/account-settings/service.php';
-        $semester=null;
-        if(NuStudentWorkspace::periodEnabled($pdo)){
-            require_once $root.'/nu-mobile/semester-learning/service.php';
-            try{$semester=nu_learning_current_semester($nuConfig);}catch(NuFailure $e){/* Keep sign-in available without changing semester. */}
+        // A failed optional service must not invalidate an authenticated account.
+        // Do not fall back to unscoped courses when the semester controller fails.
+        $bootstrapWorkspace=null;
+        $workspaceWarning=null;
+        try {
+            require_once $root.'/nu-mobile/workspace/service.php';
+            $semester=null;
+            if(NuStudentWorkspace::periodEnabled($pdo)){
+                require_once $root.'/nu-mobile/bootstrap.php';
+                require_once $root.'/nu-mobile/semester-learning/service.php';
+                $semester=nu_learning_current_semester($nuConfig);
+            }
+            $bootstrapWorkspace=(new NuStudentWorkspace($pdo,$semester))->get($accountId);
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE WORKSPACE] '.get_class($e).' '.$e->getCode());
+            $workspaceWarning='Your course workspace is temporarily unavailable. Your student account remains signed in.';
         }
-        $bootstrapWorkspace=(new NuStudentWorkspace($pdo,$semester))->get($accountId);
-        $bootstrapSettings=(new NuAccountSettings($pdo))->get($accountId);
+        $bootstrapSettings=null;
+        $settingsWarning=null;
+        try {
+            require_once $root.'/nu-mobile/account-settings/service.php';
+            $bootstrapSettings=(new NuAccountSettings($pdo))->get($accountId);
+        } catch (Throwable $e) {
+            error_log('[CENTRAL MOBILE SETTINGS] '.get_class($e).' '.$e->getCode());
+            $settingsWarning='Your account preferences are temporarily unavailable. Your student account remains signed in.';
+        }
         $walletWarning=null;
         try{$walletSnapshot=optionalWalletSnapshot($pdo,$accountId);}
         catch(Throwable $e){
@@ -870,7 +889,9 @@ try {
             'wallet'=>$walletSnapshot['wallet'],
             'wallet_warning'=>$walletWarning,
             'workspace'=>$bootstrapWorkspace,
+            'workspace_warning'=>$workspaceWarning,
             'settings'=>$bootstrapSettings,
+            'settings_warning'=>$settingsWarning,
             'feature_flags'=>[
                 'central_account'=>true,
                 'profile_photo'=>$photoAvailable,
@@ -880,10 +901,10 @@ try {
                 'wallet_purchases'=>false,
                 'premium_wallet_purchase'=>true,
                 'premium_analytics'=>true,
-                'workspace_sync'=>true,
+                'workspace_sync'=>$bootstrapWorkspace!==null,
                 'study_progress_sync'=>true,
                 'saved_resource_sync'=>true,
-                'account_settings_sync'=>true,
+                'account_settings_sync'=>$bootstrapSettings!==null,
             ]
         ]]);
     }
