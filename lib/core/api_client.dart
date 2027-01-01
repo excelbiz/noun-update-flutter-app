@@ -266,7 +266,7 @@ class ApiClient {
     if(value==null||value.hasAuthority||value.hasScheme)return false;
     final route=value.path;
     return route.startsWith('/arena/')||route.startsWith('/semester-learning/')||route.startsWith('/mock/')||route.startsWith('/premium/')||route.startsWith('/motivation/')
-      ||route=='/app/notifications/config'||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
+      ||route=='/app/notifications/config'||route=='/app/media/photos'||route.startsWith('/app/support/')||route.startsWith('/auth/')||route.startsWith('/wallet')||route=='/app/bootstrap'
       ||route.startsWith('/study-hub/')||route=='/referrals'||route=='/referrals/claim'||route=='/workspace'||route=='/workspace/outcome'||route=='/saved-resources'||route.startsWith('/profile')||route.startsWith('/community/')
       ||route=='/course-summary'||route=='/orders'||route.startsWith('/orders/')
       ||route=='/pop-bank'||route.startsWith('/pop-bank/')
@@ -333,6 +333,25 @@ class ApiClient {
       throw const ApiException('Sign in to watch this lecture.');
     }
     return (uri: _uri(path), headers: headers);
+  }
+
+  /// Obtain a short-lived HLS manifest after the central API authorises Study Hub access.
+  Future<Uri> hostedSemesterVideoAccess(int id, String semester) async {
+    if (id < 1 || !RegExp(r'^20[0-9]{2}_[12]$').hasMatch(semester)) {
+      throw const ApiException('Invalid lecture.');
+    }
+    final generation=sessionGeneration;
+    final path=Uri(path:'/semester-learning/playback/$id',queryParameters:{'semester':semester}).toString();
+    final reply=await getJson(path);
+    if (generation!=sessionGeneration) throw const ApiException('Your account changed. Reopen the lecture.');
+    final data=reply['data'];
+    final raw=data is Map?data['hls']:null;
+    final uri=raw is String?Uri.tryParse(raw):null;
+    if(uri==null||uri.scheme!='https'||!RegExp(r'^customer-[a-z0-9-]+\.cloudflarestream\.com$').hasMatch(uri.host)
+       ||uri.userInfo.isNotEmpty||uri.hasPort||!uri.path.endsWith('/manifest/video.m3u8')) {
+      throw const ApiException('Protected playback is unavailable.');
+    }
+    return uri;
   }
 
   Future<http.StreamedResponse> downloadSemesterVideo(int id, String semester) async {

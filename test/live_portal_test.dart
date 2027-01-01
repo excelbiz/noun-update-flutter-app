@@ -77,10 +77,10 @@ class SemesterDirectoryApi extends DirectoryApi {
   @override
   Future<Map<String,dynamic>> getJson(String path) async {
     if (path == '/semester-learning/status') {
-      return {'data': {'account_id':'12','semester':'2027_1','price_kobo':700000,
+      return {'data': {'account_id':'12','semester':'2027_1','price_kobo':200000,
         'active':false,'courses':['PHS401'],'offline_until':'2027-01-01T00:00:00Z'}};
     }
-    if (path == '/semester-learning/lessons') {
+    if (path.startsWith('/semester-learning/lessons')) {
       return {'data': {'semester':'2027_1','items':<dynamic>[]} };
     }
     return super.getJson(path);
@@ -451,9 +451,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Active semester · 2027_1'),findsOneWidget);
     expect(find.text('Select my courses (1)'),findsOneWidget);
-    expect(find.text('Activate Study Hub · ₦7,000'),findsOneWidget);
+    expect(find.text('Activate Study Hub · ₦2,000'),findsOneWidget);
     expect(find.text('Study Hub activities'),findsNothing);
-    expect(find.text('Lecture videos'),findsNothing);
+    expect(find.text('My semester lectures'),findsNothing);
+    expect(find.text('Open Lecture Centre'),findsOneWidget);
     await capture(tester,key,'green-glass-study-hub-light');
     await Appearance.instance.change(mode:ThemeMode.dark);
     await tester.pumpAndSettle();

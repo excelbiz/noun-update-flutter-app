@@ -1,4 +1,4 @@
-"""Package the 0.10.42 server replacements and matching Flutter source."""
+"""Package the 0.10.43 server replacements and matching Flutter source."""
 import argparse
 import csv
 import io
@@ -6,18 +6,21 @@ from pathlib import Path
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
 
-VERSION = "0.10.42"
-BASE = "669deb06db876e8eecda961215b66a94cb6fa73b"
-INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.42.md"
+VERSION = "0.10.43"
+BASE = "4b7186400557995b9d3c3a3bfaa670c4d321b16c"
+INSTRUCTIONS = "INSTALL-NOUN-UPDATE-0.10.43.md"
 FILES = {
-    'sql/update-room-0.10.42.sql': 'Update Room recent active member roster',
-    'public_html/nu-mobile/community/update-room.php': 'Server-owned rank badges and recent activity',
-    'public_html/nu-mobile/community/service.php': 'Update Room title, existing message history and block-aware roster',
-    'sql/study-arena-0.10.41.sql': 'Arena matches, presence, game XP, claims and budgets',
-    'public_html/api/central/index.php': 'Authenticated semester-gated Study Arena routes',
-    'public_html/admin/mobile/index.php': 'Study Arena administration link',
-    'public_html/nu-mobile/arena/service.php': 'Server graded quiz and wallet-only reward rules',
-    'public_html/power-space/study-arena.php': 'Semester budget and reviewed wallet credits',
+    'sql/youtube-lecture-centre.sql': 'Shared free lecture catalogue (Central Account database)',
+    'sql/media-manager.sql': 'Optional media storage tables (Central Account database)',
+    'public_html/api/youtube-lectures.php': 'Public mobile catalogue',
+    'public_html/lecture-centre.php': 'Public website catalogue',
+    'public_html/nu-mobile/youtube/catalog.php': 'Shared catalogue validation and destination filters',
+    'public_html/power-space/youtube_uploads.php': 'Power Space publication and optional media admin',
+    'public_html/api/central/index.php': 'Semester activation guard, private playback, sign-in hotfix',
+    'public_html/nu-mobile/semester-learning/service.php': 'New ₦2,000 semester price and private library',
+    'public_html/nu-mobile/media/service.php': 'Optional photo and protected streaming utilities',
+    'public_html/power-space/semester-learning.php': 'Semester admin price and publisher link',
+    'public_html/admin/mobile/index.php': 'Power Space mobile publishing navigation',
 }
 
 
@@ -41,9 +44,8 @@ def main():
         for filename in FILES:
             archive.write(Path("backend") / filename, filename)
         archive.write(Path("backend") / INSTRUCTIONS, INSTRUCTIONS)
-        archive.write(Path("backend/sql/workspace-semesters-0.10.39.sql"),"sql/workspace-semesters-0.10.39.sql")
-        archive.write(Path("docs/semester-learning-0.10.37.md"),"INSTALL-SEMESTER-LEARNING-0.10.37.md")
-        archive.write(Path("backend/private-examples/mobile-push.example.php"),"private-examples/mobile-push.example.php")
+        archive.write(Path("backend/INSTALL-OPTIONAL-MEDIA.md"),"INSTALL-OPTIONAL-MEDIA.md")
+        archive.write(Path("backend/private-examples/noun-media-config.example.php"),"private-examples/noun-media-config.example.php")
         archive.writestr("CHANGES.csv", manifest.getvalue())
     (destination / f"NOUN-Update-{VERSION}-Changed-Files.csv").write_text(manifest.getvalue())
 

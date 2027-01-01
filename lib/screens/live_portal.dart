@@ -9,6 +9,7 @@ import 'style_customizer.dart';
 import '../widgets/glass_components.dart';
 import '../widgets/glass_dock.dart';
 import '../widgets/academic_dashboard.dart';
+import '../widgets/mobile_media_gallery.dart';
 import '../widgets/news_feed_ad.dart';
 import 'community/student_community.dart';
 import 'community/community_statuses.dart';
@@ -59,6 +60,7 @@ import 'native_account.dart';
 import 'mobile_account_requests.dart';
 import 'synced_study_hub.dart';
 import 'semester_learning.dart';
+import 'free_lecture_centre.dart';
 import 'native_notifications.dart';
 import 'native_saved_resources.dart';
 import 'appearance_settings.dart';
@@ -457,7 +459,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   }
   final upcoming=route==StudentRoute.studyHub?dashboardUpcomingExams(timetable,DateTime.now()).firstOrNull:null;
   final page=switch(route){
-   StudentRoute.lectures=>SemesterLearningScreen(api:api,onSignIn:_signInForStudy,lectureOnly:true,onCourses:_courses,refreshCourses:_syncCourseSelection,currentCourses:()=>workspace.currentCourses,currentSemester:()=>workspace.period?.sessionKey),
+   StudentRoute.lectures=>FreeLectureCentre(api:api,initialCourse:s['course']?.toString(),currentCourses:workspace.currentCourses??const <String>[]),
    StudentRoute.voiceReader=>MaterialLibrary(api:api,userId:uid,voiceReader:true),
    StudentRoute.growth=>SemesterGrowthPage(workspace:workspace),
    StudentRoute.materials=>MaterialLibrary(api:api,userId:uid),
@@ -838,6 +840,7 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
   onReminders:_openReminders,
   timetableLoading:timetableLoading,timetableUnavailable:timetableError!=null,
   notice:Column(children:[
+   _officialMedia(),
    WorkspaceConflictNotice(workspace:workspace),
    BirthdayBanner(name:'${profile?['name']??'Student'}'),
   ]),
@@ -892,25 +895,26 @@ class _LivePortalState extends State<LivePortal> with WidgetsBindingObserver {
  Future<void> _refreshHome() async {
   await Future.wait([_loadAccount(),_refreshStatusUpdates()]);
   await _refreshTimetable();
-  if(mounted)setState((){feed=_feed();});
+  if(mounted)setState((){feed=_feed();_dashboardQuoteRefresh++;});
  }
+ Widget _officialMedia()=>widget.preview?const SizedBox.shrink():MobileMediaGallery(api:api,revision:_dashboardQuoteRefresh);
  Widget _home({double dockInset=0}){
   if(_glass)return _glassHome(dockInset);
   if(_tech)return RefreshIndicator(onRefresh:_refreshHome,child:TechHomeLayout(
    services:services,api:api,courses:List<String>.from(workspace.courses),feed:feed,examSummary:_nextExamSubtitle,
    exam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,centre:workspace.details['Study centre'],userId:profile?['id']?.toString(),preview:widget.preview,
    onOpen:_service,onCourses:_courses,onSearch:_openSearch,onPremiumPapers:_openPremiumPapers,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),
-   onArticle:(r)=>_push(ArticlePage(api:api,item:r)),extra:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),if(workspace.details.isEmpty)NuPanel(child:TextButton(onPressed:_setup,child:const Text('Set up your student details'))),MotivationCard(api:api,preview:widget.preview)]));
+   onArticle:(r)=>_push(ArticlePage(api:api,item:r)),extra:[_statusUpdates(),_officialMedia(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),if(workspace.details.isEmpty)NuPanel(child:TextButton(onPressed:_setup,child:const Text('Set up your student details'))),MotivationCard(api:api,preview:widget.preview)]));
   if(SkinTokens.of(context).skin.isPremium){
     return RefreshIndicator(onRefresh:_refreshHome,child:PremiumHomeLayout(
-      greeting:_greeting,meta:_meta,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>_push(ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:_openSearch,nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
+      greeting:_greeting,meta:_meta,importantUpdate:_bold?BoldUpdateBanner(feed:feed,onOpen:(r)=>_push(ArticlePage(api:api,item:r))):const SizedBox.shrink(),onSearch:_openSearch,nextExam:timetable?.periodMismatch==false&&timetable?.nextExam!=null?{'course_code':timetable!.nextExam!.courseCode,'course_title':timetable!.nextExam!.courseTitle,'date':timetable!.nextExam!.date,'time':timetable!.nextExam!.time,'exam_datetime':timetable!.nextExam!.examDateTime?.toIso8601String()}:null,studyCentre:workspace.details['Study centre'],continueCourse:SkinTokens.of(context).skin==AppSkin.elegantEditorial?EditorialContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):_bold?BoldContinueCourse(api:api,preview:widget.preview,courseCode:workspace.courses.firstOrNull,userId:profile?['id']?.toString(),onTap:_courses):null,workspaceStatus:Column(children:[_statusUpdates(),_officialMedia(),WorkspaceConflictNotice(workspace:workspace)]),nextExamSummary:_nextExamSubtitle,courseCount:workspace.courses.length,setupNeeded:workspace.details.isEmpty,quickServices:_quickServices,
       birthday:BirthdayBanner(name:'${profile?['name']??'Student'}'),motivation:MotivationCard(api:api,preview:widget.preview),latestUpdates:_news(compact:true),
       onSetup:_setup,onCourses:_courses,onExam:()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}),onStudy:()=>setState(()=>tab=1),onPremiumPapers:_openPremiumPapers,onOpen:_service,
     ));
   }
   return RefreshIndicator(onRefresh:_refreshHome,child:ListView(key:const PageStorageKey('home'),padding:const EdgeInsets.fromLTRB(20,20,20,28),children:[
    Text('YOUR STUDENT DASHBOARD',style:TextStyle(fontSize:11,letterSpacing:1.5,fontWeight:FontWeight.w700,color:Theme.of(context).colorScheme.primary)),
-   NuTitle(_greeting,subtitle:_meta),_statusUpdates(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),MotivationCard(api:api,preview:widget.preview),
+   NuTitle(_greeting,subtitle:_meta),_statusUpdates(),_officialMedia(),WorkspaceConflictNotice(workspace:workspace),BirthdayBanner(name:'${profile?['name']??'Student'}'),MotivationCard(api:api,preview:widget.preview),
    if(workspace.details.isEmpty)NuPanel(padding:0,child:_row('Make it your semester','Set up your student details',Icons.person_outline,_setup)),
    NuPanel(color:nuDeep,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('YOUR NEXT STEP',style:TextStyle(color:nuGold,fontSize:11,fontWeight:FontWeight.w800,letterSpacing:1.4)),const SizedBox(height:14),Text(workspace.courses.isEmpty?'Bring your courses together.':'Build a little progress today.',style:const TextStyle(color:Colors.white,fontSize:26,fontWeight:FontWeight.w800)),const SizedBox(height:10),Text(workspace.courses.isEmpty?'Add your registered courses to organise your study resources.':'${workspace.courses.length} courses saved. Choose a course and open its study resources.',style:const TextStyle(color:Colors.white70,height:1.5)),const SizedBox(height:18),FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:nuGold,foregroundColor:nuDeep),onPressed:_courses,icon:const Icon(Icons.arrow_forward),label:Text(workspace.courses.isEmpty?'Add My Courses':'Open My Courses'))])),
    NuPanel(padding:0,child:_row('Next examination',_nextExamSubtitle,Icons.event_outlined,()=>_service({'id':'personalized-timetable','label':'Personalised Timetable'}))),

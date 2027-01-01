@@ -6,7 +6,7 @@ function expectLearning(bool $ok,string $message): void {
 }
 expectLearning(NuSemesterLearning::semester('2027_1')==='2027_1','Semester key');
 expectLearning(NuSemesterLearning::code(' phs401 ')==='PHS401','Course normalisation');
-expectLearning(NuSemesterLearning::PRICE===700000,'Semester price');
+expectLearning(NuSemesterLearning::PRICE===200000,'Semester price');
 foreach (['2027_3','2027_1 OR 1=1','',null] as $invalid) {
     try { NuSemesterLearning::semester($invalid); throw new RuntimeException('Accepted invalid semester'); }
     catch (NuFailure $e) { expectLearning($e->reason==='SEMESTER_UNAVAILABLE','Semester rejection'); }

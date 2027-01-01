@@ -6,7 +6,7 @@ require_once dirname(__DIR__).'/study-commerce/wallet.php';
 
 /** The Mock admin's existing setting is the source of truth. Never infer it from a date. */
 final class NuSemesterLearning {
-    public const PRICE = 700000; // kobo
+    public const PRICE = 200000; // kobo
     public function __construct(private PDO $db, private PDO $mock, private int $account) {}
     public static function semester(mixed $value): string {
         if (!is_string($value) || !preg_match('/^20[0-9]{2}_[12]$/D', $value))
@@ -105,15 +105,20 @@ final class NuSemesterLearning {
         return (bool)$wallet->row('SELECT 1 FROM nu_learning_terms WHERE account_id=? AND semester_key=?',
             [$this->account,$semester]);
     }
-    public function lessons(PDO $walletDb): array {
+    public function lessons(PDO $walletDb,bool $hosted=false): array {
         $semester=$this->current();
         $active=$this->term($walletDb,$semester);
         if(!$active)return ['semester'=>$semester,'active'=>false,'items'=>[]];
         if(NuStudentWorkspace::periodEnabled($this->db))(new NuStudentWorkspace($this->db,$semester))->get($this->account);
-        $items=$this->run($this->db,'SELECT v.id,v.course_code,v.module_number,v.unit_number,v.title,v.offline_allowed,
-            r.best_correct FROM nu_learning_videos v JOIN nu_learning_enrolments e ON e.course_code=v.course_code
-            LEFT JOIN nu_learning_check_results r ON r.video_id=v.id AND r.account_id=? AND r.semester_key=?
-            WHERE e.account_id=? AND e.semester_key=? AND v.published=1 ORDER BY v.course_code,v.module_number,v.unit_number',
+        // Existing private MP4 library remains usable without optional hosted-media storage.
+        $hasHosted=(bool)$this->run($this->db,"SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='nu_media_stream_videos'")->fetchColumn();
+        $filter=$hasHosted?($hosted?" AND (s.video_id IS NULL OR s.state='ready')":" AND s.video_id IS NULL"):'';
+        $provider=$hasHosted?"CASE WHEN s.video_id IS NULL THEN 'local' ELSE 'cloudflare' END":"'local'";
+        $join=$hasHosted?' LEFT JOIN nu_media_stream_videos s ON s.video_id=v.id ':' ';
+        $items=$this->run($this->db,'SELECT v.id,v.course_code,v.module_number,v.unit_number,v.title,v.offline_allowed,'
+            .$provider.' AS provider, r.best_correct FROM nu_learning_videos v JOIN nu_learning_enrolments e ON e.course_code=v.course_code'
+            .$join.'LEFT JOIN nu_learning_check_results r ON r.video_id=v.id AND r.account_id=? AND r.semester_key=?
+            WHERE e.account_id=? AND e.semester_key=? AND v.published=1'.$filter.' ORDER BY v.course_code,v.module_number,v.unit_number',
             [$this->account,$semester,$this->account,$semester])->fetchAll(PDO::FETCH_ASSOC);
         return ['semester'=>$semester,'active'=>$active,'items'=>$items];
     }

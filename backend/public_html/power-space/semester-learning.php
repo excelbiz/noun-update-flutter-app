@@ -10,12 +10,14 @@ $actor=nu_mobile_require_power_space_admin($root);
 require_once $root.'/includes/central-auth.php';
 require_once $root.'/nu-mobile/bootstrap.php';
 require_once $root.'/nu-mobile/semester-learning/service.php';
+require_once $root.'/nu-mobile/media/service.php';
 $db=nu_auth_pdo();
 $csrf=nu_mobile_manager_csrf_token($actor);
 if (isset($_GET['preview'])) {
     $id=filter_var($_GET['preview'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id) { http_response_code(404); exit; }
     try {
+        if (nu_media_hosted($db,(int)$id)) {header('Location: youtube_uploads.php?video_preview='.(int)$id);exit;}
         $q=$db->prepare('SELECT asset_key FROM nu_learning_videos WHERE id=?'); $q->execute([$id]);
         $video=$q->fetch(PDO::FETCH_ASSOC);
         if (!$video) { http_response_code(404); exit; }
@@ -68,6 +70,8 @@ try {
                 || ($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK
                 || ($file['size']??0)<12 || $file['size']>1000000000
                 || !is_uploaded_file($file['tmp_name'])) throw new InvalidArgumentException('Check the lesson fields and MP4 upload (maximum 1 GB).');
+            $hosted=nu_media_stmt($db,'SELECT s.video_id FROM nu_learning_videos v JOIN nu_media_stream_videos s ON s.video_id=v.id WHERE v.course_code=? AND v.module_number=? AND v.unit_number=?',[$code,$module,$unit])->fetchColumn();
+            if ($hosted) throw new InvalidArgumentException('Manage this hosted lecture in Media Manager (YouTube Uploads).');
             $handle=fopen($file['tmp_name'],'rb'); $head=$handle?fread($handle,12):''; if ($handle) fclose($handle);
             if (substr((string)$head,4,4)!=='ftyp') throw new InvalidArgumentException('Upload an MP4 container.');
             $key=bin2hex(random_bytes(32)); $path=NuSemesterLearning::mediaRoot().'/'.$key.'.mp4';
@@ -113,6 +117,7 @@ try {
         } elseif ($action==='publish') {
             $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (!$id) throw new InvalidArgumentException('Invalid lesson.');
+            if (nu_media_hosted($db,(int)$id)) throw new InvalidArgumentException('Publish or unpublish hosted videos in Media Manager.');
             $db->prepare('UPDATE nu_learning_videos SET published=?,updated_at=UTC_TIMESTAMP() WHERE id=?')
                 ->execute([isset($_POST['publish'])?1:0,$id]);
             $message='Publication setting saved.';
@@ -130,7 +135,7 @@ try {
 <title>Semester Learning | Power Space</title>
 <style>body{font:16px system-ui;background:#f3f7f1;color:#173829;margin:0}main{max-width:900px;margin:auto;padding:20px}section{background:white;padding:20px;margin:14px 0;border-radius:14px}input,button{font:inherit;padding:9px;margin:4px;border:1px solid #b7cabc;border-radius:7px}button{background:#075637;color:white;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid #ddd}</style>
 <main><a href="/power-space/mobile-app-management.php">Mobile App Management</a>
-<p><a href="/power-space/mobile-push-notifications.php">Mobile push notifications</a></p><h1>Semester Learning</h1><p>The active semester is controlled in <a href="/mock_admin.php">Mock Admin → System Settings</a>.</p><p>Manage the course catalogue and private lecture library.</p>
+<p><a href="/power-space/mobile-push-notifications.php">Mobile push notifications</a></p><h1>Semester Learning</h1><p>The active semester is controlled in <a href="/mock_admin.php">Mock Admin → System Settings</a>.</p><p>Manage semester access and the optional private lecture library. Study Hub activation: <strong>₦<?= number_format(NuSemesterLearning::PRICE/100) ?> per semester</strong>. The public YouTube lecture catalogue is free; <a href="/power-space/youtube_uploads.php">publish YouTube lectures for the website and app</a>.</p>
 <?php if ($message!==''): ?><section role="status"><?= slh($message) ?></section><?php endif ?>
 <section><h2>Course catalogue</h2><form method="post">
 <input type="hidden" name="csrf" value="<?= slh($csrf) ?>"><input type="hidden" name="action" value="course">
@@ -140,7 +145,7 @@ try {
 <input type="hidden" name="csrf" value="<?= slh($csrf) ?>"><input type="hidden" name="action" value="import">
 <label>CSV with course_code,title columns <textarea name="csv" rows="5" required placeholder="PHS401,Course title"></textarea></label>
 <button>Import courses</button></form></section>
-<section><h2>Upload lecture</h2><form method="post" enctype="multipart/form-data">
+<section><h2>Upload private MP4 (optional)</h2><form method="post" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="<?= slh($csrf) ?>"><input type="hidden" name="action" value="upload">
 <label>Course <input name="course" required></label><label>Module <input name="module" type="number" min="1" required></label>
 <label>Unit <input name="unit" type="number" min="1" required></label><label>Title <input name="title" maxlength="240" required></label>

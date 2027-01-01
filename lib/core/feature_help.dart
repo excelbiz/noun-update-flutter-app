@@ -164,7 +164,7 @@ const featureHelp = [
   FeatureHelp(
     'study-hub',
     'Study Hub',
-    'Study your courses, recall what you learned, and revisit missed questions.',
+    'Practise your current semester courses and review your progress. Watch YouTube lectures free in Lecture Centre.',
     [
       'Open Daily revision plan to see due cards, mistakes and your next exam.',
       'Tap a flashcard to reveal its answer, then rate your recall.',

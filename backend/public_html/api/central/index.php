@@ -95,6 +95,15 @@ try {
         catch (Throwable $e) { failure(400, 'INVALID_JSON', 'Send a valid request.'); }
         if (!is_array($body)) failure(400, 'INVALID_JSON', 'Send a valid request.');
     }
+    // Official public dashboard pictures only. Unpublished images are not exposed.
+    if ($method==='GET' && ($route==='/app/media/photos' || preg_match('#^/app/media/photo/([1-9][0-9]{0,17})$#D',$route,$officialPhoto))) {
+        require_once $root.'/nu-mobile/media/service.php';
+        if ($route==='/app/media/photos') {
+            $rows=$pdo->query('SELECT id,title,caption FROM nu_mobile_media_photos WHERE published=1 ORDER BY id DESC LIMIT 20')->fetchAll(PDO::FETCH_ASSOC);
+            response(['data'=>['items'=>$rows]]);
+        }
+        nu_media_photo_send($pdo,(int)$officialPhoto[1]);
+    }
     if ($method==='GET' && $route==='/app/support/config') {
         require_once $root.'/nu-mobile/support/service.php';
         header('Cache-Control: public, max-age=300');
@@ -721,10 +730,15 @@ try {
         if ($method==='GET' && $route==='/semester-learning/status')
             response(['data'=>$learning->status($walletDb)]);
         if ($method==='GET' && $route==='/semester-learning/lessons')
-            response(['data'=>$learning->lessons($walletDb)]);
+            response(['data'=>$learning->lessons($walletDb,($_GET['hosted']??'')==='1')]);
         if ($method==='POST' && $route==='/semester-learning/activate') {
             if (($_SERVER['HTTP_X_NOUN_DISTRIBUTION']??'')==='play')
                 failure(403,'PLAY_EXISTING_ACCESS','This edition opens access already available on your account.');
+            // Older APKs display a hard-coded price. Require the new confirmation UI
+            // for a new purchase; existing paid access is untouched.
+            $appVersion=(string)($_SERVER['HTTP_X_APP_VERSION']??'');
+            if ($appVersion!==''&&preg_match('/^[0-9]+[.][0-9]+[.][0-9]+$/D',$appVersion)&&version_compare($appVersion,'0.10.43','<'))
+                failure(409,'APP_UPDATE_REQUIRED','Update NOUN Update to review the new Study Hub semester price. No money has been deducted.');
             response(['data'=>$learning->purchase($wallet,$body['semester']??null,$body['price_kobo']??null,
                 (string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''))]);
         }
@@ -734,8 +748,19 @@ try {
             if ($method==='GET') response(['data'=>$learning->check((int)$m[1],null,$semester)]);
             if ($method==='POST') response(['data'=>$learning->check((int)$m[1],$body['answer']??null,$semester)]);
         }
+        if ($method==='GET' && preg_match('#^/semester-learning/playback/([1-9][0-9]{0,17})$#D',$route,$m)) {
+            // The existing current-semester, enrolled-course and paid Study Hub checks run first.
+            $lesson=$learning->video($walletDb,(int)$m[1],false,(string)($_GET['semester']??''));
+            require_once $root.'/nu-mobile/media/service.php';
+            $hosted=nu_media_hosted($pdo,(int)$lesson['id']);
+            if (!$hosted || $hosted['state']!=='ready') failure(404,'STREAM_UNAVAILABLE','This hosted lecture is unavailable.');
+            $signed=nu_media_signed($hosted['stream_uid']);
+            response(['data'=>['hls'=>$signed['hls'],'expires_at'=>$signed['expires_at']]]);
+        }
         if ($method==='GET' && preg_match('#^/semester-learning/video/([1-9][0-9]{0,17})$#D',$route,$m)) {
             $video=$learning->video($walletDb,(int)$m[1],($_GET['download']??'')==='1',(string)($_GET['semester']??''));
+            require_once $root.'/nu-mobile/media/service.php';
+            if (nu_media_hosted($pdo,(int)$video['id'])) failure(422,'APP_UPDATE_REQUIRED','Update the NOUN Update app to watch this hosted lecture.');
             NuSemesterLearning::stream($video);
         }
         failure(404,'LEARNING_ROUTE','This learning action is unavailable.');

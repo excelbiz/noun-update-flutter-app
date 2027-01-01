@@ -99,6 +99,8 @@ jobs:
       - name: Test semester learning and publication push payloads
         run: |
           php backend/tests/semester-learning.php
+          php backend/tests/youtube-catalog.php
+          php backend/tests/youtube-semester.php
           python backend/tests/semester-learning-contract.py
           php backend/tests/mobile-push.php
 
@@ -113,8 +115,8 @@ jobs:
         with:
           name: noun-update-mobile-website-api
           path: |
-            NOUN-Update-0.10.42-cPanel-Changes.zip
-            NOUN-Update-0.10.42-Changed-Files.csv
-            NOUN-Update-0.10.42-Source.zip
+            NOUN-Update-0.10.43-cPanel-Changes.zip
+            NOUN-Update-0.10.43-Changed-Files.csv
+            NOUN-Update-0.10.43-Source.zip
           if-no-files-found: error
           retention-days: 14

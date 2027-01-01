@@ -9,6 +9,15 @@ import '../core/semester_video_store.dart';
 import '../core/study_coach_store.dart';
 import '../widgets/native_ui.dart';
 import 'study_arena.dart';
+import 'free_lecture_centre.dart';
+
+/// Quote and display only the current server-provided price.
+String? semesterPriceLabel(Object? raw) {
+  final kobo = raw is int ? raw : int.tryParse(raw?.toString() ?? '');
+  if (kobo == null || kobo <= 0 || kobo % 100 != 0) return null;
+  final digits = (kobo ~/ 100).toString();
+  return '₦' + digits.replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+$)'), (_) => ',');
+}
 
 class SemesterLearningScreen extends StatefulWidget {
   const SemesterLearningScreen({super.key, required this.api, this.onSignIn, this.legacy, this.legacyBuilder, this.lectureOnly=false, this.onCourses, this.refreshCourses, this.currentCourses, this.currentSemester});
@@ -29,7 +38,7 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   final store = const SemesterVideoStore();
   Map<String, dynamic>? status;
   List<Map<String, dynamic>> lessons = [], downloads = [];
-  String? error, downloading;
+  String? error, downloading, libraryError;
   bool busy = false;
   Timer? _periodPoll;
   double? fraction;
@@ -68,20 +77,30 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   }
   Future<void> refresh() async {
     if (busy) return;
-    setState(() { busy = true; error = null; });
+    setState(() { busy = true; error = null; libraryError = null; });
     try {
       try{await widget.refreshCourses?.call();}catch(_){}
       final current = data(await widget.api.getJson('/semester-learning/status'));
       final local=widget.currentCourses?.call();
       if(local!=null&&widget.currentSemester?.call()==current['semester']){current['courses']=(current['courses'] as List? ?? []).where((code)=>local.contains(code)).toList();}
-      final library = data(await widget.api.getJson('/semester-learning/lessons'));
       if (!mounted) return;
-      if (current['semester'] != library['semester']) {
-        setState(() { status = null; downloads = []; error = 'The semester changed. Refresh to continue.'; });
-        return;
-      }
-      setState(() { status = current; lessons = rows(library['items']); downloads = []; });
+      // The subscription and course workspace remain usable even if the optional
+      // private lecture list is temporarily unavailable. Free YouTube is separate.
+      setState(() { status = current; lessons = []; downloads = []; });
       unawaited(loadSavedFor(current));
+      if (current['active'] == true) {
+        try {
+          final library = data(await widget.api.getJson('/semester-learning/lessons?hosted=1'));
+          if (!mounted) return;
+          if (current['semester'] != library['semester']) {
+            setState(() { status = null; downloads = []; error = 'The semester changed. Refresh to continue.'; });
+            return;
+          }
+          setState(() { lessons = rows(library['items']); });
+        } catch (_) {
+          if (mounted) setState(() { libraryError = 'Private lectures could not load. Free YouTube lectures and other Study Hub tools remain available.'; });
+        }
+      }
     } catch (e) {
       if (mounted) {
         setState(() { status = null; lessons = []; downloads = []; error = studentMessage(e); });
@@ -103,20 +122,22 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   Future<void> activateLearning() async {
     final current = status;
     if (current == null || busy || AppConfig.playStoreEdition) return;
+    final price = semesterPriceLabel(current['price_kobo']);
+    if (price == null) { nuMessage(context, 'The semester price could not be verified. Refresh and try again.'); return; }
     final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Activate Study Hub'),
-      content: Text('Pay ₦7,000 from your Central Wallet for ' + current['semester'].toString() +
-          '? Access lasts while this semester is active.'),
+      content: Text('Pay $price from your Central Wallet for ' + current['semester'].toString() +
+          '? Access lasts while this semester is active. Free YouTube lectures do not require this payment.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm ₦7,000')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Confirm $price')),
       ],
     ));
-    if (confirm != true || !mounted) return;
+    if (confirm != true || !mounted || !identical(status,current) || busy) return;
     setState(() => busy = true);
     try {
       await widget.api.postJson('/semester-learning/activate', {
-        'semester': current['semester'], 'price_kobo': current['price_kobo'],
+        'semester': current['semester'], 'price_kobo': int.parse(current['price_kobo'].toString()),
       }, idempotencyKey: coachRequestId());
     } catch (e) {
       if (mounted) nuMessage(context, studentMessage(e));
@@ -178,6 +199,11 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
     await pushNu(context, _LecturePlayer(api: widget.api, lesson: lesson,
       semester: offline ? lesson['semester'].toString() : status?['semester'].toString() ?? '', offline: offline));
   }
+  Future<void> openFreeLectures([String? code]) async {
+    final codes = status?['courses'];
+    await pushNu(context, FreeLectureCentre(api: widget.api, initialCourse: code,
+      currentCourses: codes is List ? List<String>.from(codes) : const []));
+  }
   Future<void> remove(Map<String, dynamic> item) async {
     await store.remove(item);
     await loadSavedFor(status);
@@ -186,12 +212,18 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
   Widget build(BuildContext context) {
     final current = status;
     final active = current?['active'] == true;
+    final price = semesterPriceLabel(current?['price_kobo']);
     final chosen = current?['courses'] is List ? List<String>.from(current!['courses'] as List) : <String>[];
     return NuPage(title: widget.lectureOnly?'Lecture Centre':'Semester Study Hub', actions: [
       IconButton(onPressed: busy ? null : refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
     ], child: ListView(padding: const EdgeInsets.all(16), children: [
       Text(widget.lectureOnly?'Your semester lecture library':'Learn your semester courses', style: Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height: 8),
+      NuPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const NuTitle('Free lecture videos', subtitle: 'Learn with NOUN Update on YouTube. No Study Hub subscription needed. Internet required.'),
+        FilledButton.tonalIcon(onPressed: () => openFreeLectures(),
+          icon: const Icon(Icons.ondemand_video_outlined), label: const Text('Open Lecture Centre')),
+      ])),
       if (busy) const LinearProgressIndicator(),
       if (error != null) ...[
         Text(error!),
@@ -206,10 +238,19 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
           label: Text('Select my courses (' + chosen.length.toString() + ')')),
         if (!active) ...[
           const SizedBox(height: 12),
-          const Text('Activate Study Hub for ₦7,000 per semester. New lecture videos are added gradually.'),
+          Text(price == null ? 'Refresh to check the semester activation price.' :
+            'Activate Study Hub for $price per semester: course pathways, practice, flashcards, progress and Study Arena.'),
           if (!AppConfig.playStoreEdition)
-            FilledButton(onPressed: busy ? null : activateLearning, child: const Text('Activate Study Hub · ₦7,000'))
+            FilledButton(onPressed: busy || price == null ? null : activateLearning, child: Text(price == null ? 'Price unavailable' : 'Activate Study Hub · $price'))
           else const Text('Sign in with an account that already has semester access.'),
+          if (chosen.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('Free lectures for my courses', style: Theme.of(context).textTheme.titleMedium),
+            for (final code in chosen)
+              ListTile(leading: const Icon(Icons.ondemand_video_outlined), title: Text(code),
+                subtitle: const Text('Watch free course lectures'), trailing: const Icon(Icons.chevron_right),
+                onTap: () => openFreeLectures(code)),
+          ],
         ] else ...[
           const SizedBox(height: 14),
           if(!widget.lectureOnly && (widget.legacyBuilder!=null||widget.legacy!=null))
@@ -226,7 +267,8 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
                 onPressed:()=>pushNu(context,StudyArenaPage(api:widget.api,accountId:'${current['account_id']}',
                   semester:'${current['semester']}',courses:chosen))),
             ])),
-          Text('Lecture videos', style: Theme.of(context).textTheme.titleLarge),
+          Text('My semester lectures', style: Theme.of(context).textTheme.titleLarge),
+          if (libraryError != null) Text(libraryError!),
           if (chosen.isEmpty) const Text('Select your registered courses to see available lectures.'),
           for (final code in chosen) ...[
             Padding(padding: const EdgeInsets.only(top: 14, bottom: 4),
@@ -234,16 +276,19 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
             if(!widget.lectureOnly && widget.legacyBuilder!=null)
               OutlinedButton.icon(onPressed:()=>pushNu(context,widget.legacyBuilder!.call([code],'${current['semester']}')),
                 icon:const Icon(Icons.route_outlined),label:Text('Learn and practise $code')),
+            OutlinedButton.icon(onPressed: () => openFreeLectures(code),
+              icon: const Icon(Icons.ondemand_video_outlined), label: Text('Watch $code on YouTube · Free')),
             if (!lessons.any((row) => row['course_code'] == code))
               TextButton.icon(onPressed:()=>requestResource(code),icon:const Icon(Icons.support_agent),
-                label:const Text('No lectures yet · Request this course')),
+                label:const Text('Missing a lecture? Request this course')),
             for (final row in lessons.where((l) => l['course_code'] == code))
               ListTile(leading: const Icon(Icons.play_circle_outline),
                 title: Text(row['title'].toString()),
                 subtitle: Text('Module ' + row['module_number'].toString() + ' · Unit ' + row['unit_number'].toString() +
+                  (row['provider']=='cloudflare' ? ' · Stream online' : '') +
                   (row['best_correct'].toString() == '1' ? ' · Knowledge check passed' : '')),
                 onTap: () => play(row),
-                trailing: row['offline_allowed'].toString() == '1'
+                trailing: row['provider'] != 'cloudflare' && row['offline_allowed'].toString() == '1'
                   ? IconButton(tooltip: 'Save offline', onPressed: downloading == null ? () => saveVideo(row) : null,
                     icon: const Icon(Icons.download_outlined)) : null),
           ],
@@ -255,7 +300,8 @@ class _SemesterLearningScreenState extends State<SemesterLearningScreen>
         Text('Saving lecture ' + downloading!), LinearProgressIndicator(value: fraction),
       ],
       const Divider(height: 32),
-      Text('Saved lectures', style: Theme.of(context).textTheme.titleLarge),
+      Text('Saved private lectures', style: Theme.of(context).textTheme.titleLarge),
+      const Text('YouTube videos stream online; only supported private videos can be saved on this device.'),
       if (downloads.isEmpty) const Text('No offline lectures saved on this account.'),
       for (final item in downloads)
         ListTile(leading: const Icon(Icons.offline_pin_outlined), title: Text(item['title'].toString()),
@@ -367,6 +413,10 @@ class _LecturePlayerState extends State<_LecturePlayer> {
           throw const ApiException('Offline access has expired. Connect to refresh.');
         }
         next = VideoPlayerController.file(File(widget.lesson['path'].toString()));
+      } else if (widget.lesson['provider']=='cloudflare') {
+        final access=await widget.api.hostedSemesterVideoAccess(int.parse(widget.lesson['id'].toString()),widget.semester);
+        // Never forward the central account bearer token to the streaming CDN.
+        next=VideoPlayerController.networkUrl(access,formatHint:VideoFormat.hls);
       } else {
         final access = await widget.api.semesterVideoAccess(int.parse(widget.lesson['id'].toString()), widget.semester);
         next = VideoPlayerController.networkUrl(access.uri, httpHeaders: access.headers);
