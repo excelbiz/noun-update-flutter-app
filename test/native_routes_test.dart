@@ -29,8 +29,19 @@ void main() {
           !file.path.endsWith('/core/content_links.dart')) {
         expect(source, isNot(contains('launchUrl(')), reason:file.path);
       }
-      // Authorisation UI, not student service content, is provider-hosted.
-      if(!file.path.endsWith('/native_tools.dart')) {
+      // Provider authorization and the dedicated official YouTube player are
+      // the only WebViews. The latter cannot load arbitrary student service URLs.
+      if(file.path.endsWith('/free_lecture_centre.dart')) {
+        expect(source,contains("Uri.https('www.youtube.com', '/embed/"));
+        expect(source,contains('loadRequest(widget.lecture.embed'));
+        expect('loadRequest('.allMatches(source).length,1);
+        expect(source,isNot(contains('loadHtmlString(')));
+        expect(source,isNot(contains('Authorization')));
+        expect(source,contains("setMediaPlaybackRequiresUserGesture(true)"));
+        expect(source,contains("'autoplay': '0'"));
+        expect(source,contains('if (!playerHost)'));
+        expect(source,contains('openContentLink(widget.lecture.watch'));
+      } else if(!file.path.endsWith('/native_tools.dart')) {
         expect(source, isNot(contains('WebViewWidget(')), reason:file.path);
       }
     }

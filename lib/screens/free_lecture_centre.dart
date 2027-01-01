@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../core/content_links.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
@@ -371,13 +371,22 @@ class _LecturePlayerState extends State<_LecturePlayer> with WidgetsBindingObser
               (({'www.youtube.com','youtube.com','m.youtube.com'}.contains(uri.host)
                   && uri.path == '/watch') || uri.host == 'youtu.be')) {
             try {
-              if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+              if (await openContentLink(uri, allowBrowserFallback: true)) {
                 return NavigationDecision.prevent;
               }
             } catch (_) {}
           }
-          // Never navigate the WebView to arbitrary non-HTTPS or app-specific schemes.
-          if (request.isMainFrame && (uri == null || uri.scheme != 'https')) return NavigationDecision.prevent;
+          // Only the official player/consent flow stays in this WebView.
+          // External HTTPS destinations use the app's existing content-link policy.
+          if (request.isMainFrame) {
+            if (uri == null || uri.scheme != 'https') return NavigationDecision.prevent;
+            final playerHost = {'www.youtube.com','youtube.com','m.youtube.com',
+              'www.youtube-nocookie.com','consent.youtube.com','consent.google.com','accounts.google.com'}.contains(uri.host);
+            if (!playerHost) {
+              await openContentLink(uri, allowBrowserFallback: true);
+              return NavigationDecision.prevent;
+            }
+          }
           return NavigationDecision.navigate;
         },
       ));
@@ -425,7 +434,7 @@ class _LecturePlayerState extends State<_LecturePlayer> with WidgetsBindingObser
 
   Future<void> _watchOnYouTube() async {
     try {
-      if (await launchUrl(widget.lecture.watch, mode: LaunchMode.externalApplication)) return;
+      if (await openContentLink(widget.lecture.watch, allowBrowserFallback: true)) return;
     } catch (_) {}
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not open YouTube.')));
