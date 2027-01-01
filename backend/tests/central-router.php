@@ -37,7 +37,7 @@ mkdir($root.'/power-space',0700,true);
 mkdir($root.'/sessions',0700,true);
 copy(dirname(__DIR__).'/public_html/api/central/index.php',$root.'/api/central/index.php');
 foreach (['admin/mobile/index.php','admin/mobile/academics.php','power-space/mobile-app-management.php','power-space/mobile-study-setup.php',
-    'power-space/mobile-exam-summary-files.php'] as $path) {
+    'power-space/mobile-exam-summary-files.php','power-space/youtube_uploads.php','api/youtube-lectures.php'] as $path) {
     copy(dirname(__DIR__).'/public_html/'.$path, $root.'/'.$path);
 }
 foreach(['workspace','account-settings','profile-photo','companion','community','semester-learning'] as $module){
@@ -48,7 +48,7 @@ mkdir($root.'/nu-mobile/academic',0700,true);
 mkdir($root.'/nu-mobile/study-commerce',0700,true);
 mkdir($root.'/nu-mobile/tma',0700,true);
 mkdir($root.'/nu-mobile/support',0700,true);
-foreach (['mock','pop-practice','migrations','arena'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
+foreach (['mock','pop-practice','migrations','arena','youtube','media'] as $module) mkdir($root.'/nu-mobile/'.$module,0700,true);
 foreach (['mock-native.sql','mock-website-sync.sql','pop-mobile-grading.sql'] as $migration) {
     copy(dirname(__DIR__).'/sql/'.$migration,$root.'/nu-mobile/migrations/'.$migration);
 }
@@ -57,7 +57,7 @@ foreach (['arena/service.php','community/update-room.php','support/service.php',
     'study-commerce/website-orders.php','study-commerce/pdfs.php','study-commerce/funding.php','study-commerce/summary-reader.php','study-commerce/exam-catalogue.php',
     'tma/solver.php','study-setup.php','companion/analytics.php','mock/service.php','mock/grade.php',
     'mock/course-registration.php','mock/website-account.php','mock/website-history.php',
-    'pop-practice/cache.php','pop-practice/website-engine.php'] as $file) {
+    'pop-practice/cache.php','pop-practice/website-engine.php','youtube/catalog.php','media/service.php'] as $file) {
     copy(dirname(__DIR__).'/public_html/nu-mobile/'.$file,$root.'/nu-mobile/'.$file);
 }
 require_once dirname(__DIR__).'/public_html/nu-mobile/editorial.php';
@@ -109,8 +109,28 @@ function nu_wallet_verify_csrf(string $token,string $scope): void {
 PHP);
 file_put_contents($root.'/power-space/connection-string.php', <<<'PHP'
 <?php
+$GLOBALS['fixture_power_space_connection_loads']=($GLOBALS['fixture_power_space_connection_loads']??0)+1;
 $conn=new mysqli('127.0.0.1','root','test-only-password','nu_mobile_router_test',3306);
 PHP);
+// Model the real shared header and sidebar: they use the page's existing mysqli
+// handle, and must not create another connection or receive the Central PDO.
+file_put_contents($root.'/power-space/header.php', <<<'PHP'
+<?php
+if(($GLOBALS['fixture_power_space_connection_loads']??0)!==1)throw new RuntimeException('Power Space opened the connection more than once');
+if(!($conn instanceof mysqli))throw new RuntimeException('Power Space header lacks its mysqli connection');
+$headerStmt=mysqli_prepare($conn,'SELECT id FROM admin_login WHERE username=?');
+$headerUser='fixture-power-admin';mysqli_stmt_bind_param($headerStmt,'s',$headerUser);
+mysqli_stmt_execute($headerStmt);mysqli_stmt_bind_result($headerStmt,$headerId);
+if(!mysqli_stmt_fetch($headerStmt)||(int)$headerId!==51)throw new RuntimeException('Power Space header changed databases');
+mysqli_stmt_close($headerStmt);
+echo '<!doctype html><html><head><title>Fixture Power Space</title></head><!-- verified header connection -->';
+PHP);
+file_put_contents($root.'/power-space/notification-logout-sidebar.php', <<<'PHP'
+<?php
+if(!($conn instanceof mysqli))throw new RuntimeException('Power Space sidebar lacks its mysqli connection');
+echo '<!-- verified sidebar connection -->';
+PHP);
+foreach (['sidebar-settings.php','footer.php','footer-js.php'] as $layout)file_put_contents($root.'/power-space/'.$layout,'');
 $pdo->exec('CREATE TABLE IF NOT EXISTS admin_login (id INT PRIMARY KEY, username VARCHAR(80) UNIQUE)');
 $pdo->exec("INSERT IGNORE INTO admin_login VALUES (51,'fixture-power-admin')");
 $powerSession=str_repeat('a3',16);
@@ -869,6 +889,36 @@ PHP;
     check($status===200&&$result['data']['workspace']['courses']===['GST111']
         &&$result['data']['workspace_warning']===null&&$result['data']['settings_warning']===null,
         'Authenticated bootstrap recovers automatically when optional services return');
+
+    // Full administrator publication page, including the legacy shared layout.
+    $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/youtube-lecture-centre.sql'));
+    $pdo->exec(file_get_contents(dirname(__DIR__).'/sql/media-manager.sql'));
+    $ytPage='/power-space/youtube_uploads.php';
+    [$status]=managementRequest($ytPage);
+    check($status===302,'Media Manager still requires Power Space login');
+    [$status]=managementRequest($ytPage,'PHPSESSID='.$unknownSession);
+    check($status===403,'Media Manager rejects an unverified administrator');
+    [$status,$html]=managementRequest($ytPage,$adminCookie);
+    check($status===200&&str_contains($html,'verified header connection')&&str_contains($html,'verified sidebar connection')
+        &&str_contains($html,'Publish YouTube videos to website &amp; app'),
+        'Authenticated Media Manager shares the already verified mysqli handle with its header and sidebar');
+    preg_match('/name="csrf" value="([a-f0-9]{64})"/',$html,$ytToken);
+    check(isset($ytToken[1]),'Media Manager renders a session-bound CSRF token');
+    $ytForm=['action'=>'yt_save','youtube_link'=>'AbcDEF12_-3','category'=>'coursevideo','course_code'=>'PHS401',
+        'module_number'=>'1','unit_number'=>'1','title'=>'Fixture YouTube lecture','caption'=>'',
+        'website_enabled'=>'1','mobile_enabled'=>'1','published'=>'1'];
+    [$status]=managementRequest($ytPage,$adminCookie,$ytForm);
+    check($status===303&&!(int)$pdo->query('SELECT COUNT(*) FROM nu_youtube_catalog')->fetchColumn(),
+        'A missing CSRF token cannot publish a catalogue entry');
+    [$status]=managementRequest($ytPage,$adminCookie,$ytForm+['csrf'=>$ytToken[1]]);
+    check($status===303&&(int)$pdo->query('SELECT COUNT(*) FROM nu_youtube_catalog WHERE published=1 AND mobile_enabled=1 AND website_enabled=1')->fetchColumn()===1,
+        'Verified Power Space administrator can publish to the existing shared catalogue');
+    [$status,$html]=managementRequest($ytPage,$adminCookie);
+    check($status===200&&str_contains($html,'Fixture YouTube lecture')&&str_contains($html,'verified header connection'),
+        'Published catalogue remains visible on the repaired administration page');
+    [$status,$json]=managementRequest('/api/youtube-lectures.php?course=PHS401');
+    check($status===200&&json_decode($json,true)['data']['items'][0]['youtube_id']==='AbcDEF12_-3',
+        'Mobile public catalogue receives the published lecture without changing authentication');
 
     echo "$checks central router checks passed.\n";
 }catch(Throwable $error){

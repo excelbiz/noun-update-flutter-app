@@ -5,7 +5,14 @@ header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 $root=dirname(__DIR__);
 require_once $root.'/nu-mobile/admin-access.php';
-$actor=nu_mobile_require_power_space_admin($root);
+$powerSpaceConnection=null;
+$actor=nu_mobile_require_power_space_admin($root,$powerSpaceConnection);
+if (!($powerSpaceConnection instanceof mysqli)) {
+    // A partially installed hotfix must fail safely, not call the layout with null.
+    nu_mobile_admin_page(503,'Power Space connection unavailable',
+        'Install the matching administrator connection fix, then reopen Media Manager.',
+        ['/power-space/'=>'Return to Power Space']);
+}
 require_once $root.'/includes/central-auth.php';
 require_once $root.'/nu-mobile/media/service.php';
 require_once $root.'/nu-mobile/youtube/catalog.php';
@@ -207,6 +214,10 @@ try {
     }
 } catch(InvalidArgumentException $e){$ytError=$e->getMessage();}
 catch(Throwable $e){$ytError='The YouTube catalogue is unavailable. Import youtube-lecture-centre.sql into the central account database.';}
+// The authenticated mysqli handle is distinct from the Central Account PDO
+// used for the video catalogue. Legacy header/sidebar includes require $conn
+// in this page's scope; do not reopen the connection or replace the PDO handle.
+$conn=$powerSpaceConnection;
 include __DIR__.'/header.php';
 ?>
 <body><div class="loader"></div><div id="app"><div class="main-wrapper main-wrapper-1"><div class="navbar-bg"></div>

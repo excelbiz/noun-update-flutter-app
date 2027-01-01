@@ -76,8 +76,14 @@ function nu_mobile_require_central_admin(string $page): array
     return $account;
 }
 
-function nu_mobile_require_power_space_admin(string $root): string
+/**
+ * Verify against the existing Power Space database. A caller that renders the
+ * legacy Power Space layout may request the same verified mysqli connection.
+ * Existing callers do not need to supply the optional reference.
+ */
+function nu_mobile_require_power_space_admin(string $root, ?mysqli &$verifiedConnection = null): string
 {
+    $verifiedConnection = null;
     if (session_status() !== PHP_SESSION_ACTIVE) session_start();
     $username = $_SESSION['username'] ?? '';
     $username = is_string($username) ? trim($username) : '';
@@ -120,6 +126,8 @@ function nu_mobile_require_power_space_admin(string $root): string
             'Sign in again with the administrator account you use for Power Space.',
             ['/power-space/' => 'Go to Power Space']);
     }
+    // Transfer the verified connection only after the administrator lookup succeeds.
+    $verifiedConnection = $conn;
     return $adminId;
 }
 

@@ -16,6 +16,7 @@ FILES = {
     'public_html/lecture-centre.php': 'Public website catalogue',
     'public_html/nu-mobile/youtube/catalog.php': 'Shared catalogue validation and destination filters',
     'public_html/power-space/youtube_uploads.php': 'Power Space publication and optional media admin',
+    'public_html/nu-mobile/admin-access.php': 'Share the verified Power Space mysqli connection with the legacy admin header',
     'public_html/api/central/index.php': 'Semester activation guard, private playback, sign-in hotfix',
     'public_html/nu-mobile/semester-learning/service.php': 'New ₦2,000 semester price and private library',
     'public_html/nu-mobile/media/service.php': 'Optional photo and protected streaming utilities',
